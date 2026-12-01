@@ -21,6 +21,8 @@ import {
   resolveConsentState,
 } from "./journey-identity";
 import { buildEventV2Envelope } from "./telemetry-v2-envelope";
+import { isStudioFunnelEvent, measuredStudio } from "./wedding/measurement";
+import { STUDIO_PROFILES } from "./wedding/profiles";
 
 export const TELEMETRY_COLLECTION = "telemetry_events";
 let lastNoteEditTelemetryAt = 0;
@@ -401,10 +403,15 @@ export async function trackEventV2(
     const consentState = resolveConsentState();
     const attributionAllowed = consentState !== "denied" && consentState !== "gpc_restricted";
     const eventId = options?.eventId || generateStableEventId();
-    const cleanPath = sanitizeUrlOrPath(window.location.pathname) || "/";
     const inApp = isInAppBrowser();
     const attribution = getStoredAttribution();
+    const studioFunnel = isStudioFunnelEvent(eventName);
     const cleanCallerProperties = sanitizeMetadata(eventName, properties || {}).sanitized;
+    const studio = measuredStudio(cleanCallerProperties.studio);
+    if (studioFunnel && (studio === "unknown" || !attributionAllowed || attribution?.optOut || attribution?.gpc)) return;
+    const cleanPath = studioFunnel && studio !== "unknown"
+      ? STUDIO_PROFILES[studio].path
+      : sanitizeUrlOrPath(window.location.pathname) || "/";
     const eventProperties = attributionAllowed
       ? cleanCallerProperties
       : {};
@@ -430,9 +437,11 @@ export async function trackEventV2(
           utmSource: attribution?.utmSource,
           utmMedium: attribution?.utmMedium,
           utmCampaign: attribution?.utmCampaign,
-          attributionV2: attribution?.attributionV2,
-          referrer: sanitizeUrlOrPath(attribution?.referrer),
-          device_category: getDeviceType(),
+          ...(!studioFunnel ? {
+            attributionV2: attribution?.attributionV2,
+            referrer: sanitizeUrlOrPath(attribution?.referrer),
+            device_category: getDeviceType(),
+          } : {}),
           ...eventProperties,
         } : eventProperties),
       },
@@ -452,7 +461,7 @@ export async function trackEventV2(
     }
 
     // Consent enforcement: if consent is denied or gpc_restricted, NEVER call window.gtag!
-    if (consentState !== "denied" && consentState !== "gpc_restricted") {
+    if (!studioFunnel && consentState !== "denied" && consentState !== "gpc_restricted") {
       if (typeof window !== "undefined") {
         const win = window as unknown as { gtag?: (...args: unknown[]) => void };
         if (typeof win.gtag === "function") {

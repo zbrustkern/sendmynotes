@@ -168,7 +168,7 @@ export function createWeddingArtworkService(deps:Dependencies) {
     async generated(projectId:string,bytes:Buffer,ctx:Context={}) {
       return run(projectId,async()=>({bytes,mime:rasterMime(bytes)}),{orientation:ctx.orientation},ctx);
     },
-    async read(projectId:string,id:string) {await check(projectId);return verifiedBytes(await getAsset(projectId,id));},
+    async read(projectId:string,id:string,source=false) {await check(projectId);return verifiedBytes(await getAsset(projectId,id),source);},
     async validate(projectId:string,id:string):Promise<boolean> {
       try {await check(projectId);await verifiedBytes(await getAsset(projectId,id));return true;}
       catch(error){if(error instanceof WeddingArtworkError&&[400,404,409,415].includes(error.status))return false;throw error;}

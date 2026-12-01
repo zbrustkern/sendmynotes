@@ -11,11 +11,11 @@ import {
 } from "../lib/wedding/mock-dispatch";
 import { digest } from "../lib/wedding/finance";
 import {
+  newWeddingHousehold,
   weddingApprovalFingerprint,
   type WeddingActor,
   type WeddingProject,
-  type WeddingHousehold,
-} from "../lib/wedding/domain";
+  } from "../lib/wedding/domain";
 
 const dir =
   process.env.SMN_TEST_DATA_DIR ||
@@ -69,7 +69,7 @@ async function prepare() {
     .update(readFileSync("public/presets/thank-you-botanical.jpg"))
     .digest("hex");
   async function paidBatch(count: number, upload = false) {
-    const owner = await createWeddingProject("local-" + count, true);
+    const owner = await createWeddingProject("local-" + count);
     const actor: WeddingActor = {
       ...owner,
       role: "owner",
@@ -97,14 +97,20 @@ async function prepare() {
         hash: presetHash,
         url: "/api/wedding/artwork?id=synthetic_private_art",
       };
+    p.householdCount = count;
     await ref.set(p);
     const selection = [];
     for (let i = 1; i <= count; i++) {
-      const id = "sample_" + String(i).padStart(3, "0");
+      const id = "wh_fixture_" + String(i).padStart(3, "0");
       const rowRef = ref.collection("households").doc(id);
-      const row = (await rowRef.get()).data() as WeddingHousehold;
+      const row = newWeddingHousehold(id);
+      row.firstName = "Recipient " + i;
+      row.envelopeName = row.firstName;
+      row.insideName = row.firstName;
+      row.identityConfirmed = true;
+      row.insideNameConfirmed = true;
       row.addressConfirmed = true;
-      row.address.address1 = i + " Sample Road";
+      row.address = { ...p.returnAddress, address1: i + " Sample Road", address2: "" };
       if (i === 1) {
         row.envelopeName = "Noor Vale and Kit Gale";
         row.firstName = "Noor Vale and Kit Gale";
@@ -173,7 +179,7 @@ async function prepare() {
     });
     await project
       .collection("households")
-      .doc("sample_001")
+      .doc("wh_fixture_001")
       .update({
         envelopeName: "Edited later",
         bodyOverride: "Not the paid note.",
@@ -183,7 +189,7 @@ async function prepare() {
     assert.equal(pass1.length, 1);
     assert.equal(pass2.length, 1);
     assert.notEqual(pass1[0].batchId, pass2[0].batchId);
-    const key = digest(["wedding-mock-mail", large.batchId, "sample_001"]);
+    const key = digest(["wedding-mock-mail", large.batchId, "wh_fixture_001"]);
     const proof = (
       await db.collection("weddingMockProvider").doc(key).get()
     ).data()!;
@@ -223,11 +229,11 @@ async function prepare() {
       await checkout
         .weddingBatchRef(large.batchId)
         .collection("cards")
-        .doc("sample_001")
+        .doc("wh_fixture_001")
         .get()
     ).data()!;
     assert.equal(digest(actualFrozen.card), proof.payload.contentHash);
-    const smallKey = digest(["wedding-mock-mail", small.batchId, "sample_001"]);
+    const smallKey = digest(["wedding-mock-mail", small.batchId, "wh_fixture_001"]);
     assert.notEqual(smallKey, key);
     const preset = (
       await db.collection("weddingMockProvider").doc(smallKey).get()

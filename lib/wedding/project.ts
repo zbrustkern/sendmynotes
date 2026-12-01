@@ -5,7 +5,7 @@ import { sanitizeAttributionSnapshot } from '../attribution-classifier';
 import { firestoreDb } from '../firebase-admin';
 import { CARD_PRESETS } from '../card-presets';
 import { canonicalWeddingJSON, weddingHash } from './hash';
-import { blankWeddingAddress, newWeddingHousehold, resolveWeddingNote, weddingApprovalFingerprint, weddingOverflow, weddingRowReady, weddingWordingIssues, WEDDING_DAY, WEDDING_MAX_HOUSEHOLDS, type WeddingActor, type WeddingHousehold, type WeddingProject } from './domain';
+import { blankWeddingAddress, isWeddingSampleHousehold, weddingAddressReady, newWeddingHousehold, resolveWeddingNote, weddingApprovalFingerprint, weddingOverflow, weddingRowReady, weddingWordingIssues, WEDDING_DAY, WEDDING_MAX_HOUSEHOLDS, type WeddingActor, type WeddingHousehold, type WeddingProject, type WeddingRecipientEntryMethod } from './domain';
 import { WeddingError, assertWeddingActorInTransaction, assertWeddingMutable, assertWeddingRecent, newWeddingSecret, newWeddingSession, publicWeddingActor, weddingId, weddingInviteRef, weddingProjectRef, weddingSessionRef, type WeddingIdentity, type WeddingInvite, type WeddingMember } from './server';
 import { isLegacyWeddingReceiptInvite } from './legacy-receipt-invites';
 import { ARTWORK_POLICY } from './artwork-policy';
@@ -34,8 +34,9 @@ const START_SHARD_WEIGHT_LIMIT = 150;
 export function sanitizeWeddingAttribution(raw: unknown): Record<string, unknown> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const src = raw as Record<string, unknown>;
-  const gpc = src.gpc === true;
-  const optOut = src.optOut === true;
+  const consent = (src.attributionV2 as { consentState?: unknown } | undefined)?.consentState;
+  const gpc = src.gpc === true || consent === "gpc_restricted";
+  const optOut = src.optOut === true || consent === "denied";
   if (gpc || optOut) {
     return { ...(gpc ? { gpc: true } : {}), ...(optOut ? { optOut: true } : {}) };
   }
@@ -64,12 +65,12 @@ export function sanitizeWeddingAttribution(raw: unknown): Record<string, unknown
   return Object.keys(out).length ? out : undefined;
 }
 
-export async function createWeddingProject(deviceId:string,sample=false,options:{attribution?:unknown;shard?:number;profile?:StudioProfileId}={}) {
+export async function createWeddingProject(deviceId:string,sample=false,options:{attribution?:unknown;founderTest?:boolean;shard?:number;profile?:StudioProfileId}={}) {
   const id=`wp_${randomUUID()}`,actorId=`wa_${randomUUID()}`,session=newWeddingSecret(),at=Date.now();
   const profile=studioProfileId(options.profile), studio=studioProfile(profile);
-  const preset=CARD_PRESETS.find(p=>p.id==='preset-thankyou-botanical')!;
+  const preset=CARD_PRESETS.find(p=>p.id===(profile==='kids'?'preset-bday-balloons-arch':profile==='corporate'?'preset-thinking-misty-pines':'preset-thankyou-botanical'))!;
   const attribution=sanitizeWeddingAttribution(options.attribution);
-  const project:WeddingProject={id,profile,revision:1,ownerId:actorId,sharedBody:sample?studio.sampleBody:studio.defaultBody,signOff:sample?studio.sampleSignOff:studio.defaultSignOff,handwriting:studio.suggestedFonts[0],cover:{kind:'preset',id:preset.id,url:preset.imageUrl},returnAddress:{...blankWeddingAddress(),firstName:'',lastName:''},templates:[],purchasedCount:0,activeBatchId:null,householdCount:sample?studio.sampleSize:0,writingMode:'shared',createdAt:at,updatedAt:at,expiresAt:at+PROJECT_RETENTION_DAYS*WEDDING_DAY,claimedAt:null,pilotInviteId:null,...(attribution?{attribution}:{})};
+  const project:WeddingProject={id,profile,revision:1,ownerId:actorId,sharedBody:sample?studio.sampleBody:studio.defaultBody,signOff:sample?studio.sampleSignOff:studio.defaultSignOff,handwriting:studio.suggestedFonts[0],cover:{kind:'preset',id:preset.id,url:preset.imageUrl},returnAddress:{...blankWeddingAddress(),firstName:'',lastName:''},templates:[],purchasedCount:0,activeBatchId:null,householdCount:sample?studio.sampleSize:0,sampleProject:sample,founderTest:options.founderTest===true,writingMode:'shared',createdAt:at,updatedAt:at,expiresAt:at+PROJECT_RETENTION_DAYS*WEDDING_DAY,claimedAt:null,pilotInviteId:null,...(attribution?{attribution}:{})};
   const member:WeddingMember={id:actorId,role:'owner',uid:null,canPay:true,canExport:true,revoked:false,createdAt:at,updatedAt:at};
   const limits=firestoreDb.collection('weddingStartLimits');
   const rateRef=limits.doc(weddingHash(deviceId));
@@ -86,7 +87,7 @@ export async function createWeddingProject(deviceId:string,sample=false,options:
     tx.set(globalRef,{used:total+weight,expiresAt:(hour+1)*3_600_000});
     tx.set(rateRef,{count:used+1,expiresAt:fresh?at+WEDDING_DAY:rate!.expiresAt});tx.create(weddingProjectRef(id),project);tx.create(weddingProjectRef(id).collection('members').doc(actorId),member);tx.create(weddingSessionRef(session.id),newWeddingSession(id,actorId));
     if (sample) {
-      const gifts = profile==='corporate' ? ['The workshop discussion','The product demonstration','A question about implementation'] : profile==='kids' ? ['The watercolor paints','The puzzle','The birthday book'] : ['The blue serving bowl', 'The linen napkins', 'The picnic blanket', 'The recipe book', 'A wedding check', 'The tea set', 'The garden trowel', 'The cake stand'];
+      const gifts = profile==='corporate' ? ['An afternoon by the lake','A family update','A conversation worth continuing'] : profile==='kids' ? ['The watercolor paints','The puzzle','The birthday book'] : ['The blue serving bowl', 'The linen napkins', 'The picnic blanket', 'The recipe book', 'A wedding check', 'The tea set', 'The garden trowel', 'The cake stand'];
       const missingStreet = new Set(profile==='corporate'?[7,40]:profile==='kids'?[7]:[7,40,68,96]);
       const households = weddingProjectRef(id).collection('households');
       for (let n = 1; n <= studio.sampleSize; n++) {
@@ -166,20 +167,33 @@ export async function saveWeddingProject(actor:WeddingActor,input:Record<string,
     const overflow=weddingOverflow(next,rows);
     if(preview)return {overflow,affected:rows.filter(r=>!r.paidBatchId&&!project.paidHouseholds?.[r.id]&&weddingApprovalFingerprint(project,r)!==weddingApprovalFingerprint(next,r)).map(r=>r.id)};
     for(const row of rows){if(row.paidBatchId||project.paidHouseholds?.[row.id])continue;if(weddingApprovalFingerprint(project,row)!==weddingApprovalFingerprint(next,row)){tx.set(weddingProjectRef(project.id).collection('households').doc(row.id),{...row,revision:row.revision+1,contentRevision:row.contentRevision+1,approvedFingerprint:null});}}
-    tx.set(weddingProjectRef(project.id),bump(next));return {overflow};
+    const frontSaved = Boolean(requestedCover) && !project.measuredProgress?.frontSaved;
+    if (frontSaved) next.measuredProgress = { ...project.measuredProgress, frontSaved: true };
+    tx.set(weddingProjectRef(project.id),bump(next));return {overflow,frontSaved};
   });
 }
 export async function saveWeddingHousehold(actor:WeddingActor,input:Record<string,unknown>) {
   const id=input.id?weddingId(input.id):`wh_${randomUUID()}`;
-  await firestoreDb.runTransaction(async tx=>{
+  return firestoreDb.runTransaction(async tx=>{
     const {project}=await assertWeddingActorInTransaction(tx,actor);assertWeddingMutable(project);
     const ref=weddingProjectRef(project.id).collection('households').doc(id),snap=await tx.get(ref);const row=snap.exists?snap.data() as WeddingHousehold:newWeddingHousehold(id);
     if(snap.exists){editableRow(project,row);matchVersion(row.revision,input.revision);}else if(project.householdCount>=WEDDING_MAX_HOUSEHOLDS)throw new WeddingError('household_limit','A project can contain up to 250 households.',409);
     const next=householdPatch(row,input.patch,project),changed=weddingApprovalFingerprint(project,row)!==weddingApprovalFingerprint(project,next);
     if(changed){next.approvedFingerprint=null;next.contentRevision=row.contentRevision+1;}
     next.revision=snap.exists?row.revision+1:1;
-    tx.set(ref,next);tx.set(weddingProjectRef(project.id),{...bump(project),householdCount:project.householdCount+(snap.exists?0:1)});
-  });return {householdId:id};
+    const patch = object(input.patch);
+    const recipientMethod: WeddingRecipientEntryMethod | null = !project.measuredProgress?.recipientMethod &&
+      (patch.addressConfirmed === true || patch.identityConfirmed === true) &&
+      !isWeddingSampleHousehold(id) && !next.excluded && next.identityConfirmed && weddingAddressReady(next)
+      ? next.provenance?.length ? "import" : "manual"
+      : null;
+    tx.set(ref,next);tx.set(weddingProjectRef(project.id),{
+      ...bump(project),
+      householdCount:project.householdCount+(snap.exists?0:1),
+      ...(recipientMethod ? { measuredProgress: { ...project.measuredProgress, recipientMethod } } : {}),
+    });
+    return {householdId:id,recipientMethod};
+  });
 }
 export async function approveWeddingHouseholds(actor:WeddingActor,input:Record<string,unknown>) {
   if(!Array.isArray(input.ids)||input.ids.length<1||input.ids.length>250)throw new WeddingError('invalid_selection','Select households to approve.');
@@ -193,7 +207,11 @@ export async function approveWeddingHouseholds(actor:WeddingActor,input:Record<s
     const rows=docs.map((doc,i)=>{if(!doc.exists)throw new WeddingError('not_found','A household was not found.',404);const row=doc.data() as WeddingHousehold;editableRow(project,row);const revisions=input.revisions;matchVersion(row.revision,Array.isArray(revisions)?revisions[i]:object(revisions)[ids[i]]);if(row.excluded)throw new WeddingError('excluded','Include the household before approving it.',409);const issues=weddingWordingIssues(project,row);if(issues.length)throw new WeddingError('wording_review',issues[0],409);if(input.mode==='shared'&&(row.bodyOverride!==null||row.signOffOverride!==null))throw new WeddingError('personal_review','Review customized notes individually.',409);return row;});
     if(input.mode==='shared'&&new Set(rows.map(row=>row.templateId)).size>1)throw new WeddingError('template_review','Approve one displayed template group at a time.',409);
     for(const row of rows)tx.set(weddingProjectRef(project.id).collection('households').doc(row.id),{...row,revision:row.revision+1,approvedFingerprint:weddingApprovalFingerprint(project,row),approvedAt:Date.now(),approvedBy:actor.actorId});
-    tx.set(weddingProjectRef(project.id),bump(project));audit(tx,project.id,actor.actorId,'approved',String(rows.length));return {approved:rows.length};
+    const approvedRealNote = !project.measuredProgress?.noteApproved && rows.some(row=>!isWeddingSampleHousehold(row.id));
+    tx.set(weddingProjectRef(project.id), {
+      ...bump(project),
+      ...(approvedRealNote ? { measuredProgress: { ...project.measuredProgress, noteApproved: true } } : {}),
+    });audit(tx,project.id,actor.actorId,'approved',String(rows.length));return {approved:rows.length,approvedRealNote};
   });
 }
 const importKeys=['id','sourceId','source','sources','sourceRowId','sourceHash','sheet','row','envelopeName','firstName','lastName','insideName','insideNames','greeting','gift','memory','address','street1','street2','city','state','zip','country','body','bodyOverride','signOffOverride','alreadyThanked','excluded','guestCount','issues','addressConfirmed','insideNameConfirmed','identityConfirmed'];
@@ -236,7 +254,15 @@ export async function importWeddingHouseholds(actor:WeddingActor,input:Record<st
     for (let i = 0; i < receipts.length; i += 20) {
       tx.create(importRef.collection('pages').doc(String(i/20).padStart(3,'0')), {rows:receipts.slice(i,i+20)});
     }
-    tx.create(importRef,{id:importId,hash,mappingVersion,createdAt:at,imported:fresh.length,conflicts});tx.set(ref,{...bump(project),householdCount:project.householdCount+fresh.length});return {imported:fresh.length,conflicts,replay:false};
+    const validImportedRecipient = !project.measuredProgress?.recipientMethod &&
+      fresh.some(row=>!row.excluded&&row.identityConfirmed&&weddingAddressReady(row));
+    tx.create(importRef,{id:importId,hash,mappingVersion,createdAt:at,imported:fresh.length,conflicts});
+    tx.set(ref,{
+      ...bump(project),
+      householdCount:project.householdCount+fresh.length,
+      ...(validImportedRecipient ? { measuredProgress: { ...project.measuredProgress, recipientMethod: "import" } } : {}),
+    });
+    return {imported:fresh.length,conflicts,replay:false,validImportedRecipient};
   });
 }
 
@@ -361,10 +387,17 @@ export async function exportWeddingTracker(actor:WeddingActor,includeGift=false)
 }
 export async function acceptWeddingAddress(actor:WeddingActor,input:Record<string,unknown>) {
   const id=weddingId(input.id);
-  await firestoreDb.runTransaction(async tx=>{
+  return firestoreDb.runTransaction(async tx=>{
     const {project}=await assertWeddingActorInTransaction(tx,actor),ref=weddingProjectRef(project.id).collection('households').doc(id),row=(await tx.get(ref)).data() as WeddingHousehold|undefined;
     if(!row)throw new WeddingError('not_found','Household not found.',404);editableRow(project,row);matchVersion(row.revision,input.revision);if(!row.pendingAddress)throw new WeddingError('no_address','There is no submitted address to review.',409);
-    tx.set(ref,{...row,address:row.pendingAddress.address,addressConfirmed:true,addressRevision:row.addressRevision+1,revision:row.revision+1,addressEvidence:'sender_confirmed',pendingAddress:null});tx.set(weddingProjectRef(project.id),bump(project));audit(tx,project.id,actor.actorId,'address_accepted',id);
+    const next = {...row,address:row.pendingAddress.address,addressConfirmed:true,addressRevision:row.addressRevision+1,revision:row.revision+1,addressEvidence:'sender_confirmed' as const,pendingAddress:null};
+    const accepted = !project.measuredProgress?.recipientMethod &&
+      !isWeddingSampleHousehold(id) && !next.excluded && next.identityConfirmed && weddingAddressReady(next);
+    tx.set(ref,next);tx.set(weddingProjectRef(project.id),{
+      ...bump(project),
+      ...(accepted ? { measuredProgress: { ...project.measuredProgress, recipientMethod: "recipient_link" } } : {}),
+    });audit(tx,project.id,actor.actorId,'address_accepted',id);
+    return {recipientMethod:accepted?"recipient_link":null};
   });
 }
 export async function revokeWeddingSession(actor:WeddingActor,sessionId:unknown) {

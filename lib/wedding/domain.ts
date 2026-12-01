@@ -21,7 +21,15 @@ export interface WeddingProject {
   pilotInviteId?: string|null; recoveryInviteId?: string|null; deletedAt?: number;
   paymentReconciliationRequired?: boolean; paidHouseholds?: Record<string,string>;
   attribution?: Record<string, unknown>;
+  sampleProject?: boolean;
+  founderTest?: boolean;
+  measuredProgress?: {
+    frontSaved?: boolean;
+    recipientMethod?: WeddingRecipientEntryMethod;
+    noteApproved?: boolean;
+  };
 }
+export type WeddingRecipientEntryMethod = "manual" | "import" | "recipient_link";
 export interface WeddingProvenance { importId: string; sourceRowId: string; sourceHash: string; sheet?: string; row?: number }
 export interface WeddingHousehold {
   id: string; revision: number; envelopeName: string; firstName: string; lastName: string; insideName: string;
@@ -76,6 +84,9 @@ export function weddingAddressReady(row: WeddingHousehold): boolean {
   const a = row.address;
   const structural = validateMailingAddress({firstName:row.firstName,lastName:row.lastName,street1:a.address1,street2:a.address2,city:a.city,state:a.state,zip:a.zip,country:a.country});
   return row.addressConfirmed && structural.valid && Boolean(a.zip.trim()) && !!getSupplierCountry(a.country) && Array.from(row.firstName).length <= 80 && Array.from(row.lastName).length <= 80;
+}
+export function isWeddingSampleHousehold(id: string): boolean {
+  return id.startsWith("sample_");
 }
 export function weddingRowReady(project: WeddingProject,row: WeddingHousehold): boolean {
   return !row.excluded && !row.paidBatchId && !project.paidHouseholds?.[row.id] && !weddingWordingIssues(project,row).length && weddingAddressReady(row) && row.approvedFingerprint === weddingApprovalFingerprint(project,row);

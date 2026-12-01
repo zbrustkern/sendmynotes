@@ -1,5 +1,6 @@
 "use client";
 
+import { StudioMeasurementPanel } from "./StudioMeasurementPanel";
 import GroupPricePlan from "./GroupPricePlan";
 import React, { useCallback, useEffect, useState } from "react";
 import {
@@ -195,6 +196,7 @@ export function WeddingBatchesPanel() {
 
   return (
     <div className="space-y-5">
+      <StudioMeasurementPanel />
       <GroupPricePlan />
       <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-6 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">

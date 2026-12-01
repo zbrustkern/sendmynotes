@@ -393,10 +393,10 @@ async function main() {
       pi.amount_received = pi.amount;
       await confirmWeddingPayment(actor, batchId);
 
-      // Verify financial_facts has livemode: true and commercialKind: "paid_customer"
+      // This live capture belongs to an explicitly identified tester.
       const factSnap = await db.collection(FINANCIAL_FACTS_COLLECTION).doc(`fact_cap_${pi.id}`).get();
       assert.equal(factSnap.data()?.livemode, true);
-      assert.equal(factSnap.data()?.commercialKind, "paid_customer");
+      assert.equal(factSnap.data()?.commercialKind, "founder_test");
 
       // Email confirmation reports capture and is idempotent.
       const htmlContent = buildWeddingConfirmationEmailContent({

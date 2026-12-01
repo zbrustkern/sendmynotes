@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import { firestoreDb } from "../firebase-admin";
 import { studioProfile, type StudioProfileId } from "./profiles";
+import { STUDIO_RECEIPT_PATH, type MeasuredStudio } from "./measurement";
 import { weddingReceiptMailingStatus } from "./receipt-status";
 
-export const WEDDING_RECEIPT_PATH = "/thank-you/batch-receipt";
+export const WEDDING_RECEIPT_PATH = STUDIO_RECEIPT_PATH;
 
 export interface WeddingReceiptBatch {
   status?: string;
   buyerEmail?: string | null;
   projectId?: string;
-  studioProfile?: StudioProfileId | null;
+  studioProfile?: MeasuredStudio | null;
   paymentMode?: string;
   capturedCents?: number;
   refundedCents?: number;

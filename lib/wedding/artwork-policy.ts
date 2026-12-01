@@ -87,6 +87,8 @@ export function assertNormalizedWeddingFront(bytes:Buffer):ArtworkOrientation {
 export const WEDDING_ARTWORK_PRESETS = Object.freeze({
   'preset-thankyou-botanical': '/presets/thank-you-botanical.jpg',
   'preset-thankyou-laurel': '/presets/thank-you-laurel-wreath.jpg',
+  'preset-bday-balloons-arch': '/presets/birthday-balloons.jpg',
+  'preset-thinking-misty-pines': '/presets/thinking-of-you-misty-pines.jpg',
   'preset-love-roses': '/presets/love-roses.jpg',
 });
 export function weddingArtworkPreset(id: string): string | null {

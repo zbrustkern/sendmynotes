@@ -3,14 +3,14 @@ import { normalizeCountryCode, validateMailingAddress } from "../mailing-destina
 import { canonicalFields, type FieldMapping, type ImportField, type ParsedWeddingSource, type WeddingImportPreview, type WeddingImportRow } from "./import-contract";
 
 const aliases: Record<ImportField, string[]> = {
-  sourceId: ["Household ID", "Family ID", "Guest ID"], firstName: ["First Name", "Given Name"],
+  sourceId: ["Row ID", "Stable Row ID", "Recipient ID", "Stable ID", "Source ID", "Household ID", "Family ID", "Guest ID"], firstName: ["First Name", "Given Name"],
   lastName: ["Last Name", "Surname", "Family Name"], additionalGuest: ["Additional Guest", "Partner", "Plus One"],
-  envelopeName: ["Envelope Name", "Name", "Full Name","Addressee"], insideNames: ["Inside names", "Greeting","Salutation"],
+  envelopeName: ["Envelope Name", "Name", "Full Name","Addressee"], insideNames: ["Inside name", "Inside names", "Greeting name inside", "Greeting","Salutation"],
   street1: ["Address", "Address Line 1", "Street Address", "Street", "Mailing Address"],
   street2: ["Address Line 2", "Apt", "Apt or Suite","Unit","Apartment"], city: ["City","Town"],
   state: ["State","Province","Region","State or Province"], zip: ["ZIP","Zip Code","Postal Code","Postcode"],
   country: ["Country","Country Code"], gift: ["Gift","Gift description","Gift name"], giver: ["Giver","Giver as entered"],
-  giftId: ["Gift ID"], body: ["Message","Personal note","Thank-you message","Verbatim note"], status: ["Thank-you status","Thanked","Status"],
+  giftId: ["Gift ID"], body: ["Finished message", "Message","Personal note","Thank-you message","Verbatim note"], status: ["Thank-you status","Thanked","Status"],
 };
 const key = (value: string) => value.trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const byAlias = new Map(Object.entries(aliases).flatMap(([field, values]) => values.map(name => [key(name),field as ImportField] as const)));

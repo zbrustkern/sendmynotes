@@ -179,13 +179,14 @@ async function main(){
     });
     await test('HTTP requires same origin and allows cold guest uploads (pilot gated only when WEDDING_REQUIRE_PILOT=true); GET rechecks ownership',async()=>{
       let actor={projectId:project,actorId:'fictional-owner',pilot:false,verified:false},authCalls=0,readCalls=0;
-      const handlers=createWeddingArtworkHandlers(async()=>{authCalls++;return actor;},{intake:fast.intake,compose:fast.compose,read:async(p,id)=>{readCalls++;return fast.read(p,id);},adopt:async()=>{throw new WeddingArtworkError('unauthorized','Sign in.',401);}});
+      const handlers=createWeddingArtworkHandlers(async()=>{authCalls++;return actor;},{intake:fast.intake,compose:fast.compose,read:async(p,id,source)=>{readCalls++;return fast.read(p,id,source);},adopt:async()=>{throw new WeddingArtworkError('unauthorized','Sign in.',401);}});
       const cross=await multipart();cross.headers.set('origin','https://foreign.example');assert.equal((await handlers.POST(cross)).status,403);assert.equal(authCalls,0);
       process.env.WEDDING_REQUIRE_PILOT='true';
       try { assert.equal((await handlers.POST(await multipart())).status,403); } finally { delete process.env.WEDDING_REQUIRE_PILOT; }
       now+=61000;const ok=await handlers.POST(await multipart());assert.equal(ok.status,201);assert.deepEqual(await ok.json(),selected!);
       const preview=await handlers.GET(new Request(`https://cards.example/api/wedding/artwork?id=${selected!.assetId}`));assert.equal(preview.status,200);assert.equal(preview.headers.get('cache-control'),'private, no-store, max-age=0');assert.equal(preview.headers.get('content-type'),'image/png');
-      actor={...actor,projectId:foreign};assert.equal((await handlers.GET(new Request(`https://cards.example/api/wedding/artwork?id=${selected!.assetId}`))).status,404);assert.equal(readCalls,2);
+      const original=await handlers.GET(new Request(`https://cards.example/api/wedding/artwork?id=${selected!.assetId}&source=1`));assert.equal(original.status,200);assert.deepEqual(Buffer.from(await original.arrayBuffer()),await fast.read(project,selected!.assetId,true));
+      actor={...actor,projectId:foreign};assert.equal((await handlers.GET(new Request(`https://cards.example/api/wedding/artwork?id=${selected!.assetId}`))).status,404);assert.equal(readCalls,3);
       const denied=createWeddingArtworkHandlers(async()=>{throw new WeddingArtworkError('session_expired','Sign in.',401);});assert.equal((await denied.GET(new Request('https://cards.example?id=x'))).status,401);
     });
     await test('revocation during decode prevents attachment and preserves the accepted front',async()=>{

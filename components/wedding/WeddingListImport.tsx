@@ -12,7 +12,7 @@ import { errorMessage, pluralize, postWedding, weddingRequest } from "./client";
 
 import {studioProfile, type StudioProfileId} from '@/lib/wedding/profiles';
 const baseFields = {
-  sourceId: "Guest ID",
+  sourceId: "Stable row ID",
   firstName: "First name",
   lastName: "Last name",
   additionalGuest: "Additional guest",
@@ -27,7 +27,7 @@ const baseFields = {
   gift: "Gift",
   giver: "Gift giver",
   giftId: "Gift ID",
-  body: "Exact note",
+  body: "Finished message (optional)",
   status: "Thank-you status",
 };
 const editFields = [
@@ -112,7 +112,7 @@ export default function WeddingListImport({
   onPasteFocused,
 }: Props) {
   const studio=studioProfile(profile);
-  const fields=profile==='corporate'?{...baseFields,sourceId:'Recipient ID',additionalGuest:'Additional recipient',gift:'Conversation detail',giver:'Contact',giftId:'Detail ID',status:'Card status'}:baseFields;
+  const fields=profile==='corporate'?{...baseFields,additionalGuest:'Additional recipient',gift:'Personal detail',giver:'Contact',giftId:'Detail ID',status:'Card status'}:baseFields;
   const previewKey=projectId?'smn-import-preview-'+projectId:'smn-wedding-import-preview';
   const [file, setFile] = useState<File | null>(null),
     [paste, setPaste] = useState(""),
@@ -323,6 +323,19 @@ export default function WeddingListImport({
       <h3>Import your {studio.list}</h3>
       <p className="wed-meta">
         {profile === "wedding" ? "Use an export from Zola, The Knot, Joy or Minted, or choose a spreadsheet." : "Choose a spreadsheet with names, addresses and optional personal notes."} CSV, TSV, XLSX, VCF and text files up to 5 MB.
+      </p>
+      <p>
+        <a href="/templates/recipient-list-template.csv" download>
+          Download a fictional CSV template
+        </a>
+        {" "}Replace every example with your recipients. Keep each Row ID unique
+        and unchanged when importing the same person again, and format postal
+        codes as text to keep leading zeroes.
+      </p>
+      <p className="wed-meta">
+        Leave Finished message blank to use your shared note. For a finished
+        message, include the greeting and closing exactly as you want them;
+        nothing will be added. You will review each personal message before sending.
       </p>
       <fieldset disabled={busy}>
         <label>
@@ -768,12 +781,18 @@ export default function WeddingListImport({
                     <label key={f}>
                       {fields[f]}
                       {f === "body" ? (
-                        <textarea
-                          value={current[f]}
-                          onChange={(e) =>
-                            putRow({ ...current, [f]: e.target.value })
-                          }
-                        />
+                        <>
+                          <textarea
+                            value={current[f]}
+                            onChange={(e) =>
+                              putRow({ ...current, [f]: e.target.value })
+                            }
+                          />
+                          <small>
+                            Include the full message, greeting and closing. Leave
+                            blank to use the shared note.
+                          </small>
+                        </>
                       ) : (
                         <input
                           value={current[f]}

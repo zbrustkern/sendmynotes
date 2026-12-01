@@ -19,6 +19,7 @@ export default async function WeddingPage() {
   return (
     <WeddingWorkspace
       purchasingOpen={process.env.WEDDING_CHECKOUT_ENABLED === "true" || isFounderCohort}
+      founderPreview={isFounderCohort}
       stagingReviewOnly={process.env.STAGING_REVIEW_ONLY === "true"}
     />
   );

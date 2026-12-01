@@ -5,6 +5,7 @@ import {
   weddingAddressReady,
   weddingOverflow,
   weddingNoteFit,
+  weddingApprovalFingerprint,
 } from "@/lib/wedding/domain";
 import { studioProfile } from '@/lib/wedding/profiles';
 import { weddingFontDisplayName } from "@/lib/wedding/fonts";
@@ -43,6 +44,47 @@ const BRIDAL_STARTERS = [
     signOff: "With gratitude,",
   },
 ] as const;
+
+const GROUP_STARTERS = [
+  { id: "thinking-of-you", label: "Thinking of you", body: "You have been on my mind, and I wanted to send a little hello. I hope this note brings a bright moment to your day.", signOff: "Warmly," },
+  { id: "keep-in-touch", label: "Keep in touch", body: "I would love to hear how you are doing. Here is a little note to say I am thinking of you and hoping we can catch up soon.", signOff: "Warmly," },
+  { id: "client-note", label: "A client note (optional)", body: "I wanted to reach out with a personal note. Please feel free to get in touch whenever I can be helpful.", signOff: "Best," },
+] as const;
+
+type SharedNoteReview = {
+  projectId: string;
+  projectRevision: number;
+  templateId: string | null;
+  recipients: { id: string; revision: number; fingerprint: string; name: string; greeting: string; note: string }[];
+  exceptions: { id: string; name: string; reason: string }[];
+};
+
+/** Approval is bound to these displayed notes, never a newly computed selection. */
+export function captureSharedNoteReview(project: Project, rows: Person[], ids: string[], templateId: string | null): SharedNoteReview {
+  const review: SharedNoteReview = { projectId: project.id, projectRevision: project.revision, templateId, recipients: [], exceptions: [] };
+  for (const id of new Set(ids)) {
+    const row = rows.find(r => r.id === id);
+    if (!row) continue;
+    const reason = row.paidBatchId || project.paidHouseholds?.[row.id] ? "Purchased card — wording is locked."
+      : row.excluded ? "Skipped card."
+      : row.bodyOverride !== null || row.signOffOverride !== null ? "Personal wording — review this note individually."
+      : row.templateId !== templateId ? "Uses a different shared template."
+      : weddingWordingIssues(project, row).join(" ");
+    if (reason) review.exceptions.push({ id, name: row.envelopeName || "Unnamed recipient", reason });
+    else review.recipients.push({ id, revision: row.revision, fingerprint: weddingApprovalFingerprint(project, row), name: row.envelopeName, greeting: resolved(project, row).greeting, note: noteFor(project, row) });
+  }
+  return review;
+}
+
+export function sharedNoteReviewChanged(review: SharedNoteReview, project: Project, rows: Person[]) {
+  if (project.id !== review.projectId || project.revision !== review.projectRevision) return true;
+  return review.recipients.some(displayed => {
+    const row = rows.find(r => r.id === displayed.id);
+    return !row || row.revision !== displayed.revision || row.paidBatchId || project.paidHouseholds?.[row.id] || row.excluded ||
+      row.templateId !== review.templateId || row.bodyOverride !== null || row.signOffOverride !== null ||
+      weddingWordingIssues(project, row).length > 0 || weddingApprovalFingerprint(project, row) !== displayed.fingerprint;
+  });
+}
 
 const filters = [
   "All",
@@ -102,22 +144,24 @@ type WritingProps = PanelProps & {
   reviewNoteId?:string|null;
   registerFlush: (cb: () => Promise<boolean>) => () => void;
   onContinueToReview?: () => void;
+  onReview?: () => void | Promise<void>;
   onAddRecipients: () => void;
 };
 
 export function WritingPanel(props: WritingProps) {
   const {
     state: { project: p, households },
-    mutate,
     notify,
     registerFlush,
     onContinueToReview,
+    onReview,
     onAddRecipients,
   } = props;
   const studio = studioProfile(p.profile);
-  const starters = !p.profile || p.profile==='wedding' ? BRIDAL_STARTERS : [
-    {id:'shared-thanks',label:p.profile==='corporate'?'After a meeting':'After the party',body:studio.sampleBody,signOff:p.profile==='corporate'?'Best,':'Your friend,'},
-    p.profile==='corporate'?{id:'follow-up',label:'Keep in touch',body:'I enjoyed our conversation. Thank you for sharing what your team is working on. Please reach out if there is anything I can help with.',signOff:'Warm regards,'}:{id:'party-gift',label:'A birthday gift',body:'Thank you for my birthday present! It made my day feel extra special.',signOff:'Thank you,'},
+  const continueToReview = onReview || onContinueToReview;
+  const starters = !p.profile || p.profile==='wedding' ? BRIDAL_STARTERS : p.profile === 'corporate' ? GROUP_STARTERS : [
+    {id:'shared-thanks',label:'After the party',body:studio.sampleBody,signOff:'Your friend,'},
+    {id:'party-gift',label:'A birthday gift',body:'Thank you for my birthday present! It made my day feel extra special.',signOff:'Thank you,'},
   ];
   const cursorKey = "wed-cursor-" + p.id;
   const [current, setCurrent] = useState(() => {
@@ -144,7 +188,7 @@ export function WritingPanel(props: WritingProps) {
     [template, setTemplate] = useState(""),
     [selected, setSelected] = useState<Set<string>>(new Set()),
     [subset, setSubset] = useState<{body:string;signOff:string} | null>(null),
-    [preview, setPreview] = useState(false),
+    [preview, setPreview] = useState<SharedNoteReview | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [count, setCount] = useState(0),
@@ -160,6 +204,18 @@ export function WritingPanel(props: WritingProps) {
   const focusOnArrival = useRef<string | null>(props.reviewNoteId || null);
   const latest = useRef(props.state);
   latest.current = props.state;
+  const working = useRef(false);
+  const mutate: PanelProps["mutate"] = async (action, payload) => {
+    const result = await props.mutate(action, payload);
+    if (result.project && result.households) {
+      latest.current = {
+        ...latest.current,
+        project: result.project as Project,
+        households: result.households as Person[],
+      };
+    }
+    return result;
+  };
   const group = p.templates.find((t) => t.id === template);
   const inherited = {
     body: group?.body ?? p.sharedBody,
@@ -205,6 +261,7 @@ export function WritingPanel(props: WritingProps) {
     (r) =>
       !r.excluded &&
       !r.paidBatchId &&
+      !p.paidHouseholds?.[r.id] &&
       match(filter, p, r) &&
       [r.envelopeName, r.gift, r.insideName]
         .join(" ")
@@ -225,7 +282,6 @@ export function WritingPanel(props: WritingProps) {
       r.bodyOverride === null &&
       r.signOffOverride === null &&
       weddingWordingIssues(p, r).length === 0;
-  const eligible = selectedRows.filter(matchesShared);
   const reviewable = visible.filter(r => matchesShared(r) && !isApproved(p,r));
   const over = weddingOverflow(
     {
@@ -240,15 +296,17 @@ export function WritingPanel(props: WritingProps) {
     },
     households,
   );
-  const openRows = households.filter(r=>!r.excluded && !r.paidBatchId);
+  const openRows = households.filter(r=>!r.excluded && !r.paidBatchId && !p.paidHouseholds?.[r.id]);
   const totalNotes = openRows.length;
   const progress = openRows.filter(r=>isApproved(p,r)).length;
   const readyToSendCount = openRows.filter(r=>isReady(p,r)).length;
   const progressPct = totalNotes ? Math.round(progress / totalNotes * 100) : 0;
   const progressSummary = `${progress} of ${totalNotes} notes approved`;
   const defaultReaders = openRows.filter(r => r.templateId === (template || null) && r.bodyOverride === null).length;
-  const showPreview = () => {
-    setPreview(true);
+  const previewChanged = preview ? sharedNoteReviewChanged(preview, p, households) : false;
+  const showPreview = (ids = selectedRows.map(r => r.id), templateId = template || null) => {
+    const snapshot = latest.current;
+    setPreview(captureSharedNoteReview(snapshot.project, snapshot.households, ids, templateId));
     requestAnimationFrame(() => document.getElementById("wed-shared-preview")?.focus());
   };
 
@@ -260,6 +318,8 @@ export function WritingPanel(props: WritingProps) {
     } catch {}
   };
   const work = async (fn: () => Promise<void>) => {
+    if (working.current) return;
+    working.current = true;
     setBusy(true);
     setError("");
     try {
@@ -267,16 +327,18 @@ export function WritingPanel(props: WritingProps) {
     } catch (e) {
       setError(errorMessage(e));
     } finally {
+      working.current = false;
       setBusy(false);
     }
   };
   async function changeMode(m: "individual" | "shared") {
-    if (!(await shared.flush()) || !(await rowFlush.current())) return;
+    if (!(await shared.flush()) || !(await rowFlush.current())) return false;
     await mutate("saveProject", {
       revision: latest.current.project.revision,
       patch: { writingMode: m },
     });
     setMode(m);
+    return true;
   }
   async function approve(row: Person) {
     if (!(await shared.flush()) || !(await rowFlush.current())) return;
@@ -346,11 +408,13 @@ export function WritingPanel(props: WritingProps) {
           <strong>{progressSummary}</strong>
           <div className="wed-actions" style={{ margin: 0 }}>
             <span className="wed-meta">{readyToSendCount} ready to send</span>
-            {readyToSendCount > 0 && onContinueToReview && (
+            {readyToSendCount > 0 && continueToReview && (
               <button
                 type="button"
                 className="wed-primary"
-                onClick={onContinueToReview}
+                onClick={() => void work(async () => {
+                  if ((await shared.flush()) && (await rowFlush.current())) await continueToReview?.();
+                })}
               >
                 Review &amp; send →
               </button>
@@ -374,13 +438,13 @@ export function WritingPanel(props: WritingProps) {
       <div className="wed-actions">
         <button
           aria-pressed={mode === "shared"}
-          onClick={() => void work(() => changeMode("shared"))}
+          onClick={() => void work(async () => { await changeMode("shared"); })}
         >
           Shared note
         </button>
         <button
           aria-pressed={mode === "individual"}
-          onClick={() => void work(() => changeMode("individual"))}
+          onClick={() => void work(async () => { await changeMode("individual"); })}
         >
           Personal notes
         </button>
@@ -404,7 +468,7 @@ export function WritingPanel(props: WritingProps) {
                     const v = e.target.value;
                     if (await shared.flush()) {
                       setTemplate(v);
-                      setPreview(false);
+                      setPreview(null);
                     }
                   }}
                 >
@@ -428,7 +492,7 @@ export function WritingPanel(props: WritingProps) {
                     key={starter.id}
                     type="button"
                     onClick={() => {
-                      setPreview(false);
+                      setPreview(null);
                       shared.update({
                         ...shared.value,
                         body: starter.body,
@@ -448,7 +512,7 @@ export function WritingPanel(props: WritingProps) {
                   rows={4}
                   value={shared.value.body}
                   onChange={(e) => {
-                    setPreview(false);
+                    setPreview(null);
                     shared.update({ ...shared.value, body: e.target.value });
                   }}
                 />
@@ -461,7 +525,7 @@ export function WritingPanel(props: WritingProps) {
                   placeholder={studio.defaultSignOff + " Your name"}
                   value={shared.value.signOff}
                   onChange={(e) => {
-                    setPreview(false);
+                    setPreview(null);
                     shared.update({ ...shared.value, signOff: e.target.value });
                   }}
                 />
@@ -501,10 +565,68 @@ export function WritingPanel(props: WritingProps) {
                 if (!(await shared.flush()) || !(await rowFlush.current())) return;
                 const snapshot = latest.current;
                 const ids = new Set(visible.map(r=>r.id));
-                setSelected(new Set(snapshot.households.filter(r=>ids.has(r.id) && r.templateId === (template || null) &&
-                  r.bodyOverride === null && r.signOffOverride === null && !isApproved(snapshot.project,r) && !weddingWordingIssues(snapshot.project,r).length).map(r=>r.id)));
-                showPreview();
+                const reviewedIds = snapshot.households.filter(r=>ids.has(r.id) && r.templateId === (template || null) &&
+                  r.bodyOverride === null && r.signOffOverride === null && !isApproved(snapshot.project,r) && !weddingWordingIssues(snapshot.project,r).length).map(r=>r.id);
+                setSelected(new Set(reviewedIds));
+                showPreview(reviewedIds);
               })}>Review shared notes{shared.dirty ? "" : ` (${reviewable.length})`}</button>
+              {preview && (
+                <section className="wed-notice" aria-labelledby="wed-shared-preview">
+                  <h3 tabIndex={-1} id="wed-shared-preview">Review {pluralize(preview.recipients.length, "shared note")}</h3>
+                  <p>These are the exact words for the named recipients below, including each greeting and sign-off. You can approve a note while waiting for an address.</p>
+                  <ul className="wed-list wed-scroll">
+                    {preview.recipients.map((r, index) => (
+                      <li key={r.id}>
+                        <details open={index === 0}>
+                          <summary>{r.name} · {r.greeting || "No greeting"}</summary>
+                          <pre className="wed-letter" aria-label={`Exact note for ${r.name}`}>{r.note}</pre>
+                        </details>
+                      </li>
+                    ))}
+                  </ul>
+                  {preview.exceptions.length > 0 && <>
+                    <p>{pluralize(preview.exceptions.length, "selected recipient")} will not be included in this approval:</p>
+                    <ul>{preview.exceptions.map(r => <li key={r.id}>
+                      <strong>{r.name}</strong> · {r.reason}{" "}
+                      {openRows.some(row => row.id === r.id) && <button type="button" disabled={busy} onClick={() => void work(async () => {
+                        if (!(await changeMode("individual"))) return;
+                        setFilter("All");
+                        setQuery("");
+                        goto(r.id);
+                        setPreview(null);
+                      })}>Review individually</button>}
+                    </li>)}</ul>
+                  </>}
+                  {previewChanged && <p role="alert">A saved note or recipient changed. Review the updated notes before approving.</p>}
+                  <div className="wed-actions">
+                    <button
+                      type="button"
+                      className="wed-primary"
+                      disabled={!preview.recipients.length || busy || previewChanged}
+                      onClick={() => void work(async () => {
+                        const displayed = preview;
+                        if (!(await shared.flush()) || !(await rowFlush.current())) return;
+                        if (sharedNoteReviewChanged(displayed, latest.current.project, latest.current.households)) {
+                          throw new Error("A saved note or recipient changed. Review the updated notes before approving.");
+                        }
+                        await mutate("approve", {
+                          ids: displayed.recipients.map(r => r.id),
+                          revisions: Object.fromEntries(displayed.recipients.map(r => [r.id, r.revision])),
+                          projectRevision: displayed.projectRevision,
+                          mode: "shared",
+                        });
+                        setPreview(null);
+                        notify(pluralize(displayed.recipients.length, "shared note") + " approved.");
+                        await continueToReview?.();
+                      })}
+                    >Approve {preview.recipients.length} and continue to Review</button>
+                    {previewChanged && <button type="button" disabled={busy} onClick={() => void work(async () => {
+                      if ((await shared.flush()) && (await rowFlush.current()))
+                        showPreview([...preview.recipients, ...preview.exceptions].map(r => r.id), preview.templateId);
+                    })}>Review updated notes</button>}
+                  </div>
+                </section>
+              )}
               {p.templates.length < 4 && (
                 <details>
                   <summary>Create another shared template</summary>
@@ -577,7 +699,7 @@ export function WritingPanel(props: WritingProps) {
             <button
               onClick={() => {
                 setSelected(new Set(visible.map((r) => r.id)));
-                setPreview(false);
+                setPreview(null);
               }}
             >
               Select {visible.length} shown
@@ -585,7 +707,7 @@ export function WritingPanel(props: WritingProps) {
             <button
               onClick={() => {
                 setSelected(new Set());
-                setPreview(false);
+                setPreview(null);
               }}
             >
               Clear selection
@@ -603,7 +725,7 @@ export function WritingPanel(props: WritingProps) {
                       if (e.target.checked) set.add(r.id);
                       else set.delete(r.id);
                       setSelected(set);
-                      setPreview(false);
+                      setPreview(null);
                     }}
                   />
                   {r.envelopeName}
@@ -655,55 +777,11 @@ export function WritingPanel(props: WritingProps) {
                       projectRevision:latest.current.project.revision, ...subset,
                     });
                     setTemplate(String(result.templateId ?? "")); setSubset(null); setSelected(new Set(uncustomized.map(r=>r.id)));
-                    showPreview();
+                    showPreview(uncustomized.map(r=>r.id), String(result.templateId || "") || null);
                   })}>Apply to {pluralize(uncustomized.length,"selected recipient")}</button>
                   <button onClick={()=>setSubset(null)}>Cancel wording edit</button>
                 </> : <button disabled={!uncustomized.length} onClick={()=>setSubset({...shared.value})}>Write a group note</button>}
               </details>)}
-              {preview && (
-                <section className="wed-notice">
-                  <h3 tabIndex={-1} id="wed-shared-preview">Approve the shared note</h3>
-                  <pre className="wed-letter">
-                    {inherited.body + "\n\n" + inherited.signOff}
-                  </pre>
-                  <p>
-                    {eligible.length} included ·{" "}
-                    {selectedRows.length - eligible.length} need a quick look
-                    first.
-                  </p>
-                  <ul className="wed-list wed-scroll">
-                    {eligible.map((r) => (
-                      <li key={r.id}>
-                        <button onClick={() => goto(r.id)}>
-                          {r.envelopeName}
-                        </button>{" "}
-                        {resolved(p, r).greeting || "(No greeting)"}
-                      </li>
-                    ))}
-                  </ul>
-                  <button
-                    className="wed-primary"
-                    disabled={!eligible.length || busy}
-                    onClick={() =>
-                      void work(async () => {
-                        await mutate("approve", {
-                          ids: eligible.map((r) => r.id),
-                          revisions: Object.fromEntries(
-                            eligible.map((r) => [r.id, r.revision]),
-                          ),
-                          projectRevision: p.revision,
-                          mode: "shared",
-                        });
-                        setPreview(false);
-                        notify("Shared notes approved.");
-                      })
-                    }
-                  >
-                    Approve shared note for{" "}
-                    {pluralize(eligible.length, "selected recipient")}
-                  </button>
-                </section>
-              )}
             </>
           )}
           <div className="wed-actions">
@@ -720,6 +798,7 @@ export function WritingPanel(props: WritingProps) {
           {showAI && (
             <DraftAssistant
               {...props}
+              mutate={mutate}
               ids={
                 selectedRows.length
                   ? selectedRows
@@ -761,6 +840,7 @@ export function WritingPanel(props: WritingProps) {
               <RowWriter
                 key={person.id}
                 {...props}
+                mutate={mutate}
                 row={person}
                 individual={mode === "individual"}
                 beforePersonal={shared.flush}

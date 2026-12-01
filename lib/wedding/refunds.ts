@@ -26,6 +26,7 @@ type RefundJob = {
   actor: string;
   batchPaymentMode?: string;
   hasPromotion?: boolean;
+  batchFounderTest?: boolean;
 };
 const jobRef = (id: string) =>
   firestoreDb.collection("weddingRefunds").doc(safeId(id));
@@ -175,7 +176,8 @@ export async function applyWeddingRefund(refund: Stripe.Refund) {
       providerId: refund.id,
       batchPaymentMode: b.paymentMode,
       hasPromotion: Boolean(b.quote?.promotion),
-    } as RefundJob & { batchPaymentMode?: string; hasPromotion?: boolean };
+      batchFounderTest: b.founderTest === true,
+    } satisfies RefundJob;
   });
   if (job.status === "succeeded") {
     const batchDoc =
@@ -184,6 +186,7 @@ export async function applyWeddingRefund(refund: Stripe.Refund) {
         : undefined;
     const batchPaymentMode = job.batchPaymentMode ?? batchDoc?.paymentMode;
     const hasPromotion = job.hasPromotion ?? Boolean(batchDoc?.quote?.promotion);
+    const founderTest = job.batchFounderTest ?? batchDoc?.founderTest === true;
     const isLive = batchPaymentMode === "live";
     if (isLive !== runtime.expectedLivemode) {
       throw new WeddingCheckoutError("Refund payment mode mismatch.", 409);
@@ -196,7 +199,7 @@ export async function applyWeddingRefund(refund: Stripe.Refund) {
       currency: refund.currency,
       providerRefundStatus: "succeeded",
       livemode: isLive,
-      commercialKind: isLive
+      commercialKind: isLive && !founderTest
         ? hasPromotion
           ? "discounted_paid"
           : "paid_customer"

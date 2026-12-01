@@ -24,7 +24,7 @@ export default function ThankYouPage() {
           <div className="wed-actions">
             <Suspense>
               <WeddingLink href="/send/group" className="wed-primary">Group cards</WeddingLink>
-              <WeddingLink href="/thank-you/kids-birthday" className="wed-link">Kids’ birthday thank-yous</WeddingLink>
+              <WeddingLink href="/thank-you/kids-birthday" className="wed-primary">Kids’ birthday thank-yous</WeddingLink>
               <WeddingLink href="/thank-you/wedding" className="wed-primary">
                 Wedding thank-you notes
               </WeddingLink>

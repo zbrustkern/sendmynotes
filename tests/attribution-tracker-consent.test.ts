@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import { isPrivateStudioEntry } from "../lib/wedding/measurement";
 
 // Execute the actual component in a fresh module per case. All browser, React,
 // capture and provider dependencies are isolated mocks; no network or disk writes.
@@ -14,7 +15,8 @@ const oldSnapshot = { schemaVersion: 2, currentSessionTouch: { touchId: "old-tou
 const freshSnapshot = { schemaVersion: 2, currentSessionTouch: { touchId: "fresh-touch" } };
 
 type Consent = "granted" | "denied" | "gpc_restricted" | "not_required";
-function harness(enabled = true) {
+function harness(enabled = true, path = "/") {
+  const location = new URL(path, "https://example.invalid");
   const state = { consent: "granted" as Consent, blocked: false, cookieReads: 0, snapshotReads: 0, clears: 0,
     snapshot: null as unknown, pending: [] as Array<(snapshot: unknown) => void>, effects: [] as Array<() => unknown> };
   function storage() {
@@ -29,7 +31,8 @@ function harness(enabled = true) {
   const modules: Record<string, unknown> = {
     react: { useEffect: (effect: () => unknown) => state.effects.push(effect), useRef: (current: unknown) => ({ current }) },
     "react/jsx-runtime": { jsx: () => null },
-    "next/navigation": { useSearchParams: () => new URLSearchParams(), usePathname: () => "/" },
+    "next/navigation": { useSearchParams: () => location.searchParams, usePathname: () => location.pathname },
+    "@/lib/wedding/measurement": { isPrivateStudioEntry },
     "@/lib/telemetry": { getGoogleClientId: () => undefined },
     "@/lib/google-ads": { GA4_MEASUREMENT_ID: "" },
     "@/lib/order-attribution": { mayStoreGoogleClientId: () => false },
@@ -55,7 +58,7 @@ function harness(enabled = true) {
     if (!(name in modules)) throw Error(`Unmocked import: ${name}`);
     return modules[name];
   }, process: { env: { NEXT_PUBLIC_ATTRIBUTION_V2_ENABLED: String(enabled) } },
-  window: { localStorage, sessionStorage, location: { pathname: "/", search: "", origin: "https://example.invalid" } },
+  location, window: { localStorage, sessionStorage, location },
   localStorage, sessionStorage, document: { referrer: "", cookie: "" }, navigator: {}, URL, URLSearchParams, console });
   vm.runInContext(compiled + "\nexports.mountForTest = AttributionTrackerInner;", context);
   return { state, localStorage, sessionStorage,
@@ -73,6 +76,15 @@ function harness(enabled = true) {
 
 async function main() {
   let checks = 0;
+  for (const path of ["/thank-you/batch-receipt", "/thank-you/wedding#wedding=fictional",
+    "/send/group?return=payment", "/thank-you/kids-birthday?payment_intent_client_secret=fixture"]) {
+    const h = harness(true, path);
+    h.capture();
+    assert.equal(h.state.pending.length, 0, "private studio entries cannot start campaign capture");
+    assert.equal(h.state.cookieReads, 0);
+    assert.equal(h.state.snapshotReads, 0);
+    checks++;
+  }
   for (const consent of ["denied", "gpc_restricted"] as const) {
     for (const enabled of [true, false]) {
       const h = harness(enabled);

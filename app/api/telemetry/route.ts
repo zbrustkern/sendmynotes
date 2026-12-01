@@ -21,6 +21,7 @@ import {
 } from "@/lib/telemetry-v2";
 import { classifyTrafficProvenance, resolveConsentState } from "@/lib/journey-identity";
 import { sanitizeAttributionSnapshot } from "@/lib/attribution-classifier";
+import { isStudioFunnelEvent, measuredStudioFromPath } from "@/lib/wedding/measurement";
 
 const MAX_BODY_BYTES = 4096; // 4KB
 
@@ -213,6 +214,10 @@ export async function POST(req: NextRequest) {
       storedConsent: knownConsent,
     });
     const attributionAllowed = consentState !== "denied" && consentState !== "gpc_restricted";
+    const studioEvent = isStudioFunnelEvent(eventName);
+    if (studioEvent && !attributionAllowed) {
+      return NextResponse.json({ received: true, accepted: true, suppressed: true, eventId: body.event_id || body.eventId });
+    }
 
     // 5. Metadata hygiene: per-event allowlist schemas
     const rawProperties = body.properties && typeof body.properties === "object" && !Array.isArray(body.properties)
@@ -239,10 +244,20 @@ export async function POST(req: NextRequest) {
     // 6. URL hygiene: path, referrer, landingPath reduced to origin + pathname
     const rawPath = body.path || body.route_template;
     const cleanPath = sanitizeUrlOrPath(rawPath) || "/";
-    const cleanReferrer = attributionAllowed
+    if (studioEvent) {
+      const studio = measuredStudioFromPath(cleanPath);
+      if (studio === "unknown" || (sanitizedMetadata.studio && sanitizedMetadata.studio !== studio)) {
+        return NextResponse.json({ error: "Invalid studio event route" }, { status: 400 });
+      }
+      sanitizedMetadata.studio = studio;
+      sanitizedMetadata.testActivity = sanitizedMetadata.testActivity === true || process.env.STAGING_REVIEW_ONLY === "true";
+      delete sanitizedMetadata.attributionV2;
+      delete sanitizedMetadata.referrer;
+    }
+    const cleanReferrer = attributionAllowed && !studioEvent
       ? sanitizeUrlOrPath(body.referrer || rawProperties.referrer)
       : undefined;
-    const cleanLandingPath = sanitizeUrlOrPath(body.landingPath);
+    const cleanLandingPath = studioEvent ? cleanPath : sanitizeUrlOrPath(body.landingPath);
 
     const readAttributionField = (...values: unknown[]): unknown =>
       values.find((value) => typeof value === "string" && value.trim().length > 0);
@@ -377,7 +392,7 @@ export async function POST(req: NextRequest) {
         utmSource: cleanUtmSource,
         utmMedium: cleanUtmMedium,
         utmCampaign: cleanUtmCampaign,
-        ...(attributionAllowed ? {
+        ...(attributionAllowed && !studioEvent ? {
           utmContent: sanitizeAttribution(readAttributionField(body.utmContent, body.utm_content, rawProperties.utmContent, rawProperties.utm_content)),
           utmTerm: sanitizeAttribution(readAttributionField(body.utmTerm, body.utm_term, rawProperties.utmTerm, rawProperties.utm_term)),
           gclid: sanitizeAttribution(readAttributionField(body.gclid, rawProperties.gclid), 255),

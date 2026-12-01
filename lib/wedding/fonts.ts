@@ -30,6 +30,8 @@ export interface WeddingFontOption {
   usesGlobalCssVar?: boolean;
 }
 
+export const WEDDING_SELECTABLE_FONT_IDS: readonly string[] = ["hwAnita", "hwDavid", "hwWill", "hwKate", "hwCaitlin", "hwChase"];
+
 export const WEDDING_DEFAULT_FONT_ID: WeddingBridalFontId = "hwAnita";
 
 export const WEDDING_FONT_CATEGORIES: readonly WeddingFontCategory[] = [

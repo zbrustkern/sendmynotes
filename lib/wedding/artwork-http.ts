@@ -100,7 +100,7 @@ export function createWeddingArtworkHandlers(authorize:Authorize, api={intake:in
     async GET(req:Request) {
       try {
         const actor=await authorize(req),id=new URL(req.url).searchParams.get('id');artworkId(id);
-        const bytes=await api.read(actor.projectId,id);
+        const bytes=await api.read(actor.projectId,id,new URL(req.url).searchParams.get('source')==='1');
         const current=await authorize(req);
         if(current.projectId!==actor.projectId||current.actorId!==actor.actorId)throw new WeddingArtworkError('not_found','Card front not found.',404);
         return new Response(new Uint8Array(bytes),{headers:{...headers,'Content-Type':'image/png','Content-Length':String(bytes.length),'Content-Disposition':'inline; filename="card-front.png"','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox"}});

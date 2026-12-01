@@ -270,7 +270,8 @@ async function main() {
       ]);
       const batchId = "batchId" in results[0] ? results[0].batchId : "";
       assert.ok(batchId);
-      assert.deepEqual(results[0], results[1]);
+      assert.equal(results.filter(result => "reservationCreated" in result && result.reservationCreated).length, 1);
+      assert.deepEqual(results.map(result => "batchId" in result && result.batchId), [batchId, batchId]);
       let result = await C.getWeddingBatch(actor, batchId),
         steps = 0;
       while (result.status === "preparing") {
@@ -289,6 +290,35 @@ async function main() {
       );
       const batch = (await C.weddingBatchRef(batchId).get()).data()!;
       return { quote, batchId, pi: intents.get(batch.paymentIntentId)! };
+    }
+    {
+      const { actor, sel, ref } = await setup(1);
+      const realQuote = await C.quoteWeddingSelection(actor, sel);
+      await assert.rejects(
+        C.quoteWeddingSelection(actor, [{ id: "sample_001", revision: 1 }]),
+        { code: "sample_recipient" },
+      );
+      await assert.rejects(
+        C.quoteWeddingSelection(actor, [...sel, { id: "sample_001", revision: 1 }], realQuote.quote.id),
+        { code: "sample_recipient" },
+      );
+      assert.equal((await ref.get()).data()?.activeBatchId, null);
+      assert.equal(paidCalls, 0);
+      await ref.update({ profile: "corporate" });
+      const reserved = await C.quoteWeddingSelection(actor, sel, realQuote.quote.id);
+      assert.ok("batchId" in reserved);
+      assert.equal(reserved.studioProfile, "corporate");
+      await ref.update({ profile: "kids" });
+      assert.equal((await C.getWeddingBatch(actor, reserved.batchId)).studioProfile, "corporate");
+      await C.advanceWeddingPreparation(actor, reserved.batchId);
+      // An older already-prepared mixed reservation cannot issue a new intent.
+      const batchRef = C.weddingBatchRef(reserved.batchId);
+      const batchDoc = (await batchRef.get()).data()!;
+      const quote = batchDoc.quote;
+      await batchRef.update({ quote: { ...quote, lines: [{ ...quote.lines[0], householdId: "sample_001" }] } });
+      await assert.rejects(C.issueWeddingIntent(actor, reserved.batchId), { code: "sample_recipient" });
+      assert.equal(paidCalls, 0);
+      await C.cancelWeddingBatch(actor, reserved.batchId);
     }
     const receipts = [];
     // A small project should complete after one scheduler pass while the larger

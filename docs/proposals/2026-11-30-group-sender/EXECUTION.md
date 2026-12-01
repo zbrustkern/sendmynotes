@@ -1,0 +1,17 @@
+# Studio launch follow-up delivery
+
+December 1, 2026. Both sprints started from release `7ef02ac`. The receipt fix is independently reviewable in [draft PR 14](https://github.com/zbrustkern/sendmynotes/pull/14). This follow-up targets that branch. The implementation is in review. Production rollout and paid acquisition remain pending.
+
+| Sprint | Delivered | Acceptance evidence |
+| --- | --- | --- |
+| 0036 · Batch receipts | One-tap cross-browser receipt for a single paid batch, scoped status, explicit owner recovery, and targeted legacy-link remediation | The isolated receipt commit passed TypeScript and 19 studio test files. A fresh Chrome context opened the test receipt, displayed the Group amount and hold status, cleared the fragment and set zero cookies. The founder’s Gmail received one fictional message through the configured production sender with direct HTML and plain-text links. The retained production inventory found three device invitations and zero legacy candidates. [Receipt checks](receipt-release.md) |
+| 0037 · Studio measurement | Canonical studio identity from reservation through purchase and receipt, consent-aware landing and checkout events, a dated admin report backed by capture/refund records, and the server-side fictional-row block | Tests cover all three studios, stale/unknown profiles, repeats, private links, denied consent, founder/test sessions, matching Aster & Blanche referral tags, and refund and capture reconciliation. |
+| 0037 · Card approval and mobile flow | Live crop and lettering, explicit single front commit, six new-selection handwriting options, occasion-specific presets, simpler manual recipient entry, import template, exact-note approval, studio metadata and house-mark caption | 390 px Chrome walkthroughs passed for Wedding, Kids and Group from a blank project through manual entry, note approval and Review. Each route rendered the correct social preview, canonical link and staging robots. At 320, 390 and 1280 px the card editor made zero compose requests while adjusting controls, retained the draft after an injected failure, saved once on retry, then restored the exact crop and an older saved handwriting on reload. All three viewports produced the same server-rendered proof hash. |
+
+The integrated Next.js production build and TypeScript check passed. All 24 studio test files and all five proof-tool tests passed. The repository-wide test script has 37 constituent commands. Across isolated runs 35 passed. Two existing single-card tests also fail on the unmodified release, `staging-polish.test.tsx` and `root-auto-select.test.tsx`.
+
+## Release decisions
+
+- Merge and release the receipt change first. The received test message verifies direct link delivery. The Resend admin click-tracking field could not be read with the sending key.
+- Before Wedding ads, verify the offered handwriting in the supplier composer on landscape design 471271, and record the first actual landscape supplier cost from an authorized order. Record Apple Pay on a physical iPhone in Safari and in the intended Meta in-app placements. The Chrome checks used synthetic, unpaid projects.
+- Keep Group positioned for an individual sender, including the existing client-outreach pilot. Keep the Aster & Blanche imprint, with its explanation confined to the outside-back preview. The four-link recipient-site change is supplied as a [ready-to-run prompt](ASTER_AND_BLANCHE_PROMPT.md). Occasion-specific real photography is deferred until privacy-reviewed originals and exports are available.

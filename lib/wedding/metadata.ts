@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import {studioProfile, type StudioProfileId} from "./profiles";
 
 export const THANK_YOU_PAGE_TITLE = "Thank-you cards | SendMyNotes";
 export const THANK_YOU_PAGE_DESCRIPTION =
@@ -34,34 +35,27 @@ export function getThankYouPageMetadata(): Metadata {
   };
 }
 
-export function getWeddingPageMetadata(): Metadata {
+const previewImages = {
+  wedding: {url: "/wedding/hero-handwritten-note.jpg", width: 960, height: 960, alt: "Handwritten thank-you note written in real blue pen and ink on folded white cardstock"},
+  corporate: {url: "/presets/thinking-of-you-misty-pines.jpg", width: 1275, height: 1650, alt: "Pine trees on a personal correspondence card"},
+  kids: {url: "/presets/birthday-balloons.jpg", width: 896, height: 1200, alt: "Birthday balloons on a thank-you card"},
+};
+
+export function getStudioPageMetadata(profile: StudioProfileId): Metadata {
+  const studio = studioProfile(profile);
+  const title = profile === "wedding" ? WEDDING_PAGE_TITLE : studio.label + " | SendMyNotes";
+  const description = profile === "wedding" ? WEDDING_PAGE_DESCRIPTION : studio.description;
+  const canonical = "https://sendmynotes.com" + studio.path;
+  const image = previewImages[profile];
   return {
-    title: { absolute: WEDDING_PAGE_TITLE },
-    description: WEDDING_PAGE_DESCRIPTION,
+    title: {absolute: title}, description,
     robots: resolveThankYouRobots(),
-    alternates: {
-      canonical: "https://sendmynotes.com/thank-you/wedding",
-    },
-    openGraph: {
-      title: WEDDING_PAGE_TITLE,
-      description: WEDDING_PAGE_DESCRIPTION,
-      type: "website",
-      url: "https://sendmynotes.com/thank-you/wedding",
-      images: [
-        {
-          url: "/wedding/hero-handwritten-note.jpg",
-          width: 960,
-          height: 960,
-          alt: "Handwritten thank-you note written in real blue pen and ink on folded white cardstock",
-          type: "image/jpeg",
-        },
-      ],
-    },
-    twitter: {
-      card: "summary_large_image",
-      title: WEDDING_PAGE_TITLE,
-      description: WEDDING_PAGE_DESCRIPTION,
-      images: ["/wedding/hero-handwritten-note.jpg"],
-    },
+    alternates: {canonical},
+    openGraph: {title, description, type: "website", url: canonical, images: [{...image, type: "image/jpeg"}]},
+    twitter: {card: "summary_large_image", title, description, images: [image.url]},
   };
+}
+
+export function getWeddingPageMetadata(): Metadata {
+  return getStudioPageMetadata("wedding");
 }

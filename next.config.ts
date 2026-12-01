@@ -19,6 +19,8 @@ const nextConfig: NextConfig = {
       "./node_modules/@img/**/*",
       "./node_modules/opentype.js/**/*",
       "./public/presets/love-roses.jpg",
+      "./public/presets/birthday-balloons.jpg",
+      "./public/presets/thinking-of-you-misty-pines.jpg",
       "./lib/upload/*.woff",
       "./public/presets/thank-you-botanical.jpg",
       "./public/presets/thank-you-laurel-wreath.jpg",
