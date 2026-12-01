@@ -398,23 +398,25 @@ async function main() {
       assert.equal(factSnap.data()?.livemode, true);
       assert.equal(factSnap.data()?.commercialKind, "paid_customer");
 
-      // Email confirmation: test HTML escaping, canonical copy, and idempotency
+      // Email confirmation reports capture and is idempotent.
       const htmlContent = buildWeddingConfirmationEmailContent({
-        batchId,
-        buyerEmail: "couple@example.com",
+        reference: "RECEIPT",
+        studioLabel: "Wedding <script>",
+        studioPath: "/thank-you/wedding",
         cardCount: 3,
-        internationalCount: 1,
-        totalCents: pi.amount,
-        recoveryUrl: "https://sendmynotes.com/thank-you/wedding?x=<script>",
-      });
+        capturedCents: pi.amount,
+        refundedCents: 0,
+        mailingStatus: null,
+        test: false,
+      }, "https://sendmynotes.com", "a".repeat(64));
       assert.ok(htmlContent.html.includes("&lt;script&gt;"));
-      assert.ok(htmlContent.text.includes("1-2 business days"));
-      assert.ok(htmlContent.text.includes("2-7 business days"));
-      assert.ok(htmlContent.text.includes("Phoenix, AZ"));
+      assert.ok(htmlContent.text.includes("Payment received"));
+      assert.doesNotMatch(htmlContent.text, /queued|mailed/i);
       assert.ok(!/human handwriting|letterpress/i.test(htmlContent.html));
 
       let emailSendCount = 0;
       const sentEmail1 = await sendWeddingBatchConfirmationEmail(batchId, {
+        tokenSecret: "mock-wedding-receipt-secret",
         sendEmail: async (payload) => {
           emailSendCount++;
           assert.deepEqual(payload.to, ["couple@example.com"]);
@@ -423,6 +425,7 @@ async function main() {
       });
       assert.equal(sentEmail1.sent, true);
       const sentEmail2 = await sendWeddingBatchConfirmationEmail(batchId, {
+        tokenSecret: "mock-wedding-receipt-secret",
         sendEmail: async () => {
           emailSendCount++;
           return { data: { id: "re_email_2" }, error: null };

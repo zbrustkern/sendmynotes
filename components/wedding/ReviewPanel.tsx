@@ -32,6 +32,7 @@ import {
 import {CardFaces} from "./CardFaces";
 import type {FoldedOrientation} from "@/lib/handwrytten-text-policy";
 import { handFont } from "./CardPanel";
+import { weddingReceiptMailingStatus, weddingReceiptPaymentStatus } from "@/lib/wedding/receipt-status";
 
 type Quote = {
   id: string;
@@ -57,6 +58,7 @@ type Batch = {
   checkoutEnabled?: boolean;
   clientSecret?: string;
   publishableKey?: string;
+  dispatchStatus?: string | null;
 };
 
 const isSettledStatus = (status?: string) =>
@@ -176,8 +178,8 @@ function PayForm({
         {submitting
           ? "Confirming payment…"
           : stagingReviewOnly
-            ? `Place order & queue ${pluralize(count, "card")} — ${dollars(batch.quote.totalCents)} in test mode`
-            : `Place order & queue ${pluralize(count, "card")} — ${dollars(batch.quote.totalCents)}`}
+            ? `Test payment for ${pluralize(count, "card")} — ${dollars(batch.quote.totalCents)}`
+            : `Pay ${dollars(batch.quote.totalCents)} for ${pluralize(count, "card")}`}
       </button>
     </form>
   );
@@ -328,9 +330,7 @@ export function ReviewPanel({
     }
     if (isSettledStatus(b.status)) {
       await refresh();
-      if (stagingReviewOnly) {
-        notify("Test order received. Your purchased cards are held in staging.");
-      } else {
+      if (!stagingReviewOnly) {
         if (b.batchId) {
           fireWeddingBrowserPurchase({
             batchId: b.batchId,
@@ -345,10 +345,8 @@ export function ReviewPanel({
             stagingReviewOnly: false,
           });
         }
-        notify(
-          "Payment received. Your thank-you cards are queued for real-pen writing and mailing.",
-        );
       }
+      notify(`${weddingReceiptPaymentStatus(stagingReviewOnly)}.`);
     }
     return b;
   }
@@ -492,6 +490,7 @@ export function ReviewPanel({
   const totalLabel = priceBasis === "mixed" && !batch?.batchId ? "Choose one group" : dollars(summaryTotalCents);
   const settledCount =
     batch?.quote?.count ?? batch?.count ?? selected.length;
+  const mailingStatus = weddingReceiptMailingStatus(batch?.dispatchStatus);
 
   if (!households.length && !active && !batch?.batchId) return (
     <section className="wed-panel">
@@ -787,19 +786,11 @@ export function ReviewPanel({
             )}
             {isSettledStatus(batch?.status) && (
               <div className="wed-notice">
-                <strong>
-                  {stagingReviewOnly
-                    ? `Test order received! ${pluralize(settledCount, "card")} queued in staging.`
-                    : `You did it! ${pluralize(settledCount, "card")} ${settledCount === 1 ? "is" : "are"} headed to the pens.`}
-                </strong>
-                <ol className="wed-timeline">
-                  <li>Email receipt &amp; private tracker link sent</li>
-                  <li>
-                    Written in real pen &amp; ink and stamped in 1–2 business
-                    days
-                  </li>
-                  <li>Estimated 2–7 business days USPS domestic transit</li>
-                </ol>
+                <strong>{weddingReceiptPaymentStatus(stagingReviewOnly)}</strong>
+                <p>{pluralize(settledCount, "card")}{mailingStatus && ` · ${mailingStatus}`}</p>
+                {actor.role === "owner" && (
+                  <p>To save a private recovery link, choose “Open on another phone or laptop” in the sharing panel.</p>
+                )}
                 <p>
                   Your remaining envelopes stay in this project. Review their price when you are ready to send.
                 </p>

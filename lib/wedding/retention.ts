@@ -343,7 +343,7 @@ export async function cleanupWeddingDrafts(at=Date.now(),limit=10) {
   // Expired credentials contain only scoped identifiers. Revocation/expiry is
   // checked before every read even when cleanup is delayed.
   let credentials=0;
-  for(const name of ['weddingSessions','weddingAddressSessions','weddingInvites','weddingStartLimits','weddingPilotIssueLimits','weddingAccountSessionLimits']){
+  for(const name of ['weddingSessions','weddingAddressSessions','weddingInvites','weddingBatchReceiptAccess','weddingStartLimits','weddingPilotIssueLimits','weddingAccountSessionLimits']){
     credentials+=await firestoreDb.runTransaction(async tx=>{const expired=await tx.get(firestoreDb.collection(name).where('expiresAt','<=',at).limit(100));expired.docs.forEach(row=>tx.delete(row.ref));return expired.size;});
   }
   ai.networkSignalsDeleted = await firestoreDb.runTransaction(async tx => {
