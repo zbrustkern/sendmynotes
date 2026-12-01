@@ -220,7 +220,7 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
         const asset=(await tx.get(weddingProjectRef(projectId).collection('artwork').doc(adopted.assetId))).data();
         const key=`wedding-normalized/${weddingStorageEnvironment()}/${artworkProjectSegment(projectId)}/${ownedFront.sha256}.png`;
         if(!asset||asset.projectId!==projectId||asset.id!==adopted.assetId||asset.policy!==ARTWORK_POLICY||asset.verdict!=='accepted_for_import'||asset.deletedAt||!asset.generation||!asset.sourceGeneration||asset.sha256!==ownedFront.sha256||asset.sourceSha256!==ownedFront.sha256||asset.storageKey!==key||asset.sourceKey!==key)failure('TRANSFER_COVER_RESOLUTION_REQUIRED','The private front could not be attached. Retry your transfer.');
-        settings.cover={kind:'upload',id:asset.id,url:`/api/wedding/artwork?id=${asset.id}`,hash:asset.sha256,masterKey:asset.storageKey};
+        settings.cover={kind:'upload',id:asset.id,url:`/api/wedding/artwork?id=${asset.id}`,orientation:asset.orientation ?? 'portrait',hash:asset.sha256,masterKey:asset.storageKey};
       }
       const greetingReviewIds=households.filter(r=>r.greetingNeedsReview).map(r=>r.id);
       tx.update(weddingProjectRef(projectId),{...settings,revision:project.revision+1,householdCount:households.length,updatedAt:Date.now(),paymentReconciliationRequired:false});

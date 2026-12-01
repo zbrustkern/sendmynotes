@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import {mkdtemp, writeFile, rm, readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {ARTWORK_LIMITS, artworkComposition, rasterMime, WeddingArtworkError, weddingArtworkPreset} from '../lib/wedding/artwork-policy';
+import {ARTWORK_LIMITS, artworkComposition, rasterMime, WeddingArtworkError, weddingArtworkPreset, assertNormalizedWeddingFront} from '../lib/wedding/artwork-policy';
 import {processWeddingArtwork} from '../lib/wedding/artwork-processing';
 
 let checks=0;
@@ -61,6 +61,35 @@ async function main(){
       const composed=await service.compose(project,selected!.assetId,{fit:'contain',lettering:'Thank You'});
       const reverted=await service.compose(project,composed.assetId,{});
       assert.equal(reverted.assetId,selected!.assetId,'compose reads the pristine normalized source; lettering does not accumulate');
+    });
+    await test('landscape proofs use the selected A2 trim, retain the uncropped source and reflow lettering',async()=>{
+      const sheet='synthetic-format-edit';await seed(sheet);
+      const cover=await service.intake(sheet,async()=>({bytes:chart,mime:'image/png'}),{orientation:'landscape',fit:'contain'});
+      const plain=await service.read(sheet,cover.assetId);
+      const meta=await sharp(plain).metadata();
+      assert.deepEqual([meta.width,meta.height],[1650,1275]);assert.equal(assertNormalizedWeddingFront(plain),'landscape');
+      const landscape=await service.compose(sheet,cover.assetId,{orientation:'landscape',fit:'contain',zoom:3,lettering:'Thank you'});
+      assert.equal(landscape.orientation,'landscape');assert.match(landscape.warning || '', /pixels per inch/);
+      assert.notDeepEqual(await service.read(sheet,landscape.assetId),plain);
+      const stored=(await projectRef(sheet).collection('artwork').doc(landscape.assetId).get()).data();
+      assert.equal(stored?.orientation,'landscape');assert.equal(stored?.composition.zoom,3);
+      const port=await service.compose(sheet,landscape.assetId,{orientation:'portrait'});
+      assert.deepEqual(await service.read(sheet,port.assetId),base.master);
+      const adopted=await service.adoptNormalized(sheet,plain,artworkSha(plain),{authorize:async()=>{}});
+      assert.equal(adopted.orientation,'landscape');assert.deepEqual(await service.read(sheet,adopted.assetId),plain);
+    });
+    await test('JSON preset compose creates a private landscape master from the allowlisted original',async()=>{
+      const sheet='synthetic-landscape-preset';await seed(sheet);
+      const handlers=createWeddingArtworkHandlers(async()=>({projectId:sheet,actorId:'tester',pilot:true,verified:true}),
+        {intake:service.intake,compose:service.compose,read:service.read,adopt:async()=>{throw Error('unexpected adoption');}});
+      const compose=(payload:object)=>handlers.POST(new Request('https://cards.example/api/wedding/artwork',{
+        method:'POST',headers:{Origin:'https://cards.example',Host:'cards.example','Content-Type':'application/json'},body:JSON.stringify({action:'compose',...payload})}));
+      const ok=await compose({presetId:'preset-love-roses',orientation:'landscape',fit:'contain'});
+      assert.equal(ok.status,201);const saved=await ok.json();assert.equal(saved.orientation,'landscape');
+      assert.equal(assertNormalizedWeddingFront(await service.read(sheet,saved.assetId)),'landscape');
+      assert.equal((await compose({presetId:'preset-love-roses',assetId:saved.assetId})).status,400);
+      assert.equal((await compose({presetId:'unlisted-preset'})).status,404);
+      assert.equal((await compose({assetId:saved.assetId,orientation:'diagonal'})).status,400);
     });
     await test('normalized panoramic sources remain editable after their short side is resized below 512',async()=>{
       const panorama=await sharp({create:{width:5000,height:700,channels:3,background:'#aaccee'}}).png().toBuffer();

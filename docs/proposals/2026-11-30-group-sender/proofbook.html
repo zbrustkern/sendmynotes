@@ -231,7 +231,7 @@ select,input[type=text],textarea{background:var(--paper);border:1px solid #a7b4a
     const link=get('supplier-link');link.hidden=true;link.removeAttribute('href');
     get('design-reference').textContent=card ? `${card.name} · ID ${card.cardId}` : 'No saved design receipt for this orientation.';
     const suggested=state.profile.styleIds.includes(state.style.id) ? 'Suggested style' : 'Additional style';
-    get('dashboard-instructions').textContent=state.specimen.expected==='block' ? 'Validation control. Inspect this note locally.' : `Find the saved design in My Custom Cards, paste this note and choose ${state.style.label}. ${suggested} for ${state.profile.label.toLowerCase()}. Stop at the dashboard preview.`;
+    get('dashboard-instructions').textContent=state.specimen.expected==='block' ? 'Validation control. Inspect this note locally.' : `In My Custom Cards, find the design named above and select “Send” beneath it. Paste this note and choose ${state.style.label}. ${suggested} for ${state.profile.label.toLowerCase()}. Stop at the dashboard preview.`;
     if (!card || !receipt.library) return;
     try {const url = new URL(receipt.library);if(url.protocol==='https:' && (url.hostname==='handwrytten.com' || url.hostname.endsWith('.handwrytten.com'))) {link.href=url.href;link.hidden=false;}} catch {}
   }

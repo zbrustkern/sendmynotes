@@ -342,7 +342,7 @@ export function WeddingWorkspace({
               <p className="wed-pricing-bar">
                 Volume pricing from{" "}
                 <span className="wed-price">$9.00</span> down to{" "}
-                <span className="wed-price">$6.50/card</span> · {studio.sampleSize}
+                <span className="wed-price">$6.50/card</span> · {studio.sampleSize}{" "}
                 domestic cards = <span className="wed-price">{dollars(quoteWeddingBatch(studio.sampleSize).subtotalCents)}</span> total ·
                 Stamp &amp; tax included · Pay in batches as addresses arrive
               </p>
