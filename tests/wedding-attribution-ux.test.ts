@@ -246,6 +246,13 @@ async function testBrowserPurchaseHelper() {
     assert.equal(gtagCalls.length, 0);
     fbCalls.length = 0;
 
+    const historicalSample = fireWeddingBrowserPurchase({
+      ...realReservation, sampleBatch: true, batchId: "wb_older_demo",
+    });
+    assert.deepEqual(historicalSample, { fired: false, reason: "non_customer" });
+    assert.equal(fbCalls.length, 0);
+    assert.equal(gtagCalls.length, 0);
+
     // Suppressed on staging
     const staged = fireWeddingBrowserPurchase({
       batchId: "wb_b1",

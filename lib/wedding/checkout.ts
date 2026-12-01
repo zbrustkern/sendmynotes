@@ -331,6 +331,12 @@ function validatedAddress(
   if (!result.valid) throw new WeddingCheckoutError(result.errors[0]);
   return { address, supplierCountryId: dest.supplierCountryId };
 }
+function hasWeddingSampleLines(quote: WeddingQuote): boolean {
+  return quote.lines?.some(line =>
+    typeof line.householdId === "string" && isWeddingSampleHousehold(line.householdId)
+  ) ?? false;
+}
+
 function assertRealWeddingSelection(ids: Iterable<string>) {
   for (const id of ids) {
     if (isWeddingSampleHousehold(id)) {
@@ -401,13 +407,16 @@ async function fetchBatch(
 }
 function publicBatch(b: Batch, project?: Project | null, reservationCreated = false) {
   const runtime = resolveWeddingPaymentRuntime();
+  const sampleBatch = hasWeddingSampleLines(b.quote);
   return {
     batchId: b.id,
     studioProfile: resolveWeddingBatchStudio(b, project),
     reservationCreated,
     currency: "usd" as const,
     founderTest: Boolean(b.founderTest),
-    measurementRestricted: Boolean(b.attribution?.optOut || b.attribution?.gpc),
+    sampleBatch,
+    // Older studio tabs already honor this gate when they observe a settlement.
+    measurementRestricted: sampleBatch || Boolean(b.attribution?.optOut || b.attribution?.gpc),
     status: b.status,
     quote: b.quote,
     count: b.quote.count,
@@ -895,13 +904,13 @@ async function maybeSendWeddingConfirmationEmail(batchId: string) {
 }
 
 async function maybeSendWeddingPurchaseConversion(b: Batch) {
-  if (b.paymentMode !== "live" || b.metaCapiSentAt || b.founderTest) return;
+  if (b.paymentMode !== "live" || b.metaCapiSentAt || b.founderTest || hasWeddingSampleLines(b.quote)) return;
   try {
     const claimed = await firestoreDb.runTransaction(async (tx) => {
       const ref = weddingBatchRef(b.id);
       const snap = await tx.get(ref);
       const current = snap.data() as Batch | undefined;
-      if (!current || current.metaCapiSentAt) return false;
+      if (!current || current.metaCapiSentAt || current.founderTest || hasWeddingSampleLines(current.quote)) return false;
       tx.update(ref, { metaCapiSentAt: Date.now() });
       return true;
     });

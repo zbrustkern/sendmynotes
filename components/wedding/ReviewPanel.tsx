@@ -59,6 +59,7 @@ type Batch = {
   capturedCents?: number;
   reservationCreated?: boolean;
   founderTest?: boolean;
+  sampleBatch?: boolean;
   paymentMode?: "live" | "stripe_test";
   measurementRestricted?: boolean;
   preparedCount?: number;
@@ -370,6 +371,7 @@ export function ReviewPanel({
           count: b.quote.count,
           stagingReviewOnly: testPayment,
           founderTest: b.founderTest,
+          sampleBatch: b.sampleBatch,
           measurementRestricted: b.measurementRestricted,
         });
         if (!b.measurementRestricted) {
@@ -516,6 +518,7 @@ export function ReviewPanel({
         hasPromotion: Boolean(reserved.quote.promotion),
         stagingReviewOnly: stagingReviewOnly || reserved.paymentMode !== "live",
         founderTest: reserved.founderTest,
+        sampleBatch: reserved.sampleBatch,
         measurementRestricted: reserved.measurementRestricted,
       });
     }

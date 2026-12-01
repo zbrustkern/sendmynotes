@@ -7,7 +7,7 @@ import type { StudioProfileId } from "./profiles";
 import {
   WEDDING_RECEIPT_PATH,
   weddingReceiptHash,
-  weddingReceiptSummary,
+  weddingReceiptSummaryWithRefunds,
   type WeddingReceiptAccess,
   type WeddingReceiptBatch,
   type WeddingReceiptSummary,
@@ -183,7 +183,7 @@ export async function sendWeddingBatchConfirmationEmail(
         : undefined;
       const studio = resolveWeddingBatchStudio(current, legacyProject);
       const profile = studio === "unknown" ? null : studio;
-      const summary = weddingReceiptSummary(batchId, current, profile);
+      const summary = await weddingReceiptSummaryWithRefunds(batchId, current, profile, db, tx);
       if (!summary) return { skipped: "invalid_capture_summary" };
       attempt = {
         seed: randomBytes(32).toString("hex"),

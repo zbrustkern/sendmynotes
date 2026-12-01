@@ -49,6 +49,7 @@ async function main() {
     issueWeddingIntent,
     settleWeddingIntent,
     confirmWeddingPayment,
+    getWeddingBatch,
     weddingBatchRef,
     checkWeddingIntent,
   } = await import("../lib/wedding/checkout");
@@ -706,6 +707,34 @@ async function main() {
         new NextRequest("http://localhost/api/cron/wedding-reconcile", { method: "POST" }),
       );
       assert.equal(unauthCron.status, 401);
+    }
+
+    // A legacy batch can have issued a live Stripe intent before the sample guard shipped.
+    // Its real captured money is still recorded, including on replay, without an ad claim.
+    {
+      const { actor, selection } = await seedProject(1);
+      actor.pilot = false;
+      const { quote } = await quoteWeddingSelection(actor, selection);
+      const reserved = await quoteWeddingSelection(actor, selection, quote.id);
+      assert.ok("batchId" in reserved);
+      const { batchId } = reserved;
+      await advanceWeddingPreparation(actor, batchId);
+      await issueWeddingIntent(actor, batchId);
+      const batchRef = weddingBatchRef(batchId);
+      const saved = (await batchRef.get()).data()!;
+      const lines = [{ ...saved.quote.lines[0], householdId: "sample_001" }];
+      await batchRef.update({ quote: { ...saved.quote, lines } });
+      const pi = intents.get(saved.paymentIntentId)!;
+      pi.status = "succeeded";
+      pi.amount_received = pi.amount;
+      await settleWeddingIntent(pi);
+      await settleWeddingIntent(pi);
+      const late = await getWeddingBatch(actor, batchId);
+      assert.equal(late.capturedCents, pi.amount);
+      assert.equal(late.sampleBatch, true);
+      assert.equal(late.measurementRestricted, true);
+      assert.equal((await batchRef.get()).data()?.metaCapiSentAt, undefined);
+      assert.equal((await db.collection(FINANCIAL_FACTS_COLLECTION).doc("fact_cap_" + pi.id).get()).data()?.amountCents, pi.amount);
     }
 
     console.log("Wedding dispatch, buyer email, circuit breaker, manual_release, status sync, and live/staging runtime checks passed.");

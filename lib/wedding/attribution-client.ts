@@ -119,6 +119,7 @@ type BatchMeasurement = {
   currency: "usd";
   stagingReviewOnly?: boolean;
   founderTest?: boolean;
+  sampleBatch?: boolean;
   measurementRestricted?: boolean;
 };
 
@@ -126,7 +127,7 @@ export function trackWeddingReservation(params: BatchMeasurement & {
   internationalCount: number;
   hasPromotion: boolean;
 }) {
-  if (params.measurementRestricted || params.studioProfile === "unknown") return;
+  if (params.measurementRestricted || params.sampleBatch || params.studioProfile === "unknown") return;
   if (!trackWeddingFunnelEvent("wedding_checkout_started", params.studioProfile, {
     batchId: params.batchId,
     count: params.count,
@@ -153,7 +154,7 @@ export function trackWeddingReservation(params: BatchMeasurement & {
 export function fireWeddingBrowserPurchase(params: BatchMeasurement): { fired: boolean; reason?: string } {
   const suppression = measurementSuppression(params.stagingReviewOnly);
   if (suppression) return { fired: false, reason: suppression };
-  if (params.founderTest) return { fired: false, reason: "non_customer" };
+  if (params.founderTest || params.sampleBatch) return { fired: false, reason: "non_customer" };
   if (params.measurementRestricted) return { fired: false, reason: "consent_suppressed" };
   if (
     params.studioProfile === "unknown" ||
