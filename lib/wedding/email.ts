@@ -1,10 +1,20 @@
-import {studioProfile, studioProfileId, type StudioProfileId} from './profiles';
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { firestoreDb } from "../firebase-admin";
-import { resend } from "../email/resend";
+import { getResendClient } from "../email/resend";
 import { WEDDING_DAY } from "./domain";
-import { newWeddingSecret, type WeddingInvite } from "./server";
+import type { StudioProfileId } from "./profiles";
+import {
+  WEDDING_RECEIPT_PATH,
+  weddingReceiptHash,
+  weddingReceiptProfile,
+  weddingReceiptSummary,
+  type WeddingReceiptAccess,
+  type WeddingReceiptBatch,
+  type WeddingReceiptSummary,
+} from "./receipt";
+import { weddingReceiptPaymentStatus } from "./receipt-status";
 
-export interface WeddingEmailPayload {
+interface WeddingEmailPayload {
   from: string;
   to: string[];
   subject: string;
@@ -12,26 +22,40 @@ export interface WeddingEmailPayload {
   html: string;
 }
 
-export type WeddingEmailSender = (
+type WeddingEmailSender = (
   payload: WeddingEmailPayload,
-) => Promise<{ data?: { id?: string | null } | null; error?: { message?: string } | null }>;
+  options: { idempotencyKey: string },
+) => Promise<{ data?: { id?: string | null } | null; error?: unknown }>;
 
-export interface WeddingEmailDeps {
+interface WeddingEmailDeps {
   db?: FirebaseFirestore.Firestore;
   now?: () => number;
   sendEmail?: WeddingEmailSender;
   appUrl?: string;
+  tokenSecret?: string;
 }
 
-export interface WeddingConfirmationEmailData {
-  batchId: string;
-  buyerEmail: string;
-  cardCount: number;
-  internationalCount: number;
-  totalCents: number;
-  recoveryUrl: string;
-  profile?:StudioProfileId;
-}
+type EmailAttempt = {
+  seed: string;
+  retryUntil: number;
+  profile: StudioProfileId | null;
+  summary: WeddingReceiptSummary;
+  appUrl: string;
+  from: string;
+  recipient: string;
+};
+
+type EmailBatch = WeddingReceiptBatch & {
+  confirmationEmailSentAt?: number | null;
+  confirmationEmailAttempt?: EmailAttempt | null;
+  confirmationEmailAttemptedAt?: number;
+  confirmationEmailLease?: string | null;
+  confirmationReceiptHash?: string;
+};
+
+const SEND_LEASE_MS = 5 * 60_000;
+// Resend retains an idempotency key for 24 hours. Leave an hour of margin.
+const RETRY_WINDOW_MS = 23 * 60 * 60_000;
 
 export function escapeWeddingEmailHtml(text: string): string {
   return text
@@ -42,90 +66,58 @@ export function escapeWeddingEmailHtml(text: string): string {
     .replace(/'/g, "&#039;");
 }
 
+function formatCents(cents: number) {
+  return `$${(cents / 100).toFixed(2)} USD`;
+}
+
 export function buildWeddingConfirmationEmailContent(
-  input: WeddingConfirmationEmailData,
+  summary: WeddingReceiptSummary,
+  appUrl: string,
+  code: string,
 ): { subject: string; text: string; html: string } {
-  const studio=studioProfile(input.profile);
-  const shortBatchId = input.batchId.replace(/^wb_/, "").slice(0, 8).toUpperCase();
-  const cardLabel = `${input.cardCount} ${input.cardCount === 1 ? "card" : "cards"}`;
-  const formattedTotal = `$${(input.totalCents / 100).toFixed(2)}`;
-  const intlLine =
-    input.internationalCount > 0
-      ? `Includes ${input.internationalCount} international ${input.internationalCount === 1 ? "destination" : "destinations"} (international delivery timing varies by destination).`
-      : "All cards are addressed to United States destinations.";
-
-  const subject = `SendMyNotes Order Confirmed — ${cardLabel} (#${shortBatchId})`;
-
+  const title = `${summary.studioLabel} payment receipt`;
+  const cardLabel = `${summary.cardCount} ${summary.cardCount === 1 ? "card" : "cards"}`;
+  const payment = weddingReceiptPaymentStatus(summary.test);
+  const total = formatCents(summary.capturedCents);
+  const refund = summary.refundedCents > 0 ? `Refunded: ${formatCents(summary.refundedCents)}` : null;
+  const receiptUrl = `${appUrl}${WEDDING_RECEIPT_PATH}#receipt=${code}`;
+  const studioUrl = summary.studioPath ? appUrl + summary.studioPath : null;
+  const subject = `SendMyNotes · ${title} (#${summary.reference})`;
+  const ownerInstruction = "To reopen your project, use your original device, sign in with your linked account, or open the private recovery link you saved from your project.";
   const text = [
-    `SendMyNotes — ${studio.label} order confirmation`,
-    "==================================================",
-    `Order Reference: #${shortBatchId} (${input.batchId})`,
-    `Cards Ordered: ${cardLabel}`,
-    `Total Paid: ${formattedTotal} USD`,
-    intlLine,
+    title,
+    payment,
+    summary.mailingStatus,
+    `Order reference: #${summary.reference}`,
+    `Cards: ${cardLabel}`,
+    `Total paid: ${total}`,
+    refund,
     "",
-    "What happens next:",
-    "- Each card is written with real pens, stamped, and mailed for you.",
-    "- Preparation typically takes 1-2 business days, followed by 2-7 business days domestic transit via USPS First-Class (postmarked from Phoenix, AZ).",
-    input.internationalCount > 0
-      ? "- International delivery timing varies by destination."
-      : "",
+    `View batch receipt: ${receiptUrl}`,
+    "If the receipt page asks for an access code, copy and paste this code:",
+    code,
+    "The code expires 30 days after it is issued.",
     "",
-    "Track your batch or return to your card project:",
-    input.recoveryUrl,
-    "",
-    "Thank you for trusting SendMyNotes with your notes.",
-  ]
-    .filter((line) => line !== "")
-    .join("\n");
+    studioUrl && `Open your studio: ${studioUrl}`,
+    studioUrl && ownerInstruction,
+  ].filter((line) => line !== null).join("\n");
 
-  const safeBatch = escapeWeddingEmailHtml(shortBatchId);
-  const safeFullId = escapeWeddingEmailHtml(input.batchId);
-  const safeCardLabel = escapeWeddingEmailHtml(cardLabel);
-  const safeTotal = escapeWeddingEmailHtml(formattedTotal);
-  const safeIntl = escapeWeddingEmailHtml(intlLine);
-  const safeUrl = escapeWeddingEmailHtml(input.recoveryUrl);
-
-  const html = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #FAF8F5; margin: 0; padding: 24px; color: #2D2823; }
-    .card { background: #FFFFFF; border: 1px solid #E6E0D6; border-radius: 16px; max-width: 560px; margin: 0 auto; padding: 32px; }
-    .badge { display: inline-block; background-color: #ECFDF5; color: #065F46; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.05em; }
-    .title { font-family: Georgia, serif; font-size: 22px; font-weight: 700; color: #1C1917; margin: 14px 0 8px 0; }
-    .summary { background-color: #FAF8F5; border: 1px solid #EFEAE2; border-radius: 12px; padding: 16px; margin: 18px 0; font-size: 14px; line-height: 1.6; }
-    .timing { background-color: #F7FAF8; border-left: 3px solid #1E4D3B; padding: 14px 16px; border-radius: 8px; margin: 18px 0; font-size: 14px; line-height: 1.55; color: #2D2823; }
-    .btn { display: inline-block; background-color: #1E4D3B; color: #FFFFFF; font-weight: 600; font-size: 14px; padding: 12px 22px; border-radius: 10px; text-decoration: none; margin-top: 8px; }
-    .footer { font-size: 12px; color: #78716C; margin-top: 28px; border-top: 1px solid #F0ECE4; padding-top: 16px; line-height: 1.5; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <span class="badge">Order Confirmed</span>
-    <h1 class="title">Your ${studio.label.toLowerCase()} batch is confirmed</h1>
-    <p style="font-size: 14px; color: #57534E; line-height: 1.6;">
-      We received your payment and locked in your cards. Each card will be written with real pens, stamped, and mailed for you.
-    </p>
-    <div class="summary">
-      <div><strong>Order Reference:</strong> #${safeBatch} <span style="color: #78716C; font-size: 12px;">(${safeFullId})</span></div>
-      <div><strong>Cards Ordered:</strong> ${safeCardLabel}</div>
-      <div><strong>Total Paid:</strong> ${safeTotal} USD</div>
-      <div style="margin-top: 6px; color: #57534E;">${safeIntl}</div>
-    </div>
-    <div class="timing">
-      <strong>Preparation &amp; Delivery Timing:</strong><br />
-      Preparation typically takes 1–2 business days, followed by 2–7 business days domestic transit via USPS First-Class (postmarked from Phoenix, AZ).${
-        input.internationalCount > 0
-          ? " International delivery timing varies by destination."
-          : ""
-      }
-    </div>
-    <a href="${safeUrl}" class="btn" style="color: #ffffff;">Open Wedding Portal &amp; Tracker &rarr;</a>
-    <div class="footer">
-      SendMyNotes &bull; Real pen handwritten cards, stamped &amp; mailed for you.
-    </div>
+  const e = escapeWeddingEmailHtml;
+  const html = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="background:#faf8f5;color:#292524;font-family:Arial,sans-serif;padding:16px">
+  <div style="background:white;max-width:520px;margin:auto;padding:24px;border:1px solid #e6e0d6;border-radius:12px">
+    <p>SendMyNotes</p>
+    <h1 style="font-family:Georgia,serif;font-size:24px">${e(title)}</h1>
+    <p><strong>${e(payment)}</strong></p>
+    ${summary.mailingStatus ? `<p>${e(summary.mailingStatus)}</p>` : ""}
+    <p>Order reference: #${e(summary.reference)}<br>Cards: ${e(cardLabel)}<br>Total paid: ${e(total)}${refund ? `<br>${e(refund)}` : ""}</p>
+    <p><a href="${e(receiptUrl)}" style="display:inline-block;background:#1e4d3b;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none">View batch receipt</a></p>
+    <p>If the receipt page asks for an access code, copy and paste this code:</p>
+    <p style="font-family:monospace;overflow-wrap:anywhere"><code>${e(code)}</code></p>
+    <p>The code expires 30 days after it is issued.</p>
+    ${studioUrl ? `<p><a href="${e(studioUrl)}">Open your studio</a></p><p>${e(ownerInstruction)}</p>` : ""}
   </div>
 </body>
 </html>`;
@@ -133,11 +125,15 @@ export function buildWeddingConfirmationEmailContent(
   return { subject, text, html };
 }
 
-const defaultSendEmail: WeddingEmailSender = async (payload) =>
-  (await resend.emails.send(payload as never)) as unknown as {
-    data?: { id?: string | null } | null;
-    error?: { message?: string } | null;
-  };
+const defaultSendEmail: WeddingEmailSender = async (payload, options) => {
+  const client = await getResendClient();
+  if (!client) return { error: "resend_unavailable" };
+  return client.emails.send(payload, options);
+};
+
+function deriveReceiptCode(secret: string, seed: string) {
+  return createHmac("sha256", secret).update(`smn:batch-receipt:v1:${seed}`).digest("hex");
+}
 
 export async function sendWeddingBatchConfirmationEmail(
   batchId: string,
@@ -147,148 +143,115 @@ export async function sendWeddingBatchConfirmationEmail(
   const now = deps.now || Date.now;
   const batchRef = db.collection("weddingBatches").doc(batchId);
 
-  const initialSnap = await batchRef.get();
-  const initial = initialSnap.data() as
-    | {
-        id?: string;
-        status?: string;
-        buyerEmail?: string | null;
-        capturedCents?: number;
-        confirmationEmailSentAt?: number | null;
-        projectId?: string;
-        quote?: { count?: number; totalCents?: number; lines?: Array<{ country?: string }> };
-      }
-    | undefined;
-
-  if (!initial || initial.status !== "held") {
-    return { sent: false, skipped: "batch_not_settled" };
-  }
-  const buyerEmail = typeof initial.buyerEmail === "string" ? initial.buyerEmail.trim() : "";
-  if (!buyerEmail || !buyerEmail.includes("@")) {
-    return { sent: false, skipped: "missing_buyer_email" };
-  }
-  if (initial.confirmationEmailSentAt) {
-    return { sent: false, skipped: "already_sent" };
-  }
-
-  // Skip cleanly when Resend is disabled or in staging/test unless an explicit sender is injected.
   if (!deps.sendEmail) {
-    if (process.env.STAGING_REVIEW_ONLY === "true") {
-      return { sent: false, skipped: "staging_review_only" };
-    }
-    const hasKey = Boolean(
-      process.env.RESEND_API_KEY ||
-        process.env["resend-key"] ||
-        process.env["resend-api-key"],
-    );
-    if (process.env.NODE_ENV === "test" || !hasKey) {
+    if (process.env.STAGING_REVIEW_ONLY === "true") return { sent: false, skipped: "staging_review_only" };
+    const key = process.env.RESEND_API_KEY || process.env["resend-key"] || process.env["resend-api-key"];
+    if (process.env.NODE_ENV === "test" || !key || /^(re_mock|mock_)/.test(key)) {
       return { sent: false, skipped: "resend_unavailable" };
     }
   }
 
-  const claimed = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(batchRef);
-    const current = snap.data() as
-      | {
-          confirmationEmailSentAt?: number | null;
-          confirmationEmailStatus?: string;
-          buyerEmail?: string | null;
-        }
-      | undefined;
-    if (!current || current.confirmationEmailSentAt || current.confirmationEmailStatus === "sending") {
-      return false;
+  // The environment-specific secret is already pinned in App Hosting. The HMAC
+  // purpose prefix isolates receipt derivation from wedding AI network hashing.
+  const secret = deps.tokenSecret || process.env.WEDDING_AI_NETWORK_HASH_SECRET;
+  if (!secret) return { sent: false, skipped: "receipt_secret_unavailable" };
+
+  const lease = randomUUID();
+  const claim = await db.runTransaction(async (tx) => {
+    const current = (await tx.get(batchRef)).data() as EmailBatch | undefined;
+    if (!current || current.status !== "held") return { skipped: "batch_not_settled" };
+    if (current.confirmationEmailSentAt) return { skipped: "already_sent" };
+    const buyerEmail = typeof current.buyerEmail === "string" ? current.buyerEmail.trim() : "";
+    if (!buyerEmail.includes("@")) return { skipped: "missing_buyer_email" };
+
+    const at = now();
+    const previous = current.confirmationEmailAttempt;
+    if (current.confirmationEmailLease && (current.confirmationEmailAttemptedAt ?? 0) + SEND_LEASE_MS > at) {
+      return { skipped: "send_in_progress" };
     }
-    tx.update(batchRef, {
-      confirmationEmailStatus: "sending",
-      confirmationEmailAttemptedAt: now(),
-    });
-    return true;
-  });
+    if (previous && previous.retryUntil <= at) {
+      return { skipped: "provider_retry_window_elapsed" };
+    }
 
-  if (!claimed) {
-    return { sent: false, skipped: "already_sent" };
-  }
+    let attempt: EmailAttempt;
+    if (previous) {
+      if (previous.recipient !== buyerEmail) return { skipped: "receipt_recipient_changed" };
+      attempt = previous;
+    } else {
+      let profile = weddingReceiptProfile(current.studioProfile);
+      if (!profile && current.projectId) {
+        const project = (await tx.get(db.collection("weddingProjects").doc(current.projectId))).data();
+        if (project) profile = project.profile == null ? "wedding" : weddingReceiptProfile(project.profile);
+      }
+      const summary = weddingReceiptSummary(batchId, current, profile);
+      if (!summary) return { skipped: "invalid_capture_summary" };
+      attempt = {
+        seed: randomBytes(32).toString("hex"),
+        retryUntil: at + RETRY_WINDOW_MS,
+        profile,
+        summary,
+        appUrl: new URL(deps.appUrl || process.env.NEXT_PUBLIC_APP_URL || "https://sendmynotes.com").origin,
+        from: `SendMyNotes <${process.env.RESEND_FROM_EMAIL || "orders@sendmynotes.com"}>`,
+        recipient: buyerEmail,
+      };
+    }
 
-  try {
-    const lines = Array.isArray(initial.quote?.lines) ? initial.quote!.lines! : [];
-    const internationalCount = lines.filter((l) => l.country && l.country !== "US").length;
-    const cardCount = Number(initial.quote?.count || lines.length || 0);
-    const totalCents = Number(initial.capturedCents || initial.quote?.totalCents || 0);
-    const appUrl = (deps.appUrl || process.env.NEXT_PUBLIC_APP_URL || "https://sendmynotes.com").replace(/\/$/, "");
-    let profile:StudioProfileId='wedding';
-    let recoveryUrl = `${appUrl}/thank-you/wedding`;
-    const projectId = typeof initial.projectId === "string" ? initial.projectId.trim() : "";
-    if (projectId) {
-      try {
-        const projectSnap = await db.collection("weddingProjects").doc(projectId).get();
-        profile=studioProfileId(projectSnap.data()?.profile);
-        recoveryUrl=appUrl+studioProfile(profile).path;
-        const ownerId = typeof projectSnap.data()?.ownerId === "string" ? String(projectSnap.data()?.ownerId) : "";
-        if (projectSnap.exists && ownerId) {
-          const secret = newWeddingSecret();
-          const issuedAt = now();
-          const invite: WeddingInvite = {
-            id: secret.id,
-            projectId,
-            kind: "device",
-            actorId: ownerId,
-            householdId: null,
-            expiresAt: issuedAt + 30 * WEDDING_DAY,
-            revoked: false,
-            consumedAt: null,
-            createdAt: issuedAt,
-          };
-          await db.collection("weddingInvites").doc(secret.id).set(invite);
-          recoveryUrl = `${recoveryUrl}#wedding=${secret.token}`;
-        }
-      } catch (err) {
-        console.warn("[Wedding Email] Could not mint project recovery link, falling back to portal URL:", err);
+    const code = deriveReceiptCode(secret, attempt.seed);
+    const hash = weddingReceiptHash(code);
+    const accessRef = db.collection("weddingBatchReceiptAccess").doc(hash);
+    if (!previous) {
+      const access: WeddingReceiptAccess = {
+        batchId,
+        profile: attempt.profile,
+        expiresAt: at + 30 * WEDDING_DAY,
+        revokedAt: null,
+      };
+      tx.create(accessRef, access);
+    } else {
+      if (current.confirmationReceiptHash !== hash) return { skipped: "receipt_issuance_key_changed" };
+      const access = (await tx.get(accessRef)).data();
+      if (access?.batchId !== batchId || access.revokedAt !== null || access.expiresAt <= at) {
+        return { skipped: "receipt_access_unavailable" };
       }
     }
-
-    const content = buildWeddingConfirmationEmailContent({
-      batchId,
-      buyerEmail,
-      cardCount,
-      internationalCount,
-      totalCents,
-      recoveryUrl,profile,
+    tx.update(batchRef, {
+      confirmationReceiptHash: hash,
+      confirmationEmailAttempt: attempt,
+      confirmationEmailLease: lease,
+      confirmationEmailStatus: "sending",
+      confirmationEmailAttemptedAt: at,
     });
+    return { attempt, code };
+  });
 
-    const fromEmail = process.env.RESEND_FROM_EMAIL || "orders@sendmynotes.com";
-    const sender = deps.sendEmail || defaultSendEmail;
-    const result = await sender({
-      from: `SendMyNotes <${fromEmail}>`,
-      to: [buyerEmail],
-      subject: content.subject,
-      text: content.text,
-      html: content.html,
-    });
-
-    if (result.error) {
-      const errMsg = result.error.message || "Email provider error";
-      await batchRef.update({
-        confirmationEmailStatus: "failed",
-        confirmationEmailError: errMsg,
-      });
-      return { sent: false, error: errMsg };
-    }
-
-    await batchRef.update({
-      confirmationEmailStatus: "sent",
-      confirmationEmailSentAt: now(),
-      confirmationEmailId: result.data?.id || null,
-      confirmationEmailError: null,
-    });
-    return { sent: true, id: result.data?.id || undefined };
-  } catch (error) {
-    const errMsg = error instanceof Error ? error.message : String(error);
-    await batchRef
-      .update({
-        confirmationEmailStatus: "failed",
-        confirmationEmailError: errMsg,
-      })
-      .catch(() => {});
-    return { sent: false, error: errMsg };
+  if (!claim.attempt || !claim.code) return { sent: false, skipped: claim.skipped };
+  const { attempt, code } = claim;
+  const sender = deps.sendEmail || defaultSendEmail;
+  let id: string | undefined;
+  try {
+    const content = buildWeddingConfirmationEmailContent(attempt.summary, attempt.appUrl, code);
+    const response = await sender(
+      { from: attempt.from, to: [attempt.recipient], ...content },
+      { idempotencyKey: `wedding-batch-receipt/${batchId}` },
+    );
+    if (!response.error && response.data?.id) id = response.data.id;
+  } catch {
+    // Provider payloads and exceptions can contain receipt credentials.
   }
+
+  await db.runTransaction(async (tx) => {
+    const current = (await tx.get(batchRef)).data() as EmailBatch | undefined;
+    if (current?.confirmationEmailLease !== lease) return;
+    tx.update(batchRef, {
+      confirmationEmailLease: null,
+      confirmationEmailStatus: id ? "sent" : "failed",
+      confirmationEmailError: id ? null : "receipt_send_failed",
+      ...(id ? {
+        confirmationEmailSentAt: now(),
+        confirmationEmailId: id,
+        confirmationEmailAttempt: null,
+      } : {}),
+    });
+  });
+  return id ? { sent: true, id } : { sent: false, error: "receipt_send_failed" };
 }

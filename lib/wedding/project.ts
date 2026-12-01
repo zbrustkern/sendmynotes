@@ -7,6 +7,7 @@ import { CARD_PRESETS } from '../card-presets';
 import { canonicalWeddingJSON, weddingHash } from './hash';
 import { blankWeddingAddress, newWeddingHousehold, resolveWeddingNote, weddingApprovalFingerprint, weddingOverflow, weddingRowReady, weddingWordingIssues, WEDDING_DAY, WEDDING_MAX_HOUSEHOLDS, type WeddingActor, type WeddingHousehold, type WeddingProject } from './domain';
 import { WeddingError, assertWeddingActorInTransaction, assertWeddingMutable, assertWeddingRecent, newWeddingSecret, newWeddingSession, publicWeddingActor, weddingId, weddingInviteRef, weddingProjectRef, weddingSessionRef, type WeddingIdentity, type WeddingInvite, type WeddingMember } from './server';
+import { isLegacyWeddingReceiptInvite } from './legacy-receipt-invites';
 import { ARTWORK_POLICY } from './artwork-policy';
 import { address, boolean, householdPatch, keys, matchVersion, object, projectPatch, text } from './validation';
 
@@ -291,6 +292,7 @@ export async function redeemWeddingInvite(token:unknown,current?:WeddingActor) {
     }
     const project=(await tx.get(weddingProjectRef(invite.projectId!))).data() as WeddingProject|undefined;
     if(!project||project.deletedAt||project.expiresAt<=at)throw new WeddingError('project_expired','This project is no longer available.',410);
+    if(await isLegacyWeddingReceiptInvite(tx,weddingProjectRef(project.id),project,id,{...invite}))throw new WeddingError('link_expired','This private link has expired. Use your original device, linked account, or a saved recovery link.',410);
     const inviter=(await tx.get(weddingProjectRef(project.id).collection('members').doc(invite.actorId))).data() as WeddingMember|undefined;
     if(!inviter||inviter.revoked||project.ownerId!==invite.actorId)throw new WeddingError('access_revoked','This invitation is no longer available.',403);
     let actorId=invite.actorId;

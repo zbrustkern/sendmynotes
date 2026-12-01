@@ -4,6 +4,8 @@ import { isSameOrigin } from "@/lib/upload/http";
 import { readWeddingBody } from "@/lib/wedding/server";
 import { approveProjectPricePlan, inspectProjectPricePlan } from "@/lib/wedding/price-plan-admin";
 import { safeId } from "@/lib/wedding/checkout";
+import { revokeWeddingReceipt } from "@/lib/wedding/receipt";
+import { revokeLegacyWeddingReceiptInvite } from "@/lib/wedding/legacy-receipt-invites";
 import {
   getWeddingBatchDetailForAdmin,
   listWeddingBatchesForAdmin,
@@ -55,6 +57,14 @@ export async function POST(req: NextRequest) {
     const body = await readWeddingBody(req, 16384);
     const action = String(body.action || "");
     switch (action) {
+      case "revoke_receipt": {
+        const revoked = await revokeWeddingReceipt(safeId(body.batchId), actor);
+        return NextResponse.json({ ok: true, revoked }, { headers });
+      }
+      case "revoke_legacy_receipt_invite": {
+        const result = await revokeLegacyWeddingReceiptInvite(safeId(body.inviteId), actor);
+        return NextResponse.json({ ok: true, ...result }, { headers });
+      }
       case "approve_price_plan": {
         const plan = await approveProjectPricePlan(safeId(body.projectId), String(body.digestId || ""), Number(body.expiresAt), actor);
         return NextResponse.json({ok: true, plan}, {headers});
