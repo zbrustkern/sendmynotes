@@ -24,6 +24,8 @@ For the first customer, support one shared cover per project and a separate mess
 
 ## Sending from a phone
 
+Chrome walkthroughs exercised image upload, whole-image fit, crop, lettering, saved composition, the three card faces and changing back to portrait. Layout was checked at 320, 390 and 1280 pixels. These phone views show the saved front. [General group sender](phone-group-cards.png) · [Wedding sender](phone-wedding.png) · [Kids’ birthday sender](phone-kids.png)
+
 | Busy sender’s task | Interaction | Acceptance check |
 | --- | --- | --- |
 | Upload a design and a list | Choose an image from the device and import the recipient file. A ready-made design starts in whole-image fit. Switch orientation, crop or add lettering, then review the actual formatted front before saving. | Narrow-screen users can inspect front, inside and back. Remounting the project restores the saved format and front. |

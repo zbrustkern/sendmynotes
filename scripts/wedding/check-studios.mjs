@@ -62,7 +62,7 @@ async function launch(studio) {
   results.push({studio:studio.id,entry:'ok',sampleRows:started.households.length,recovery:'ok',returnPath:'ok'});
 }
 async function rehearse(studio,buffer) {
-  assert(deep);
+  const count = deep ? 11 : 2;
   const form=new FormData();form.append('file',new Blob([buffer],{type:'image/png'}),'synthetic-proof-front.png');
   const orientation=studio.id==='kids' ? 'portrait' : 'landscape';
   const first=await json(studio,'/api/wedding/artwork?orientation='+orientation+'&fit=contain',{body:form});assert(first.assetId);
@@ -74,21 +74,21 @@ async function rehearse(studio,buffer) {
   const wrong=studios.find(s=>s.id!==studio.id);artUrl.searchParams.set('studio',wrong.id);
   const denied=await call(wrong,artUrl.href,{profile:false,headers:{Referer:''}});assert.equal(denied.status,404);
   const headers=['Guest ID','First Name','Last Name','Envelope Name','Greeting','Street','City','State','ZIP','Country','Personal note'];
-  const csv=[headers,...Array.from({length:11},(_,i)=>{
+  const csv=[headers,...Array.from({length:count},(_,i)=>{
     const first='Proof'+String(i+1);return ['qa-row-'+i,first,'Example',first+' Example',first,(200+i)+' Example Lane','Chicago','IL','60601','US',i===0?'Your advice about the November project made a difference.':''];
   })].map(row=>row.join(',')).join('\r\n');
   const parsed=await json(studio,'/api/wedding/import?format=csv',{body:csv,headers:{'Content-Type':'application/octet-stream'}});
-  assert.equal(parsed.rows.length,11);assert(parsed.rows.every(r=>r.street1 && r.insideNames && r.country==='US'));
+  assert.equal(parsed.rows.length,count);assert(parsed.rows.every(r=>r.street1 && r.insideNames && r.country==='US'));
   const base=await project(studio);
   const updated=await project(studio,{action:'saveProject',revision:base.project.revision,patch:{cover:{kind:'upload',id:art.assetId,url:art.url,orientation},sharedBody:'Thank you for your thoughtful note.',signOff:'Best,\nMorgan',returnAddress:{firstName:'QA',lastName:'Example',address1:'101 Example Lane',address2:'',city:'Chicago',state:'IL',zip:'60601',country:'US'}}});
   assert.equal(updated.project.cover.id,art.assetId);assert.equal(updated.project.cover.orientation,orientation);
   const imported=await project(studio,{action:'importHouseholds',importId:parsed.importId,rows:parsed.rows.map(row=>({...row,sourceRowId:row.source,addressConfirmed:true,identityConfirmed:true,insideNameConfirmed:true}))});
   const selected=imported.households.filter(row=>row.sourceHouseholdId?.startsWith('qa-row-'));
-  assert.equal(selected.length,11);
+  assert.equal(selected.length,count);
   const personal = selected.find(row => row.bodyOverride);
   assert.equal(personal?.bodyOverride, 'Your advice about the November project made a difference.');
   const shared = selected.filter(row => row.bodyOverride === null);
-  assert.equal(shared.length, 10);
+  assert.equal(shared.length,count-1);
   const reviewed = await project(studio, {action:'approve',mode:'shared',ids:shared.map(r=>r.id),revisions:Object.fromEntries(shared.map(r=>[r.id,r.revision])),projectRevision:imported.project.revision});
   const individual = reviewed.households.find(row => row.id === personal.id);
   assert.equal(individual.bodyOverride, personal.bodyOverride);
@@ -97,13 +97,14 @@ async function rehearse(studio,buffer) {
   const approvedRows=approved.households.filter(row=>row.sourceHouseholdId?.startsWith('qa-row-'));
   assert(approvedRows.every(r=>r.approvedFingerprint));
   const priced=await json(studio,'/api/wedding/checkout',{body:JSON.stringify({action:'quote',selection:approvedRows.map(({id,revision})=>({id,revision}))}),headers:{'Content-Type':'application/json'}});
-  assert.equal(priced.quote.count,11);assert.equal(priced.quote.totalCents,8250);assert.equal(priced.stagingReviewOnly,true);
+  assert.equal(priced.quote.count,count);assert.equal(priced.quote.totalCents,deep?8250:1800);assert.equal(priced.stagingReviewOnly,deep);
+  assert.equal(priced.checkoutEnabled,true);assert.equal(priced.paymentMode,deep?'stripe_test':'live');
   assert.equal((await project(studio)).project.activeBatchId,null);
-  Object.assign(results.find(row=>row.studio===studio.id),{orientation,csvImported:11,sharedApproved:10,personalApproved:1,domesticTotalCents:priced.quote.totalCents,privateArt:'ok',crossProjectArt:'denied'});
+  Object.assign(results.find(row=>row.studio===studio.id),{orientation,csvImported:count,sharedApproved:count-1,personalApproved:1,domesticTotalCents:priced.quote.totalCents,privateArt:'ok',crossProjectArt:'denied'});
 }
 for (const studio of studios) await launch(studio);
 for (const studio of studios) assert.equal((await project(studio)).project.id,established.get(studio.id));
-if(deep) {
+{
   const buffer=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1650" height="1275"><rect width="1650" height="1275" fill="#f8f1dc"/><circle cx="165" cy="130" r="54" fill="#395542"/><text x="180" y="650" font-size="96">Synthetic group studio check</text></svg>')).png().toBuffer();
   for (const studio of studios) await rehearse(studio,buffer);
 }

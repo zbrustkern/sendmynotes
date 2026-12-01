@@ -1066,3 +1066,8 @@
   overflow-wrap:anywhere; font-weight:400; margin:0; padding:0; background:none;
 }
 .wed-card-landscape .wed-inside-lines { font-size:3.7cqw; }
+
+.wed .wed-safe-toggle {display:flex;align-items:center;gap:.55rem;min-height:44px;font-size:.875rem;font-weight:500;margin-top:.25rem}
+.wed .wed-safe-toggle input {width:1rem;min-height:1rem;margin:0}
+.wed-art-safe {position:absolute;inset:4.5455% 5.8824%;pointer-events:none;border:1px dashed #fff;outline:1px dashed #34463c}
+.wed-card-landscape .wed-art-safe {inset:5.8824% 4.5455%}

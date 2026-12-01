@@ -22,9 +22,9 @@ env:
   - variable: WEDDING_CHECKOUT_ENABLED
     value: "true"
     availability: [BUILD, RUNTIME]
-  # Network signals already include distinct per-feature HMAC prefixes.
+  # The staging backend uses its own AI network-hashing secret.
   - variable: WEDDING_AI_NETWORK_HASH_SECRET
-    secret: promotion-network-hash-secret@1
+    secret: wedding-ai-network-hash-secret@1
     availability: [RUNTIME]
   - variable: WEDDING_AI_TEXT_MODEL
     value: gemini-3.8-flash

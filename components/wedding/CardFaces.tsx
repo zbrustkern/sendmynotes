@@ -6,7 +6,7 @@ import {weddingFontCssFamily} from "@/lib/wedding/fonts";
 
 export const cardFormats = {
   portrait: {title:"Portrait",size:"4.25 × 5.5 in",fold:"Opens from the side", back:"/aster-blanche-backplate.png"},
-  landscape: {title:"Landscape",size:"5.5 × 4.25 in",fold:"Opens from the bottom", back:"/aster-blanche-landscape-backplate.png"},
+  landscape: {title:"Landscape",size:"5.5 × 4.25 in",fold:"Top fold · opens upward", back:"/aster-blanche-landscape-backplate.png"},
 } as const;
 
 type Face = "Front" | "Outside back" | "Inside";
@@ -14,6 +14,7 @@ export function CardFaces({orientation,front,note,font,caption}:{
   orientation:FoldedOrientation;front:string;note:string;font:string;caption?:string;
 }){
   const [face,setFace] = useState<Face>("Front");
+  const [showSafeArea,setShowSafeArea] = useState(false);
   const format=cardFormats[orientation];
   const fit=analyzeHandwryttenFit(note,font,orientation);
   return <div className="wed-face-view">
@@ -26,8 +27,14 @@ export function CardFaces({orientation,front,note,font,caption}:{
         {face==="Inside"
           ? <pre className="wed-inside-lines" style={{fontFamily:weddingFontCssFamily(font)}}>{fit.previewLines.join("\n") || 'Your note will appear here.'}</pre>
           : <img src={face==="Front"?front:format.back} alt={face==="Front"?format.title+" card front":"Upright Aster & Blanche stationery mark on the outside back"} />}
+        {face==="Front" && showSafeArea && <span className="wed-art-safe" aria-hidden="true" />}
       </div>
       <figcaption>{format.title} · {format.size} · {face==="Inside"?"Handwriting layout preview":face==="Outside back"?"Printed back, shown upright":caption || "Card front"}</figcaption>
     </figure>
+    {face==="Front" && <label className="wed-safe-toggle">
+      <input type="checkbox" checked={showSafeArea} onChange={event=>setShowSafeArea(event.target.checked)}/>
+      Show print-safe area
+    </label>}
+    {face==="Front" && showSafeArea && <p className="wed-meta">Keep lettering and logos inside the dashed line, ¼ inch from trim.</p>}
   </div>;
 }

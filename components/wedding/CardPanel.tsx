@@ -337,6 +337,7 @@ export function CardPanel({
               <label>
                 Fit
                 <select
+                  aria-label="Fit"
                   value={fit}
                   onChange={(e) => {
                     setFit(e.target.value === "cover" ? "cover" : "contain");
