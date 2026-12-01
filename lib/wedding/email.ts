@@ -1,3 +1,4 @@
+import { resolveWeddingBatchStudio } from "./measurement";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { firestoreDb } from "../firebase-admin";
 import { getResendClient } from "../email/resend";
@@ -6,8 +7,7 @@ import type { StudioProfileId } from "./profiles";
 import {
   WEDDING_RECEIPT_PATH,
   weddingReceiptHash,
-  weddingReceiptProfile,
-  weddingReceiptSummary,
+  weddingReceiptSummaryWithRefunds,
   type WeddingReceiptAccess,
   type WeddingReceiptBatch,
   type WeddingReceiptSummary,
@@ -178,12 +178,12 @@ export async function sendWeddingBatchConfirmationEmail(
       if (previous.recipient !== buyerEmail) return { skipped: "receipt_recipient_changed" };
       attempt = previous;
     } else {
-      let profile = weddingReceiptProfile(current.studioProfile);
-      if (!profile && current.projectId) {
-        const project = (await tx.get(db.collection("weddingProjects").doc(current.projectId))).data();
-        if (project) profile = project.profile == null ? "wedding" : weddingReceiptProfile(project.profile);
-      }
-      const summary = weddingReceiptSummary(batchId, current, profile);
+      const legacyProject = current.studioProfile == null && current.projectId
+        ? (await tx.get(db.collection("weddingProjects").doc(current.projectId))).data()
+        : undefined;
+      const studio = resolveWeddingBatchStudio(current, legacyProject);
+      const profile = studio === "unknown" ? null : studio;
+      const summary = await weddingReceiptSummaryWithRefunds(batchId, current, profile, db, tx);
       if (!summary) return { skipped: "invalid_capture_summary" };
       attempt = {
         seed: randomBytes(32).toString("hex"),

@@ -9,11 +9,12 @@ import {
 } from "@stripe/react-stripe-js";
 import { useAuth } from "@/context/AuthContext";
 import { classifyPlanSelection, quoteWeddingBatch, WEDDING_PRICE_VERSION, WEDDING_PRICE_BANDS } from "@/lib/wedding-pricing";
-import { weddingAddressReady } from "@/lib/wedding/domain";
+import { isWeddingSampleHousehold, weddingAddressReady } from "@/lib/wedding/domain";
 import {
   fireWeddingBrowserPurchase,
   readWeddingAttributionPayload,
   trackWeddingFunnelEvent,
+  trackWeddingReservation,
 } from "@/lib/wedding/attribution-client";
 import {
   errorMessage,
@@ -29,6 +30,7 @@ import {
   type Project,
   type PanelProps,
 } from "./client";
+import type { MeasuredStudio } from "@/lib/wedding/measurement";
 import {CardFaces} from "./CardFaces";
 import type {FoldedOrientation} from "@/lib/handwrytten-text-policy";
 import { handFont } from "./CardPanel";
@@ -52,6 +54,14 @@ type Quote = {
 type Batch = {
   batchId?: string;
   status?: string;
+  studioProfile?: MeasuredStudio;
+  currency?: "usd";
+  capturedCents?: number;
+  reservationCreated?: boolean;
+  founderTest?: boolean;
+  sampleBatch?: boolean;
+  paymentMode?: "live" | "stripe_test";
+  measurementRestricted?: boolean;
   preparedCount?: number;
   count?: number;
   quote: Quote;
@@ -127,12 +137,14 @@ export function Rates({
 
 function PayForm({
   batch,
+  projectId,
   busy,
   stagingReviewOnly,
   confirm,
   fail,
 }: {
   batch: Batch;
+  projectId: string;
   busy: boolean;
   stagingReviewOnly: boolean;
   confirm: () => Promise<void>;
@@ -150,6 +162,11 @@ function PayForm({
         if (!stripe || !elements || submitting) return;
         setSubmitting(true);
         try {
+          if (batch.batchId) {
+            try {
+              sessionStorage.setItem("smn_studio_payment_return_" + projectId, batch.batchId);
+            } catch {}
+          }
           const { error } = await stripe.confirmPayment({
             elements,
             confirmParams: {
@@ -202,6 +219,9 @@ function envelopeBadge(
     };
   }
   if (r.excluded) return {label:"Skipped",tone:"wed-pill wed-pill-neutral"};
+  if (isWeddingSampleHousehold(r.id)) {
+    return { label: "Fictional sample", tone: "wed-pill wed-pill-neutral" };
+  }
   if (isReady(p, r)) {
     return { label: "Ready", tone: "wed-pill wed-pill-ready" };
   }
@@ -218,17 +238,20 @@ export function ReviewPanel({
   signIn,
   purchasingOpen,
   stagingReviewOnly = false,
+  paymentReturn = false,
   fixRow,
   onAddRecipients,
-}: PanelProps & { purchasingOpen: boolean; stagingReviewOnly?: boolean; fixRow: (row: Person) => void; onAddRecipients: () => void }) {
+  onEditReturnAddress,
+}: PanelProps & { purchasingOpen: boolean; stagingReviewOnly?: boolean; paymentReturn?: boolean; fixRow: (row: Person) => void; onAddRecipients: () => void; onEditReturnAddress: () => void }) {
   const { user } = useAuth();
-  const ready = households.filter((r) => isReady(p, r));
+  const isPurchasable = (row: Person) => !isWeddingSampleHousehold(row.id) && isReady(p, row);
+  const ready = households.filter(isPurchasable);
   const waitingCount = households.filter(
     (r) => !r.paidBatchId && !r.excluded && !isReady(p, r),
   ).length;
   const [statusFilter, setStatusFilter] = useState("all");
   const filteredRows = households.filter(r=>{
-    if(statusFilter==="ready") return isReady(p,r);
+    if(statusFilter==="ready") return isPurchasable(r);
     if(statusFilter==="mailed") return Boolean(r.paidBatchId) && r.dispatchStatus === "mailed" && !r.refundStatus;
     if(statusFilter==="held") return !r.paidBatchId && !r.excluded && !isReady(p,r);
     if(statusFilter==="paid") return Boolean(r.paidBatchId) && r.refundStatus!=="refunded";
@@ -248,6 +271,7 @@ export function ReviewPanel({
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const mounted = useRef(true);
+  const resumedPayment = useRef(false);
   const quoteSeqRef = useRef(0);
   const active = p.activeBatchId || null;
   const [stripe, setStripe] = useState<ReturnType<typeof loadStripe> | null>(
@@ -321,6 +345,13 @@ export function ReviewPanel({
   const api = (action: string, body: Record<string, unknown>) =>
     postWedding<Batch>("checkout", { action, ...body });
 
+  function clearPaymentReturn(batchId?: string) {
+    try {
+      const key = "smn_studio_payment_return_" + p.id;
+      if (sessionStorage.getItem(key) === batchId) sessionStorage.removeItem(key);
+    } catch {}
+  }
+
   async function progress(b: Batch): Promise<Batch> {
     if (!mounted.current) return b;
     setBatch(b);
@@ -329,35 +360,54 @@ export function ReviewPanel({
       if (mounted.current) setBatch(b);
     }
     if (isSettledStatus(b.status)) {
-      await refresh();
-      if (!stagingReviewOnly) {
-        if (b.batchId) {
-          fireWeddingBrowserPurchase({
+      clearPaymentReturn(b.batchId);
+      if (b.batchId && b.studioProfile && b.currency && b.capturedCents) {
+        const testPayment = stagingReviewOnly || b.paymentMode !== "live";
+        fireWeddingBrowserPurchase({
+          batchId: b.batchId,
+          studioProfile: b.studioProfile,
+          currency: b.currency,
+          totalCents: b.capturedCents,
+          count: b.quote.count,
+          stagingReviewOnly: testPayment,
+          founderTest: b.founderTest,
+          sampleBatch: b.sampleBatch,
+          measurementRestricted: b.measurementRestricted,
+        });
+        if (!b.measurementRestricted) {
+          trackWeddingFunnelEvent("wedding_purchase_completed", b.studioProfile, {
             batchId: b.batchId,
-            totalCents: b.quote.totalCents,
             count: b.quote.count,
-            stagingReviewOnly,
-          });
-          trackWeddingFunnelEvent("wedding_purchase_completed", {
-            batchId: b.batchId,
-            count: b.quote.count,
-            totalCents: b.quote.totalCents,
-            stagingReviewOnly: false,
-          });
+            totalCents: b.capturedCents,
+            currency: b.currency,
+            testActivity: b.founderTest,
+          }, { stagingReviewOnly: testPayment, uniqueBy: b.batchId, persistent: true });
         }
       }
+      await refresh();
       notify(`${weddingReceiptPaymentStatus(stagingReviewOnly)}.`);
     }
     return b;
   }
 
   useEffect(() => {
-    if (!active) return;
+    let returningBatch: string | null = null;
+    if (paymentReturn && !resumedPayment.current) {
+      resumedPayment.current = true;
+      try {
+        returningBatch = sessionStorage.getItem("smn_studio_payment_return_" + p.id);
+      } catch {}
+    }
+    const batchId = returningBatch || active;
+    if (!batchId) return;
     void work(async () => {
-      const b = await api("status", { batchId: active });
+      let b = await api("status", { batchId });
+      if (returningBatch === batchId && (b.status === "awaiting_payment" || b.status === "issuing")) {
+        b = await api("confirm", { batchId }).catch(() => b);
+      }
       await progress(b);
     });
-  }, [active]);
+  }, [active, p.id, paymentReturn]);
 
   // Auto-quote current selection whenever Review & send opens or selection/offer changes.
   useEffect(() => {
@@ -397,6 +447,10 @@ export function ReviewPanel({
   async function openPaymentForm(targetBatch: Batch) {
     if (!targetBatch.batchId) return;
     const b = await api("pay", { batchId: targetBatch.batchId });
+    if (isSettledStatus(b.status)) {
+      await progress(b);
+      return;
+    }
     const key = (b.publishableKey || "").trim();
     const keyValid = stagingReviewOnly
       ? key.startsWith("pk_test_")
@@ -445,13 +499,6 @@ export function ReviewPanel({
           });
     setBatch(currentQuote);
 
-    trackWeddingFunnelEvent("wedding_checkout_started", {
-      count: currentQuote.quote.count,
-      totalCents: currentQuote.quote.totalCents,
-      internationalCount: internationalSelected,
-      hasPromotion: Boolean(promotionCode.trim() || offerReference),
-    });
-
     const reserved = await api("reserve", {
       quoteHash: currentQuote.quote.id,
       selection: selectionPayload,
@@ -460,6 +507,21 @@ export function ReviewPanel({
       buyerEmail: trimmedEmail,
       attribution: readWeddingAttributionPayload(),
     });
+    if (reserved.reservationCreated && reserved.batchId && reserved.studioProfile && reserved.currency) {
+      trackWeddingReservation({
+        batchId: reserved.batchId,
+        studioProfile: reserved.studioProfile,
+        currency: reserved.currency,
+        count: reserved.quote.count,
+        totalCents: reserved.quote.totalCents,
+        internationalCount: internationalSelected,
+        hasPromotion: Boolean(reserved.quote.promotion),
+        stagingReviewOnly: stagingReviewOnly || reserved.paymentMode !== "live",
+        founderTest: reserved.founderTest,
+        sampleBatch: reserved.sampleBatch,
+        measurementRestricted: reserved.measurementRestricted,
+      });
+    }
     const prepared = await progress(reserved);
     if (
       ["ready", "awaiting_payment"].includes(prepared.status || "") &&
@@ -504,6 +566,12 @@ export function ReviewPanel({
       <div className="wed-columns">
         <section className="wed-panel">
           <h2>Choose your envelopes</h2>
+          {!batch?.batchId && <p className="wed-meta">
+            Choose even one ready card to mail first.
+            {" "}<button type="button" className="wed-link" onClick={onEditReturnAddress}>
+              {p.returnAddress?.address1 ? "Review your return address" : "Add your personal return address"}
+            </button>
+          </p>}
           <p>
             {ready.length} ready · {waitingCount} held for a note or address · {households.filter(r=>r.paidBatchId && r.refundStatus !== "refunded").length} paid.
           </p>
@@ -558,10 +626,10 @@ export function ReviewPanel({
                       disabled={
                         frozen ||
                         busy ||
-                        !isReady(p, r) ||
+                        !isPurchasable(r) ||
                         (!selection.has(r.id) && selected.length >= 100)
                       }
-                      checked={selection.has(r.id) && isReady(p, r)}
+                      checked={selection.has(r.id) && isPurchasable(r)}
                       onChange={(e) => {
                         const s = new Set(selection);
                         if (e.target.checked) s.add(r.id);
@@ -777,6 +845,7 @@ export function ReviewPanel({
               >
                 <PayForm
                   batch={batch}
+                  projectId={p.id}
                   busy={busy}
                   stagingReviewOnly={stagingReviewOnly}
                   fail={setError}
@@ -814,7 +883,12 @@ export function ReviewPanel({
                   disabled={busy}
                   onClick={() =>
                     void work(async () => {
-                      await api("cancel", { batchId: batch.batchId });
+                      const canceled = await api("cancel", { batchId: batch.batchId });
+                      if (isSettledStatus(canceled.status)) {
+                        await progress(canceled);
+                        return;
+                      }
+                      clearPaymentReturn(batch.batchId);
                       setBatch(null);
                       await refresh();
                     })

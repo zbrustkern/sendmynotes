@@ -1,5 +1,6 @@
 "use client";
 
+import { isPrivateStudioEntry } from "@/lib/wedding/measurement";
 import { useEffect, useRef, Suspense } from "react";
 import { useSearchParams, usePathname } from "next/navigation";
 import { OrderAttribution } from "@/lib/types";
@@ -248,10 +249,11 @@ function AttributionTrackerInner() {
   const followupReference = searchParams.get("followupRef");
   const hasPrivateQuery = ["discount", "code", "promo"].some((parameter) => searchParams.has(parameter)) || searchParams.has("token") || Boolean(followupReference);
   const isPrivatePaymentPath = Boolean(pathname?.startsWith("/comp-payment/") || pathname?.startsWith("/order/") || pathname?.startsWith("/orders/"));
-  const isPrivateTrackingPath = isPrivatePaymentPath || pathname === "/email/unsubscribe" || hasPrivateQuery;
+  const studioPrivate = isPrivateStudioEntry(pathname || "", searchParams, typeof window === "undefined" ? "" : location.hash);
+  const isPrivateTrackingPath = studioPrivate || isPrivatePaymentPath || pathname === "/email/unsubscribe" || hasPrivateQuery;
   // Campaign attribution is first-party and allowlisted. Coupon/link URLs still
   // retain safe UTM/click evidence, while bearer tokens and private routes do not.
-  const acquisitionCaptureBlocked = isPrivatePaymentPath || pathname === "/email/unsubscribe" || searchParams.has("token");
+  const acquisitionCaptureBlocked = studioPrivate || isPrivatePaymentPath || pathname === "/email/unsubscribe" || searchParams.has("token");
   const isFirstRender = useRef(true);
   const legacyDocumentEntry = useRef(true);
   const v2DocumentEntry = useRef(true);

@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import {studioProfileId} from '@/lib/wedding/profiles';
-import { studioCookieName, requestStudio, studioSessionCookie, WEDDING_DEVICE_COOKIE, WEDDING_PRIVATE_HEADERS, assertWeddingOrigin, assertWeddingRuntime, newWeddingSecret, readWeddingBody, requireWeddingActor, setWeddingCookie, weddingCookie, weddingErrorResponse, weddingIdentity, weddingJson, WeddingError } from '@/lib/wedding/server';
+import { studioCookieName, requestStudio, studioSessionCookie, WEDDING_DEVICE_COOKIE, WEDDING_PRIVATE_HEADERS, isWeddingFounderCohortRequest, assertWeddingOrigin, assertWeddingRuntime, newWeddingSecret, readWeddingBody, requireWeddingActor, setWeddingCookie, weddingCookie, weddingErrorResponse, weddingIdentity, weddingJson, WeddingError } from '@/lib/wedding/server';
 import { acceptWeddingAddress, approveWeddingHouseholds, changeWeddingGrant, claimWeddingMembership, createWeddingProject, exportWeddingTracker, extendWeddingProject, importWeddingHouseholds, inviteWeddingMember, redeemWeddingInvite, revokeWeddingInvite, revokeWeddingSession, saveWeddingHousehold, saveWeddingProject, weddingState } from '@/lib/wedding/project';
 import { issueWeddingPilot } from '@/lib/wedding/pilot';
 import {editWeddingSelection} from '@/lib/wedding/project-commands';
 import { enforceWeddingNetworkRateLimit } from '@/lib/wedding/rate-limit';
 export const runtime='nodejs';
+function isFounderDevice(req: Request) {
+  return (req.headers.get("cookie") || "").split(";").some(part => part.trim() === "smn_founder_device=1");
+}
 function csvResponse(csv:string){return new NextResponse(csv,{headers:{...WEDDING_PRIVATE_HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="thank-you-tracker.csv"'}});}
 function withSession(req:Request,token:string){
   const headers=new Headers(req.headers),name=studioSessionCookie(req);
@@ -27,8 +30,8 @@ export async function POST(req:Request) {
       // Retrying the initial request with its cookie resumes the existing project.
       if(weddingCookie(req)&&body.new!==true){try{return weddingJson(await weddingState(await requireWeddingActor(req)));}catch(error){if(!(error instanceof WeddingError)||!['unauthorized','session_expired','not_found'].includes(error.code))throw error;}}
       const device=weddingCookie(req,WEDDING_DEVICE_COOKIE)||newWeddingSecret().token;
-      const created=await createWeddingProject(device,body.sample===true,{attribution:body.attribution,profile:requestStudio(req)}),actor=await requireWeddingActor(withSession(req,created.token));
-      const response=weddingJson(await weddingState(actor),201);setWeddingCookie(response,created.token,studioSessionCookie(req));setWeddingCookie(response,device,WEDDING_DEVICE_COOKIE);return response;
+      const created=await createWeddingProject(device,body.sample===true,{attribution:req.headers.get("sec-gpc")==="1"?{gpc:true}:body.attribution,founderTest:isWeddingFounderCohortRequest(req)||isFounderDevice(req),profile:requestStudio(req)}),actor=await requireWeddingActor(withSession(req,created.token));
+      const response=weddingJson({...await weddingState(actor),projectCreated:true,testActivity:Boolean(actor.founderCohort||actor.pilot||isFounderDevice(req))},201);setWeddingCookie(response,created.token,studioSessionCookie(req));setWeddingCookie(response,device,WEDDING_DEVICE_COOKIE);return response;
     }
     if(body.action==='redeem'){
       let current;try{current=await requireWeddingActor(req);}catch(error){if(!(error instanceof WeddingError)||error.status!==401)throw error;}
@@ -51,10 +54,10 @@ export async function POST(req:Request) {
       case 'revoke':await changeWeddingGrant(actor,body,true);break;
       case 'claim':await claimWeddingMembership(actor,(await weddingIdentity(req,true))!);break;
       case 'extend':await extendWeddingProject(actor);break;
-      case 'acceptAddress':await acceptWeddingAddress(actor,body);break;
+      case 'acceptAddress':extra=await acceptWeddingAddress(actor,body);break;
       case 'export':return csvResponse(await exportWeddingTracker(actor,body.includeGift===true));
       default:throw new WeddingError('invalid_action','Choose a supported project action.');
     }
-    return weddingJson({...await weddingState(await requireWeddingActor(req)),...extra});
+    return weddingJson({...await weddingState(await requireWeddingActor(req)),...extra,testActivity:Boolean(actor.founderCohort||actor.pilot||isFounderDevice(req))});
   }catch(error){return weddingErrorResponse(error);}
 }

@@ -15,6 +15,7 @@ import { recordPaymentCaptureFact } from "../financial-ledger";
 import { classifyPlanSelection } from "../wedding-pricing";
 import { analyzeHandwryttenFit } from "../handwrytten-text-policy";
 import {
+  isWeddingSampleHousehold,
   resolveWeddingNote,
   weddingRowReady,
   type WeddingHousehold,
@@ -27,6 +28,7 @@ import {
   weddingStorageEnvironment,
 } from "./server";
 import { sanitizeAttribution } from "../telemetry-schema";
+import { isAsterBlancheReferral, resolveWeddingBatchStudio, type MeasuredStudio } from "./measurement";
 import { sanitizeAttributionSnapshot } from "../attribution-classifier";
 import type { OrderAttribution } from "../types";
 import type { CommercialKind } from "../contracts/admin-overhaul";
@@ -113,6 +115,10 @@ type Batch = {
   dispatchMode?: "auto" | "manual_release" | null;
   confirmationEmailSentAt?: number | null;
   metaCapiSentAt?: number | null;
+  studioProfile?: MeasuredStudio;
+  founderTest?: boolean;
+  asterBlancheReferral?: boolean;
+  settledAt?: number;
 };
 export const weddingBatchRef = (id: string) =>
   firestoreDb.collection("weddingBatches").doc(safeId(id));
@@ -226,7 +232,9 @@ function sanitizeWeddingAttribution(raw: unknown): OrderAttribution | undefined 
   const input = raw as Record<string, unknown>;
   const optOut = typeof input.optOut === "boolean" ? input.optOut : undefined;
   const gpc = typeof input.gpc === "boolean" ? input.gpc : undefined;
-  const allowClickIds = optOut !== true && gpc !== true;
+  const rawSnapshot = input.attributionV2 as { consentState?: unknown } | undefined;
+  if (gpc || rawSnapshot?.consentState === "gpc_restricted") return { gpc: true };
+  if (optOut || rawSnapshot?.consentState === "denied") return { optOut: true };
   const result: OrderAttribution = {
     ...(sanitizeAttributionSnapshot(input.attributionV2)
       ? { attributionV2: sanitizeAttributionSnapshot(input.attributionV2) }
@@ -246,29 +254,23 @@ function sanitizeWeddingAttribution(raw: unknown): OrderAttribution | undefined 
     ...(sanitizeAttribution(input.utmTerm ?? input.utm_term)
       ? { utmTerm: sanitizeAttribution(input.utmTerm ?? input.utm_term) }
       : {}),
-    ...(allowClickIds && sanitizeAttribution(input.gclid, 255)
+    ...(sanitizeAttribution(input.gclid, 255)
       ? { gclid: sanitizeAttribution(input.gclid, 255) }
       : {}),
-    ...(allowClickIds && sanitizeAttribution(input.wbraid, 255)
+    ...(sanitizeAttribution(input.wbraid, 255)
       ? { wbraid: sanitizeAttribution(input.wbraid, 255) }
       : {}),
-    ...(allowClickIds && sanitizeAttribution(input.gbraid, 255)
+    ...(sanitizeAttribution(input.gbraid, 255)
       ? { gbraid: sanitizeAttribution(input.gbraid, 255) }
       : {}),
-    ...(allowClickIds && sanitizeAttribution(input.fbclid, 255)
+    ...(sanitizeAttribution(input.fbclid, 255)
       ? { fbclid: sanitizeAttribution(input.fbclid, 255) }
       : {}),
-    ...(allowClickIds && sanitizeAttribution(input.fbp, 255)
+    ...(sanitizeAttribution(input.fbp, 255)
       ? { fbp: sanitizeAttribution(input.fbp, 255) }
       : {}),
-    ...(allowClickIds && sanitizeAttribution(input.fbc, 255)
+    ...(sanitizeAttribution(input.fbc, 255)
       ? { fbc: sanitizeAttribution(input.fbc, 255) }
-      : {}),
-    ...(sanitizeAttribution(input.referrer, 255)
-      ? { referrer: sanitizeAttribution(input.referrer, 255) }
-      : {}),
-    ...(sanitizeAttribution(input.landingPath, 255)
-      ? { landingPath: sanitizeAttribution(input.landingPath, 255) }
       : {}),
     ...(gpc !== undefined ? { gpc } : {}),
     ...(optOut !== undefined ? { optOut } : {}),
@@ -329,6 +331,23 @@ function validatedAddress(
   if (!result.valid) throw new WeddingCheckoutError(result.errors[0]);
   return { address, supplierCountryId: dest.supplierCountryId };
 }
+function hasWeddingSampleLines(quote: WeddingQuote): boolean {
+  return quote.lines?.some(line =>
+    typeof line.householdId === "string" && isWeddingSampleHousehold(line.householdId)
+  ) ?? false;
+}
+
+function assertRealWeddingSelection(ids: Iterable<string>) {
+  for (const id of ids) {
+    if (isWeddingSampleHousehold(id)) {
+      throw new WeddingCheckoutError(
+        "Fictional recipients can’t be mailed. Select real recipients to continue.",
+        409,
+        "sample_recipient",
+      );
+    }
+  }
+}
 function freezeCard(
   project: Project,
   row: WeddingHousehold,
@@ -386,10 +405,18 @@ async function fetchBatch(
     throw new WeddingCheckoutError("Batch not found.", 404);
   return b;
 }
-function publicBatch(b: Batch) {
+function publicBatch(b: Batch, project?: Project | null, reservationCreated = false) {
   const runtime = resolveWeddingPaymentRuntime();
+  const sampleBatch = hasWeddingSampleLines(b.quote);
   return {
     batchId: b.id,
+    studioProfile: resolveWeddingBatchStudio(b, project),
+    reservationCreated,
+    currency: "usd" as const,
+    founderTest: Boolean(b.founderTest),
+    sampleBatch,
+    // Older studio tabs already honor this gate when they observe a settlement.
+    measurementRestricted: sampleBatch || Boolean(b.attribution?.optOut || b.attribution?.gpc),
     status: b.status,
     quote: b.quote,
     count: b.quote.count,
@@ -421,9 +448,10 @@ export async function quoteWeddingSelection(
   selection: Selection[],
   reserveHash?: string,
   promotionCode?: string | { issuedId: string },
-  options?: { buyerEmail?: unknown; attribution?: unknown },
+  options?: { buyerEmail?: unknown; attribution?: unknown; founderDevice?: boolean },
 ) {
   const runtime = reserveHash !== undefined ? requirePurchasing(Boolean(actor.founderCohort)) : resolveWeddingPaymentRuntime();
+  assertRealWeddingSelection(selection.map(row => row.id));
   const buyerEmail = normalizeBuyerEmail(options?.buyerEmail);
   const batchId = "wb_" + randomUUID();
   return firestoreDb.runTransaction(async (tx) => {
@@ -450,7 +478,8 @@ export async function quoteWeddingSelection(
         throw new WeddingCheckoutError(
           "Finish or cancel the existing checkout first.",
         );
-      return publicBatch(existing);
+      assertRealWeddingSelection(existing.quote.lines.map(line => line.householdId));
+      return publicBatch(existing, project);
     }
     const docs = await Promise.all(
       selection.map((s) => tx.get(ref.collection("households").doc(s.id))),
@@ -524,6 +553,10 @@ export async function quoteWeddingSelection(
       dueAt: expiresAt,
       paymentMode: runtime!.paymentMode,
       storageEnv: runtime!.storageEnv,
+      studioProfile: resolveWeddingBatchStudio({}, project),
+      founderTest: Boolean(project.founderTest || actor.founderCohort || actor.pilot || options?.founderDevice),
+      asterBlancheReferral: !attribution?.optOut && !attribution?.gpc &&
+        isAsterBlancheReferral(project.attribution ?? (attribution as Record<string, unknown> | undefined)),
       coverOrientation: project.cover.orientation || "portrait",
       dispatchMode: configuredDispatchMode(),
       ...(buyerEmail ? { buyerEmail } : {}),
@@ -542,7 +575,7 @@ export async function quoteWeddingSelection(
       checkoutRevocationRequestedFor: null,
       paymentReconciliationRequired: false,
     });
-    return publicBatch(batch);
+    return publicBatch(batch, project, true);
   });
 }
 function chunkHash(lines: WeddingQuoteLine[]) {
@@ -569,7 +602,8 @@ export async function advanceWeddingPreparation(actor: Payer, id: string) {
     const p = (await tx.get(ref)).data() as Project;
     await assertWeddingActorInTransaction(tx, actor, "pay");
     assertBatchPayer(b, actor);
-    if (b.status !== "preparing") return publicBatch(b);
+    if (b.status !== "preparing") return publicBatch(b, p);
+    assertRealWeddingSelection(b.quote.lines.map(line => line.householdId));
     assertReserved(p, b);
     const group = b.quote.lines.slice(b.preparedCount, b.preparedCount + CHUNK);
     const rows = await Promise.all(
@@ -625,13 +659,13 @@ export async function advanceWeddingPreparation(actor: Payer, id: string) {
       preparedCount: updated.preparedCount,
       status: updated.status,
     });
-    return publicBatch(updated);
+    return publicBatch(updated, p);
   });
 }
 export async function getWeddingBatch(actor: Payer, id: string) {
   return firestoreDb.runTransaction(async (tx) => {
-    await assertWeddingActorInTransaction(tx, actor, "edit");
-    return publicBatch(await fetchBatch(tx, id, actor.projectId));
+    const { project } = await assertWeddingActorInTransaction(tx, actor, "edit");
+    return publicBatch(await fetchBatch(tx, id, actor.projectId), project as Project);
   });
 }
 /** Only paid immutable revisions are exposed here. Object keys stay server-side. */
@@ -773,6 +807,7 @@ export async function issueWeddingIntent(
       throw new WeddingCheckoutError(
         "Finish preparing this batch before paying.",
       );
+    assertRealWeddingSelection(b.quote.lines.map(line => line.householdId));
     for (const line of b.quote.lines) {
       checkoutDestination(line.country, b.paymentMode || runtime.paymentMode);
       if (line.expiresAt && line.expiresAt <= Date.now())
@@ -855,7 +890,7 @@ export async function issueWeddingIntent(
       paymentIntentId: pi.id,
       dueAt: Date.now() + 60000,
     });
-    return publicBatch(updated);
+    return publicBatch(updated, p);
   });
   return { ...result, clientSecret: pi.client_secret, publishableKey };
 }
@@ -869,20 +904,25 @@ async function maybeSendWeddingConfirmationEmail(batchId: string) {
 }
 
 async function maybeSendWeddingPurchaseConversion(b: Batch) {
-  if (b.paymentMode !== "live" || b.metaCapiSentAt) return;
+  if (b.paymentMode !== "live" || b.metaCapiSentAt || b.founderTest || hasWeddingSampleLines(b.quote)) return;
   try {
     const claimed = await firestoreDb.runTransaction(async (tx) => {
       const ref = weddingBatchRef(b.id);
       const snap = await tx.get(ref);
       const current = snap.data() as Batch | undefined;
-      if (!current || current.metaCapiSentAt) return false;
+      if (!current || current.metaCapiSentAt || current.founderTest || hasWeddingSampleLines(current.quote)) return false;
       tx.update(ref, { metaCapiSentAt: Date.now() });
       return true;
     });
     if (!claimed) return;
     const { sendWeddingPurchaseConversion } = await import("./attribution");
+    const legacyProject = b.studioProfile == null
+      ? (await projectRef(b.projectId).get()).data() as Project | undefined
+      : undefined;
     const res = await sendWeddingPurchaseConversion({
       batchId: b.id,
+      studioProfile: resolveWeddingBatchStudio(b, legacyProject),
+      currency: "usd",
       capturedCents: b.capturedCents,
       count: b.quote.count,
       buyerEmail: b.buyerEmail ?? null,
@@ -975,7 +1015,7 @@ async function recordVerifiedWeddingCapture(
   cents: number,
 ) {
   const isLive = b.paymentMode === "live";
-  const commercialKind: CommercialKind = isLive
+  const commercialKind: CommercialKind = isLive && !b.founderTest
     ? b.quote.promotion
       ? "discounted_paid"
       : "paid_customer"
@@ -1095,7 +1135,7 @@ async function closeReservation(id: string, actor?: Payer) {
     tx.update(weddingBatchRef(id), { status: "canceling", dueAt: Date.now() });
     return { ...b, status: "canceling" as const };
   });
-  if (b.status !== "canceling") return publicBatch(b);
+  if (b.status !== "canceling") return actor ? getWeddingBatch(actor, id) : publicBatch(b);
   const sdk = getStripeClient();
   let pi = await retrieveOrCreate(b);
   checkWeddingIntent(b, pi);
@@ -1131,7 +1171,9 @@ async function closeReservation(id: string, actor?: Payer) {
     throw new WeddingCheckoutError(
       "Payment is still processing. This reservation is held for reconciliation.",
     );
-  return publicBatch((await weddingBatchRef(id).get()).data() as Batch);
+  return actor
+    ? getWeddingBatch(actor, id)
+    : publicBatch((await weddingBatchRef(id).get()).data() as Batch);
 }
 export async function cancelWeddingBatch(actor: Payer, id: string) {
   requirePaymentRuntime();

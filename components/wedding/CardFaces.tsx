@@ -10,8 +10,8 @@ export const cardFormats = {
 } as const;
 
 type Face = "Front" | "Outside back" | "Inside";
-export function CardFaces({orientation,front,note,font,caption}:{
-  orientation:FoldedOrientation;front:string;note:string;font:string;caption?:string;
+export function CardFaces({orientation,front,note,font,caption,frontOverlay}:{
+  orientation:FoldedOrientation;front:string;note:string;font:string;caption?:string;frontOverlay?:React.ReactNode;
 }){
   const [face,setFace] = useState<Face>("Front");
   const [showSafeArea,setShowSafeArea] = useState(false);
@@ -26,10 +26,10 @@ export function CardFaces({orientation,front,note,font,caption}:{
       <div className={'wed-card-face wed-card-'+orientation} aria-label={format.title+' '+face}>
         {face==="Inside"
           ? <pre className="wed-inside-lines" style={{fontFamily:weddingFontCssFamily(font)}}>{fit.previewLines.join("\n") || 'Your note will appear here.'}</pre>
-          : <img src={face==="Front"?front:format.back} alt={face==="Front"?format.title+" card front":"Upright Aster & Blanche stationery mark on the outside back"} />}
+          : face==="Front" && frontOverlay ? frontOverlay : <img src={face==="Front"?front:format.back} alt={face==="Front"?format.title+" card front":"Upright Aster & Blanche stationery mark on the outside back"} />}
         {face==="Front" && showSafeArea && <span className="wed-art-safe" aria-hidden="true" />}
       </div>
-      <figcaption>{format.title} · {format.size} · {face==="Inside"?"Handwriting layout preview":face==="Outside back"?"Printed back, shown upright":caption || "Card front"}</figcaption>
+      <figcaption>{format.title} · {format.size} · {face==="Inside"?"Handwriting layout preview":face==="Outside back"?"The back carries our house stationery mark, Aster & Blanche Press of Lake Forest, Illinois.":caption || "Card front"}</figcaption>
     </figure>
     {face==="Front" && <label className="wed-safe-toggle">
       <input type="checkbox" checked={showSafeArea} onChange={event=>setShowSafeArea(event.target.checked)}/>

@@ -1,3 +1,5 @@
+import { STUDIO_PROFILES } from "./profiles";
+import { STUDIO_ORIGIN, type MeasuredStudio } from "./measurement";
 import {
   getMetaAccessToken,
   getMetaTestEventCode,
@@ -9,6 +11,8 @@ import {
 
 export interface SendWeddingPurchaseConversionParams {
   batchId: string;
+  studioProfile: MeasuredStudio;
+  currency: "usd";
   capturedCents: number;
   count: number;
   buyerEmail?: string | null;
@@ -78,15 +82,17 @@ export async function sendWeddingPurchaseConversion(
   }
 
   if (
+    params.studioProfile === "unknown" ||
     !params.batchId ||
     !Number.isFinite(params.capturedCents) ||
-    params.capturedCents < 0 ||
+    params.capturedCents <= 0 ||
     !Number.isFinite(params.count) ||
     params.count <= 0
   ) {
     return { sent: false, reason: "invalid_payload" };
   }
 
+  const profile = STUDIO_PROFILES[params.studioProfile];
   const value = Number((params.capturedCents / 100).toFixed(2));
   const userData: Record<string, unknown> = {
     external_id: [hashSha256(params.batchId)],
@@ -116,14 +122,14 @@ export async function sendWeddingPurchaseConversion(
     event_name: "Purchase",
     event_time: Math.floor(Date.now() / 1000),
     event_id: params.batchId,
-    event_source_url: "https://sendmynotes.com/thank-you/wedding",
+    event_source_url: STUDIO_ORIGIN + profile.path,
     action_source: "website",
     user_data: userData,
     custom_data: {
-      currency: "USD",
+      currency: params.currency.toUpperCase(),
       value,
       content_type: "product",
-      content_name: "Wedding Thank-You Cards",
+      content_name: profile.label,
       content_ids: [params.batchId],
       contents: [
         {

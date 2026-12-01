@@ -10,7 +10,8 @@ import {
   sanitizeMetadata,
 } from "../lib/telemetry-schema";
 import { sendWeddingPurchaseConversion } from "../lib/wedding/attribution";
-import { fireWeddingBrowserPurchase } from "../lib/wedding/attribution-client";
+import { flushPendingTelemetry } from "../lib/telemetry";
+import { fireWeddingBrowserPurchase, trackWeddingLanding, trackWeddingReservation } from "../lib/wedding/attribution-client";
 import {
   ALL_SUPPORTED_WEDDING_FONT_IDS,
   WEDDING_BRIDAL_FONTS,
@@ -45,6 +46,8 @@ async function testServerMetaCapiConversion() {
     process.env.META_CONVERSIONS_API_ACCESS_TOKEN = "meta_test_token";
     const stagingResult = await sendWeddingPurchaseConversion({
       batchId: "wb_staging_1",
+      studioProfile: "wedding",
+      currency: "usd",
       capturedCents: 9000,
       count: 10,
       buyerEmail: "Couple@Example.com",
@@ -61,6 +64,8 @@ async function testServerMetaCapiConversion() {
     process.env.STAGING_REVIEW_ONLY = "false";
     const testModeResult = await sendWeddingPurchaseConversion({
       batchId: "wb_test_1",
+      studioProfile: "wedding",
+      currency: "usd",
       capturedCents: 9000,
       count: 10,
       buyerEmail: "Couple@Example.com",
@@ -77,6 +82,8 @@ async function testServerMetaCapiConversion() {
     delete process.env.META_CONVERSIONS_API_ACCESS_TOKEN;
     const noTokenResult = await sendWeddingPurchaseConversion({
       batchId: "wb_no_token",
+      studioProfile: "wedding",
+      currency: "usd",
       capturedCents: 9000,
       count: 10,
       buyerEmail: "Couple@Example.com",
@@ -99,6 +106,8 @@ async function testServerMetaCapiConversion() {
     ]) {
       const consentRes = await sendWeddingPurchaseConversion({
         batchId: "wb_consent_1",
+        studioProfile: "wedding",
+        currency: "usd",
         capturedCents: 9000,
         count: 10,
         buyerEmail: "Couple@Example.com",
@@ -128,6 +137,8 @@ async function testServerMetaCapiConversion() {
 
     const liveResult = await sendWeddingPurchaseConversion({
       batchId: "wb_live_42",
+      studioProfile: "corporate",
+      currency: "usd",
       capturedCents: 72700,
       count: 100,
       buyerEmail: "  Bride.And.Groom@Example.COM ",
@@ -151,9 +162,11 @@ async function testServerMetaCapiConversion() {
     const ev = events[0];
     assert.equal(ev.event_name, "Purchase");
     assert.equal(ev.event_id, "wb_live_42");
+    assert.equal(ev.event_source_url, "https://sendmynotes.com/send/group");
 
     const customData = ev.custom_data as Record<string, unknown>;
     assert.equal(customData.value, 727);
+    assert.equal(customData.content_name, "Group cards");
     assert.equal(customData.currency, "USD");
     assert.equal(customData.content_type, "product");
     assert.equal(customData.num_items, 100);
@@ -174,35 +187,77 @@ async function testServerMetaCapiConversion() {
   }
 }
 
-function testBrowserPurchaseHelper() {
+async function testBrowserPurchaseHelper() {
   const prevWindow = (globalThis as { window?: unknown }).window;
   const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const prevPublicStaging = process.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY;
+  const prevFetch = globalThis.fetch;
 
   try {
     delete process.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY;
     const fbCalls: unknown[][] = [];
     const gtagCalls: unknown[][] = [];
     const storage = new Map<string, string>();
+    const telemetry: Array<{ route_template: string; event_name: string; properties: Record<string, unknown> }> = [];
+    globalThis.fetch = async (input, init) => {
+      assert.equal(input, "/api/telemetry");
+      telemetry.push(JSON.parse(String(init?.body)));
+      return Response.json({ received: true, accepted: true });
+    };
     (globalThis as { window: unknown }).window = {
       fbq: (...args: unknown[]) => fbCalls.push(args),
       gtag: (...args: unknown[]) => gtagCalls.push(args),
+      location: { pathname: "/thank-you/kids-birthday", search: "", hash: "" },
       sessionStorage: {
         getItem: (k: string) => storage.get(k) ?? null,
         setItem: (k: string, v: string) => storage.set(k, v),
         removeItem: (k: string) => storage.delete(k),
       },
       localStorage: {
-        getItem: () => null,
-        setItem: () => {},
-        removeItem: () => {},
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, v),
+        removeItem: (k: string) => storage.delete(k),
       },
     };
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { globalPrivacyControl: false } });
 
+    trackWeddingLanding("kids", false);
+    trackWeddingLanding("kids", false);
+    trackWeddingLanding("corporate", false, true);
+    assert.equal(fbCalls.length, 1);
+    assert.equal(fbCalls[0][1], "ViewContent");
+    assert.equal((fbCalls[0][2] as Record<string, unknown>).content_url, "https://sendmynotes.com/thank-you/kids-birthday");
+    const realReservation = {
+      batchId: "wb_reserved",
+      studioProfile: "corporate",
+      currency: "usd",
+      totalCents: 1800,
+      count: 2,
+      internationalCount: 0,
+      hasPromotion: false,
+    } as const;
+    trackWeddingReservation(realReservation);
+    trackWeddingReservation(realReservation);
+    trackWeddingReservation({ ...realReservation, batchId: "wb_consent_denied", measurementRestricted: true });
+    assert.equal(fbCalls.length, 2);
+    assert.equal(fbCalls[1][1], "InitiateCheckout");
+    assert.equal((fbCalls[1][2] as Record<string, unknown>).content_name, "Group cards");
+    assert.equal((fbCalls[1][2] as Record<string, unknown>).content_url, "https://sendmynotes.com/send/group");
+    assert.equal(gtagCalls.length, 0);
+    fbCalls.length = 0;
+
+    const historicalSample = fireWeddingBrowserPurchase({
+      ...realReservation, sampleBatch: true, batchId: "wb_older_demo",
+    });
+    assert.deepEqual(historicalSample, { fired: false, reason: "non_customer" });
+    assert.equal(fbCalls.length, 0);
+    assert.equal(gtagCalls.length, 0);
+
     // Suppressed on staging
     const staged = fireWeddingBrowserPurchase({
       batchId: "wb_b1",
+      studioProfile: "wedding",
+      currency: "usd",
       totalCents: 900,
       count: 1,
       stagingReviewOnly: true,
@@ -214,6 +269,8 @@ function testBrowserPurchaseHelper() {
     // Fires Meta Pixel Purchase + Google Ads conversion + GA4 purchase once
     const first = fireWeddingBrowserPurchase({
       batchId: "wb_b2",
+      studioProfile: "kids",
+      currency: "usd",
       totalCents: 1850,
       count: 2,
       stagingReviewOnly: false,
@@ -222,6 +279,7 @@ function testBrowserPurchaseHelper() {
     assert.equal(fbCalls.length, 1);
     assert.equal(fbCalls[0][0], "track");
     assert.equal(fbCalls[0][1], "Purchase");
+    assert.equal((fbCalls[0][2] as Record<string, unknown>).content_name, "Kids’ birthday thank-yous");
     assert.deepEqual(fbCalls[0][3], { eventID: "wb_b2" });
     assert.equal(gtagCalls.length, 2);
     assert.equal(gtagCalls[0][1], "conversion");
@@ -230,6 +288,7 @@ function testBrowserPurchaseHelper() {
       "wb_b2",
     );
     assert.equal(gtagCalls[1][1], "purchase");
+    assert.equal((gtagCalls[1][2] as Record<string, unknown>).page_location, "https://sendmynotes.com/thank-you/kids-birthday");
     assert.equal(
       (gtagCalls[1][2] as Record<string, unknown>).transaction_id,
       "wb_b2",
@@ -238,6 +297,8 @@ function testBrowserPurchaseHelper() {
     // Deduplicates second call for same batchId
     const second = fireWeddingBrowserPurchase({
       batchId: "wb_b2",
+      studioProfile: "kids",
+      currency: "usd",
       totalCents: 1850,
       count: 2,
       stagingReviewOnly: false,
@@ -245,7 +306,13 @@ function testBrowserPurchaseHelper() {
     assert.equal(second.fired, false);
     assert.equal(second.reason, "duplicate_suppressed");
     assert.equal(fbCalls.length, 1);
+    await flushPendingTelemetry();
+    assert.ok(telemetry.some(event => event.event_name === "wedding_landing_viewed" &&
+      event.route_template === "/thank-you/kids-birthday" && event.properties.studio === "kids"));
+    assert.equal(telemetry.filter(event => event.event_name === "wedding_checkout_started" &&
+      event.route_template === "/send/group").length, 1);
   } finally {
+    globalThis.fetch = prevFetch;
     if (prevWindow === undefined)
       delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window: unknown }).window = prevWindow;
@@ -451,7 +518,7 @@ function testBridalCopyJargonPurge() {
 
 async function main() {
   await testServerMetaCapiConversion();
-  testBrowserPurchaseHelper();
+  await testBrowserPurchaseHelper();
   testMetadataGeneration();
   testGrammarAndTelemetrySchema();
   await testExportedHeroImages();

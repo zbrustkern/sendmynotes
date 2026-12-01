@@ -1,6 +1,7 @@
 import { TelemetryEventName } from "./types";
 import { SERVER_ONLY_AUTHORITY_EVENTS } from "./contracts/admin-overhaul";
 import { sanitizeAttributionSnapshot } from "./attribution-classifier";
+import { isStudioFunnelEvent, STUDIO_MEASUREMENT_VERSION } from "./wedding/measurement";
 
 /**
  * Authority Events that represent financial or fulfillment truth.
@@ -78,6 +79,8 @@ export const ALLOWED_BROWSER_EVENT_NAMES = new Set<string>([
   "wedding_sample_started",
   "wedding_cover_saved",
   "wedding_list_imported",
+  "wedding_recipient_saved",
+  "wedding_note_approved",
   "wedding_checkout_started",
   "wedding_purchase_completed",
   "wedding_payment_confirmed",
@@ -220,6 +223,14 @@ const COVER_EXPERIMENT_FIELDS: Record<string, FieldRule> = {
 const COVER_ACTION_FIELDS: Record<string, FieldRule> = {
   ...COVER_EXPERIMENT_FIELDS,
   entrySource: { type: "string", pattern: /^(top_shortcut|grid_tile)$/ },
+};
+
+const STUDIO_MEASUREMENT_FIELDS: Record<string, FieldRule> = {
+  studio: { type: "string", pattern: /^(wedding|kids|corporate)$/ },
+  measurementVersion: { type: "string", pattern: new RegExp("^" + STUDIO_MEASUREMENT_VERSION + "$") },
+  projectId: { type: "string", pattern: /^wp_[a-zA-Z0-9_-]{1,95}$/ },
+  testActivity: { type: "boolean" },
+  sample: { type: "boolean" },
 };
 
 export const EVENT_METADATA_SCHEMAS: Record<string, Record<string, FieldRule>> = {
@@ -619,44 +630,56 @@ export const EVENT_METADATA_SCHEMAS: Record<string, Record<string, FieldRule>> =
   custom_cover_generation_failed: COVER_ACTION_FIELDS,
   custom_cover_accepted: COVER_ACTION_FIELDS,
   wedding_landing_viewed: {
+    ...STUDIO_MEASUREMENT_FIELDS,
     hasExistingProject: { type: "boolean" },
     stagingReviewOnly: { type: "boolean" },
   },
   wedding_project_started: {
+    ...STUDIO_MEASUREMENT_FIELDS,
     sample: { type: "boolean" },
-    projectId: { type: "string", maxLength: 100 },
   },
   wedding_sample_started: {
-    projectId: { type: "string", maxLength: 100 },
+    ...STUDIO_MEASUREMENT_FIELDS,
     householdCount: { type: "number" },
   },
   wedding_cover_saved: {
+    ...STUDIO_MEASUREMENT_FIELDS,
     coverKind: { type: "string", maxLength: 30 },
     presetId: { type: "string", maxLength: 100 },
-    projectId: { type: "string", maxLength: 100 },
   },
   wedding_list_imported: {
+    ...STUDIO_MEASUREMENT_FIELDS,
     householdCount: { type: "number" },
     importId: { type: "string", maxLength: 120 },
-    projectId: { type: "string", maxLength: 100 },
   },
+  wedding_recipient_saved: {
+    ...STUDIO_MEASUREMENT_FIELDS,
+    recipientMethod: { type: "string", pattern: /^(manual|import|recipient_link)$/ },
+  },
+  wedding_note_approved: STUDIO_MEASUREMENT_FIELDS,
   wedding_checkout_started: {
+    ...STUDIO_MEASUREMENT_FIELDS,
     batchId: { type: "string", maxLength: 120 },
     count: { type: "number" },
     totalCents: { type: "number" },
+    currency: { type: "string", pattern: /^usd$/ },
     internationalCount: { type: "number" },
     hasPromotion: { type: "boolean" },
   },
   wedding_purchase_completed: {
+    ...STUDIO_MEASUREMENT_FIELDS,
     batchId: { type: "string", maxLength: 120 },
     count: { type: "number" },
     totalCents: { type: "number" },
+    currency: { type: "string", pattern: /^usd$/ },
     stagingReviewOnly: { type: "boolean" },
   },
   wedding_payment_confirmed: {
+    ...STUDIO_MEASUREMENT_FIELDS,
     batchId: { type: "string", maxLength: 120 },
     count: { type: "number" },
     totalCents: { type: "number" },
+    currency: { type: "string", pattern: /^usd$/ },
     stagingReviewOnly: { type: "boolean" },
   },
 };
@@ -706,9 +729,11 @@ export function sanitizeMetadata(
 
   const raw = rawMetadata as Record<string, unknown>;
   const eventRules = EVENT_METADATA_SCHEMAS[eventName] || {};
+  const measuredStudioEvent = isStudioFunnelEvent(eventName) && raw.measurementVersion === STUDIO_MEASUREMENT_VERSION;
   const sanitized: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(raw)) {
+    if (measuredStudioEvent && ["referrer", "attributionV2", "attribution_v2", "coverKind", "presetId", "importId"].includes(key)) continue;
     // The V2 attribution snapshot is the only nested property with an explicit,
     // narrow sanitizer; arbitrary nested payloads remain dropped.
     if (value !== null && typeof value === "object") {

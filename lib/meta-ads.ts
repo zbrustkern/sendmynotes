@@ -116,12 +116,14 @@ export function trackMetaViewContent(params: {
   value?: number;
   currency?: string;
   eventID?: string;
+  contentUrl?: string;
 }): void {
   const value = params.value ?? 9.0;
   const currency = params.currency || "USD";
   const contentIds = params.contentId ? [params.contentId] : undefined;
 
   const payload: Record<string, unknown> = {
+    ...(params.contentUrl ? { content_url: params.contentUrl } : {}),
     content_name: params.contentName,
     content_category: params.contentCategory || "Handwritten Card",
     content_type: "product",
@@ -212,12 +214,14 @@ export function trackMetaInitiateCheckout(params: {
   numItems?: number;
   currency?: string;
   eventID?: string;
+  contentUrl?: string;
 }): void {
   const value = params.value ?? 9.0;
   const currency = params.currency || "USD";
   const contentIds = params.contentId ? [params.contentId] : undefined;
 
   const payload: Record<string, unknown> = {
+    ...(params.contentUrl ? { content_url: params.contentUrl } : {}),
     content_name: params.contentName || "Handwritten Greeting Card",
     content_category: params.contentCategory || "Handwritten Card",
     content_type: "product",
@@ -281,6 +285,7 @@ export function trackMetaPurchase(params: {
   recipientZip?: string;
   itemName?: string;
   eventID?: string;
+  contentUrl?: string;
 }): void {
   if (typeof window === "undefined") return;
 
@@ -318,6 +323,7 @@ export function trackMetaPurchase(params: {
     {
       value: purchaseValue,
       currency,
+      ...(params.contentUrl ? { content_url: params.contentUrl } : {}),
       content_name: params.itemName || "Custom Folded Handwritten Card",
       content_type: "product",
       content_ids: [params.orderId],

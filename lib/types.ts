@@ -365,6 +365,8 @@ export type TelemetryEventName =
   | "wedding_sample_started"
   | "wedding_cover_saved"
   | "wedding_list_imported"
+  | "wedding_recipient_saved"
+  | "wedding_note_approved"
   | "wedding_checkout_started"
   | "wedding_purchase_completed"
   | "wedding_payment_confirmed"

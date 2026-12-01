@@ -592,7 +592,7 @@
 .wed-font-sample {
   display: block;
   color: var(--wed-ink);
-  font-size: 1.24rem;
+  font-size: 1.45rem;
   line-height: 1.25;
   font-weight: 400;
   margin-bottom: 0.15rem;
@@ -642,6 +642,25 @@
   margin: 0.2rem 0 0;
   justify-items: center;
 }
+.wed-dropzone .wed-file-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.5rem 1.25rem;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+.wed-file-picker input[type=file] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.wed-file-picker:focus-within { outline: 2px solid currentColor; outline-offset: 3px; }
 .wed-divider {
   display: block;
   text-align: center;
@@ -1071,3 +1090,9 @@
 .wed .wed-safe-toggle input {width:1rem;min-height:1rem;margin:0}
 .wed-art-safe {position:absolute;inset:4.5455% 5.8824%;pointer-events:none;border:1px dashed #fff;outline:1px dashed #34463c}
 .wed-card-landscape .wed-art-safe {inset:5.8824% 4.5455%}
+
+/* Live front editing stays within the card trim. */
+.wed-live-front { position: relative; width: 100%; height: 100%; overflow: hidden; background: #f4f1eb; }
+.wed-card-face .wed-live-front img { position: absolute; max-width: none; object-fit: fill; }
+.wed-live-lettering { position: absolute; inset: 0; pointer-events: none; }
+.wed-live-lettering svg { display:block; width:100%; height:100%; }

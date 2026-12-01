@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
       if (promotionCode || !linked) throw new WeddingCheckoutError("This offer link is unavailable. Remove it to continue.", 409);
       offer = { issuedId: linked.code.id };
     }
-    const attribution =
+    const attribution = req.headers.get("sec-gpc") === "1" ? { gpc: true } :
       body.attribution &&
       typeof body.attribution === "object" &&
       !Array.isArray(body.attribution)
@@ -82,7 +82,7 @@ export async function POST(req: NextRequest) {
           readSelection(body.selection),
           body.quoteHash,
           offer,
-          { buyerEmail: body.buyerEmail, attribution },
+          { buyerEmail: body.buyerEmail, attribution, founderDevice: req.cookies.get("smn_founder_device")?.value === "1" },
         );
         break;
       case "advance":

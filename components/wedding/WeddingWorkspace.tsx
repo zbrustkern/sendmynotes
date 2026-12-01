@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import {quoteWeddingBatch} from '@/lib/wedding-pricing';
+import {flatCardRate} from '@/lib/wedding-pricing';
 import {dollars} from './client';
 import {studioProfileId, studioProfile, type StudioProfileId} from '@/lib/wedding/profiles';
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,10 +9,11 @@ import { AuthModal } from "@/components/AuthModal";
 import { useAuth } from "@/context/AuthContext";
 import {
   readWeddingAttributionPayload,
+  trackWeddingLanding,
   trackWeddingFunnelEvent,
 } from "@/lib/wedding/attribution-client";
 import { CardPanel } from "./CardPanel";
-import { weddingAddressReady } from "@/lib/wedding/domain";
+import { isWeddingSampleHousehold, weddingAddressReady } from "@/lib/wedding/domain";
 import { PeoplePanel, PrivateLink } from "./PeoplePanel";
 import { WritingPanel } from "./WritingPanel";
 import { Rates, ReviewPanel } from "./ReviewPanel";
@@ -42,10 +43,12 @@ type APIResult = Record<string, unknown> & Partial<Snapshot>;
 export function WeddingWorkspace({
   purchasingOpen,
   profile = "wedding",
+  founderPreview = false,
   stagingReviewOnly = false,
 }: {
   purchasingOpen: boolean;
   profile?: StudioProfileId;
+  founderPreview?: boolean;
   stagingReviewOnly?: boolean;
 }) {
   const studio=studioProfile(profile);
@@ -69,7 +72,8 @@ export function WeddingWorkspace({
     initialized = useRef(false),
     landingTracked = useRef(false),
     fragment = useRef<string | null>(null),
-    paymentReturn = useRef(false);
+    paymentReturn = useRef(false),
+    privateEntry = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const flushers = useRef(new Set<() => Promise<boolean>>());
   const registerFlush = useCallback((cb: () => Promise<boolean>) => {
@@ -95,6 +99,34 @@ export function WeddingWorkspace({
           ...payload,
         });
         apply(data);
+        const project = data.project;
+        if (project && action !== "create") {
+          const demo = project.sampleProject === true ||
+            data.households?.some(row => isWeddingSampleHousehold(row.id));
+          const payloadScope = {
+            projectId: project.id,
+            sample: Boolean(demo),
+            testActivity: data.testActivity === true || project.founderTest === true,
+          };
+          const options = { stagingReviewOnly, uniqueBy: project.id, persistent: true };
+          let recipientMethod = data.recipientMethod;
+          if (action === "saveProject" && data.frontSaved === true) {
+            trackWeddingFunnelEvent("wedding_cover_saved", profile, payloadScope, options);
+          }
+          if (action === "importHouseholds" && typeof data.imported === "number" && data.imported > 0 && !data.replay) {
+            trackWeddingFunnelEvent("wedding_list_imported", profile, {
+              ...payloadScope,
+              householdCount: data.imported,
+            }, options);
+            if (data.validImportedRecipient) recipientMethod = "import";
+          }
+          if (recipientMethod === "manual" || recipientMethod === "import" || recipientMethod === "recipient_link") {
+            trackWeddingFunnelEvent("wedding_recipient_saved", profile, { ...payloadScope, recipientMethod }, options);
+          }
+          if (action === "approve" && data.approvedRealNote === true) {
+            trackWeddingFunnelEvent("wedding_note_approved", profile, payloadScope, options);
+          }
+        }
         return data;
       } catch (e) {
         if (e instanceof WeddingRequestError && e.status === 409) {
@@ -103,11 +135,13 @@ export function WeddingWorkspace({
         throw e;
       }
     },
-    [apply, refresh],
+    [apply, profile, refresh, stagingReviewOnly],
   );
   const navigate = useCallback(
-    async (n: number) => {
-      for (const flush of flushers.current) if (!(await flush())) return;
+    async (n: number, alreadySaved = false) => {
+      if (!alreadySaved) {
+        for (const flush of Array.from(flushers.current)) if (!(await flush())) return;
+      }
       if (n !== 2) setReviewNoteId(null);
       setStep(n);
       try {
@@ -129,10 +163,16 @@ export function WeddingWorkspace({
       fragment.current = new URLSearchParams(location.hash.slice(1)).get(
         "wedding",
       );
+      if (fragment.current) privateEntry.current = true;
       history.replaceState(null, "", location.pathname + location.search);
     }
-    if (new URLSearchParams(location.search).get("return") === "payment") {
+    const search = new URLSearchParams(location.search);
+    if (["token", "discount", "code", "promo", "followupRef"].some(key => search.has(key))) {
+      privateEntry.current = true;
+    }
+    if (search.get("return") === "payment") {
       paymentReturn.current = true;
+      privateEntry.current = true;
       history.replaceState(null, "", location.pathname);
     }
     if (initialized.current || authLoading) return;
@@ -189,19 +229,16 @@ export function WeddingWorkspace({
 
   const showingLanding = !loading && (!state || newStart);
   useEffect(() => {
-    if (!showingLanding || landingTracked.current) return;
+    if (!showingLanding || state || error || privateEntry.current || landingTracked.current) return;
     landingTracked.current = true;
-    trackWeddingFunnelEvent("wedding_landing_viewed", {
-      hasExistingProject: Boolean(state),
-      stagingReviewOnly,
-    });
-  }, [showingLanding, state, stagingReviewOnly]);
+    trackWeddingLanding(profile, stagingReviewOnly, founderPreview);
+  }, [error, founderPreview, profile, showingLanding, state, stagingReviewOnly]);
 
   async function saveReturnLink() {
     setBusy(true);
     setError("");
     try {
-      for (const flush of flushers.current) if (!(await flush())) return;
+      for (const flush of Array.from(flushers.current)) if (!(await flush())) return;
       const result = await mutate("invite", {kind: "device"});
       if (typeof result.link !== "string" || !result.link) throw new Error("Could not create a return link.");
       setReturnLink(result.link);
@@ -226,7 +263,7 @@ export function WeddingWorkspace({
           throw new Error("This return link is no longer active. Get a new link before switching.");
         }
       }
-      for (const flush of flushers.current) if (!(await flush())) return;
+      for (const flush of Array.from(flushers.current)) if (!(await flush())) return;
       const d = await mutate("create", {
         sample,
         new: Boolean(state),
@@ -246,14 +283,19 @@ export function WeddingWorkspace({
           ? `Exploring ${studio.sampleSize} fictional recipients.`
           : "Your private card project is ready.",
       );
-      trackWeddingFunnelEvent(
-        sample ? "wedding_sample_started" : "wedding_project_started",
-        {
-          sample,
-          projectId: d.project?.id,
-          ...(sample ? { householdCount: d.households?.length ?? studio.sampleSize } : {}),
-        },
-      );
+      if (d.projectCreated === true && d.project) {
+        trackWeddingFunnelEvent(
+          sample ? "wedding_sample_started" : "wedding_project_started",
+          profile,
+          {
+            sample,
+            projectId: d.project.id,
+            testActivity: d.testActivity === true,
+            ...(sample ? { householdCount: d.households?.length ?? studio.sampleSize } : {}),
+          },
+          { stagingReviewOnly, uniqueBy: d.project.id, persistent: true },
+        );
+      }
       if (!d.project) await refresh();
     } catch (e) {
       setError(errorMessage(e));
@@ -277,9 +319,8 @@ export function WeddingWorkspace({
   const props = state
     ? { state, mutate, refresh, notify: setNotice, signIn: () => setAuth(true) }
     : null;
-  const synthetic =
-    state?.households.every((r) => r.id.startsWith("sample_")) &&
-    state.households.length > 0;
+  const hasSampleRows = state?.households.some(row => isWeddingSampleHousehold(row.id));
+  const synthetic = hasSampleRows && state?.households.every(row => isWeddingSampleHousehold(row.id));
   const validEstimate =
     /^\d{1,3}$/.test(estimate) &&
     +estimate >= 1 &&
@@ -335,11 +376,9 @@ export function WeddingWorkspace({
                 </p>
               </div>
               <p className="wed-pricing-bar">
-                Volume pricing from{" "}
-                <span className="wed-price">$9.00</span> down to{" "}
-                <span className="wed-price">$6.50/card</span> · {studio.sampleSize}{" "}
-                domestic cards = <span className="wed-price">{dollars(quoteWeddingBatch(studio.sampleSize).subtotalCents)}</span> total ·
-                Stamp &amp; tax included · Pay in batches as addresses arrive
+                Mail one domestic card for <span className="wed-price">{dollars(flatCardRate(1))}</span>.
+                At 100 cards, <span className="wed-price">{dollars(flatCardRate(100))} each</span>.
+                Addressing, postage and tax included.
               </p>
               {stagingReviewOnly && (
                 <p className="wed-meta">
@@ -388,15 +427,13 @@ export function WeddingWorkspace({
             <li className="wed-trust-item">
               <strong>Real pen &amp; ink</strong>
               <p>
-                Precision writing machines hold real ballpoint pens on 120 lb
-                vellum folded A2 cards.
+                Your greeting and signature reach the page in real ballpoint ink.
               </p>
             </li>
             <li className="wed-trust-item">
               <strong>Truly from you</strong>
               <p>
-                Your personal return address on white envelopes, real
-                First-Class USPS stamp (Phoenix, AZ postmark).
+                Your name and return address appear on each envelope.
               </p>
             </li>
             <li className="wed-trust-item">
@@ -423,7 +460,7 @@ export function WeddingWorkspace({
               </li>
               <li>
                 <strong>
-                  2. Import your {studio.list}
+                  2. {profile === "kids" ? "Add your party guests" : "Import your " + studio.list}
                 </strong>
                 <p>
                   Check the imported names and addresses, then review each note before sending.
@@ -431,7 +468,7 @@ export function WeddingWorkspace({
               </li>
               <li>
                 <strong>
-                  3. Real pens write every card, stamp &amp; mail them
+                  3. We write, stamp and mail each card
                 </strong>
                 <p>
                   1–2 business days preparation + 2–7 business days estimated
@@ -457,8 +494,8 @@ export function WeddingWorkspace({
                   Real-ink envelope addressing with your personal return address
                 </strong>
                 <p className="wed-meta">
-                  Every white envelope is addressed in matching ballpoint ink
-                  with a real First-Class USPS stamp.
+                  Writing machines use real ballpoint pens on folded 120 lb vellum cards.
+                  White envelopes carry a First-Class stamp and a Phoenix, Arizona postmark.
                 </p>
               </div>
             </div>
@@ -517,6 +554,9 @@ export function WeddingWorkspace({
                 </button>
               ))}
             </nav>
+            {hasSampleRows && !synthetic && (
+              <p className="wed-notice">This list includes fictional sample recipients. Only your own recipients can be purchased.</p>
+            )}
             {synthetic && (
               <p className="wed-notice">
                 You’re exploring a sample project with fictional recipients.{" "}
@@ -526,7 +566,7 @@ export function WeddingWorkspace({
               </p>
             )}
             {step === 0 && (
-              <CardPanel {...props} registerFlush={registerFlush} />
+              <CardPanel {...props} registerFlush={registerFlush} onContinue={() => navigate(1, true)} />
             )}
             {step === 1 && (
               <PeoplePanel
@@ -543,13 +583,24 @@ export function WeddingWorkspace({
                 onAddRecipients={() => void navigate(1)}
                 reviewNoteId={reviewNoteId}
                 registerFlush={registerFlush}
-                onContinueToReview={() => void navigate(3)}
+                onReview={() => navigate(3, true)}
               />
             )}
             {step === 3 && (
               <ReviewPanel
                 {...props}
                 onAddRecipients={() => void navigate(1)}
+                onEditReturnAddress={async () => {
+                  await navigate(0);
+                  requestAnimationFrame(() => {
+                    const details = document.getElementById("wed-return-address") as HTMLDetailsElement | null;
+                    if (details) {
+                      details.open = true;
+                      details.querySelector("input")?.focus();
+                    }
+                  });
+                }}
+                paymentReturn={paymentReturn.current}
                 fixRow={row=>{
                   if (!weddingAddressReady(row)) {setEditId(row.id); void navigate(1);return;}
                   setReviewNoteId(row.id);
@@ -559,7 +610,7 @@ export function WeddingWorkspace({
                 stagingReviewOnly={stagingReviewOnly}
               />
             )}
-            {step < 3 && (step !== 2 || state.households.length > 0) && (
+            {step > 0 && step < 3 && (step !== 2 || state.households.length > 0) && (
               <div className="wed-actions">
                 <button
                   className="wed-primary"

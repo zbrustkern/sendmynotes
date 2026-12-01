@@ -419,6 +419,30 @@
       "release_target": "staging",
       "acceptance_status": "local_checks_passed_staging_pending",
       "updated_at": "2026-11-24"
+    },
+    {
+      "id": "SPRINT-0036",
+      "title": "Private batch receipts and cross-browser tracking",
+      "path": "docs/proposals/2026-11-30-group-sender/LAUNCH_FOLLOW_UP.md",
+      "status": "implemented",
+      "release_target": "review",
+      "execution_base": "7ef02ac",
+      "updated_at": "2026-12-01",
+      "implementation_status": "draft_review",
+      "acceptance_status": "local_acceptance_passed_external_gates_open",
+      "evidence": "docs/proposals/2026-11-30-group-sender/EXECUTION.md"
+    },
+    {
+      "id": "SPRINT-0037",
+      "title": "Studio measurement, mobile sending, and recipient referrals",
+      "path": "docs/proposals/2026-11-30-group-sender/LAUNCH_FOLLOW_UP.md",
+      "status": "implemented",
+      "release_target": "review",
+      "execution_base": "7ef02ac",
+      "updated_at": "2026-12-01",
+      "implementation_status": "draft_review",
+      "acceptance_status": "local_acceptance_passed_external_gates_open",
+      "evidence": "docs/proposals/2026-11-30-group-sender/EXECUTION.md"
     }
   ]
 }
