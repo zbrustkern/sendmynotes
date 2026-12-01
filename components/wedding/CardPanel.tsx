@@ -281,7 +281,7 @@ export function CardPanel({
   const allFonts = [...WEDDING_BRIDAL_FONTS,...Object.values(LEGACY_WEDDING_FONTS)];
   const shortlist = WEDDING_SELECTABLE_FONT_IDS;
   const suggested: readonly string[] = profile.suggestedFonts;
-  const ordered = [...shortlist].sort((a,b) => (suggested.includes(b)?1:0) - (suggested.includes(a)?1:0));
+  const ordered = [...suggested.filter(id => shortlist.includes(id)), ...shortlist.filter(id => !suggested.includes(id))];
   const choices = ordered.map(id=>allFonts.find(f=>f.id===id)!);
   const isBridalFont = shortlist.includes(activeFontId);
   const previewSource = original || asset;
@@ -588,10 +588,7 @@ export function CardPanel({
           Your message is written in real pen and ink.
         </p>
         <div role="radiogroup" aria-label="Handwriting style">
-          {[{label: "Choose a style", choices}].map(({label:category,choices}) => (
-            <div key={category}>
-              <h4 className="wed-font-group-title">{category}</h4>
-              <div className="wed-font-grid">
+          <div className="wed-font-grid">
                 {choices.map((font) => {
                   const checked = activeFontId === font.id;
                   return (
@@ -617,7 +614,7 @@ export function CardPanel({
                         className="wed-font-sample"
                         style={{ fontFamily: font.cssFontFamily }}
                       >
-                        Thank you so much
+                        {p.profile === "corporate" ? "Thinking of you" : p.profile === "kids" ? "Thanks for coming!" : "Thank you so much"}
                       </span>
                       <span className="wed-font-head">
                         <span className="wed-font-label">
@@ -631,9 +628,7 @@ export function CardPanel({
                     </button>
                   );
                 })}
-              </div>
-            </div>
-          ))}
+          </div>
         </div>
         {!isBridalFont && (
           <p className="wed-meta">

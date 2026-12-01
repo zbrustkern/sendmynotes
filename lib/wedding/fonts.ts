@@ -56,7 +56,7 @@ export const WEDDING_BRIDAL_FONTS: readonly WeddingFontOption[] = [
     handwryttenLabel: "Sweet Seraphim",
     lineSpacing: 0.7,
     displayName: "Classic Cursive",
-    vibe: "Warm, expressive wedding script",
+    vibe: "Warm, expressive cursive",
     category: "Romantic & Script",
     cssFontFamily: '"HW Seraphim", cursive',
     fontFile: "/fonts/hwSeraphim.ttf",
@@ -159,7 +159,7 @@ export const LEGACY_WEDDING_FONTS: Record<
     id: "hwChase",
     handwryttenLabel: "Charming Chase",
     displayName: "Graceful Script",
-    vibe: "Romantic, flowing script",
+    vibe: "Flowing script with rounded loops",
     cssFontFamily: "var(--font-hw-chase), cursive",
   },
   hwKate: {

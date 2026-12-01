@@ -1,0 +1,165 @@
+{
+  "schema": "group-card-proof-review-v2",
+  "layoutVersion": "dashboard-profiles-v2",
+  "version": "2a1b05f42cbb42b8",
+  "exportedAt": "2026-12-01T12:50:53.569Z",
+  "caseCount": 420,
+  "records": {
+    "wedding/landscape/hwAnita/near-limit": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The long paragraph wraps on the lower panel. “With love,” and “Alex and Sam” each appear on their own line with space below. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "wedding/landscape/hwAnita/hard-breaks": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The three deliberate lines stay separate. “Yellow roses in the blue jug” wraps before “jug”. The paragraph break remains, and “See you on Sunday” is complete. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "corporate/landscape/hwDavid/near-limit": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The paragraph wraps on the lower panel through “chance to learn how your team works.” The complete three-line closing shows “Best regards,” “Casey Reed,” and “Account Executive”. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "corporate/landscape/hwDavid/hard-breaks": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The introductory sentence wraps before “meeting:”. The three list entries retain their own lines. The accented greeting and the complete “Regional Account Executive” signature line are visible. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "corporate/landscape/hwWill/near-limit": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The slanted writing wraps through “your team works.” The three lines of the closing, including “Account Executive,” remain visible above the lower edge. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "corporate/landscape/hwWill/hard-breaks": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The introduction wraps after “things”. The three list entries remain separate. The title wraps after “Regional Account,” and the final “Executive” is visible. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "kids/landscape/hwKate/near-limit": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The letter wraps through “celebrating with me.” Both “Love,” and “Jamie and Dad” are visible on separate lines. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "kids/landscape/hwKate/hard-breaks": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The accented greeting, three separate list lines, and the full three-line closing are visible. “(with a little help from Dad)” stays together. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "kids/landscape/hwCaitlin/near-limit": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The letter wraps through “for celebrating with me.” The two-line closing is fully visible. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "kids/landscape/hwCaitlin/hard-breaks": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "All three list lines and the blank space before the closing are visible. The parenthetical in the signature fits on one line. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "kids/landscape/hwChase/near-limit": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The body wraps through “my room. Thank you for celebrating with me.” The two-line closing is visible with space below. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "kids/landscape/hwChase/hard-breaks": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The accented greeting and each list entry remain legible. The separate closing lines end with the full parenthetical. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-landscape-10454bfcad7b-471271/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    },
+    "wedding/portrait/hwAnita/near-limit": {
+      "supplier": {
+        "checks": {
+          "panel": true,
+          "text": true
+        },
+        "observation": "The note wraps on the right inside panel, with the left panel blank. “With love,” and “Alex and Sam” are visible on separate lines with space below. No visible clipping.",
+        "reference": "https://app.handwrytten.com/category/my-custom-cards/smn-proof-portrait-93091418baa4-471270/send",
+        "outcome": "pass",
+        "updatedAt": "2026-12-01T12:50:53.569Z"
+      }
+    }
+  }
+}
