@@ -1024,3 +1024,45 @@
     transition: none !important;
   }
 }
+
+.wed-format-picker {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: .55rem;
+  margin-bottom: .9rem;
+}
+.wed-format-picker button {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: .25rem;
+  text-align: left;
+  white-space: normal;
+}
+.wed-format-picker small { line-height: 1.35; }
+.wed-format-picker button[aria-pressed=true], .wed-face-tabs button[aria-pressed=true] {
+  background: #e8efe4;
+  border-color: #38543d;
+  color: #203d2b;
+  box-shadow: inset 0 0 0 1px #38543d;
+}
+.wed-format-icon { height: 19px; display:flex; align-items:flex-end; }
+.wed-format-icon::before {content:""; width:13px; height:17px; border:1.5px solid currentColor; border-left-width:3px; border-radius:1px;}
+.wed-format-icon.landscape::before { width:20px; height:15px; border-left-width:1.5px; border-top-width:3px; }
+.wed-face-view { min-width:0; margin:.85rem 0; }
+.wed-face-tabs { display:flex; gap:.35rem; flex-wrap:wrap; }
+.wed-face-tabs button { padding:.38rem .7rem; min-height:40px; font-size:.88rem; }
+.wed-card-figure { margin:.7rem 0; }
+.wed-card-face {
+  width:min(100%,315px); aspect-ratio:17/22; position:relative; overflow:hidden;
+  border:1px solid #c9c8bb; background:white; box-shadow:0 6px 16px #1f362915;
+  container-type:inline-size;
+}
+.wed-card-landscape { aspect-ratio:22/17; width:min(100%,396px); }
+.wed-card-face img { display:block; width:100%; height:100%; object-fit:contain; }
+.wed-card-figure figcaption { margin-top:.45rem; font-size:.83rem; color:#46574c; }
+.wed .wed-inside-lines {
+  position:absolute; inset:8% 7%; font-size:4.7cqw; line-height:1.16; white-space:pre-wrap;
+  overflow-wrap:anywhere; font-weight:400; margin:0; padding:0; background:none;
+}
+.wed-card-landscape .wed-inside-lines { font-size:3.7cqw; }

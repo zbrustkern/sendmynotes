@@ -58,7 +58,9 @@
     "test:post-purchase-resend-webhook": "env NODE_ENV=test SMN_TEST_DATA_DIR=\"$(mktemp -d)\" node --import tsx tests/post-purchase-resend-webhook.test.ts",
     "test:attribution": "node --import tsx tests/attribution-classifier.test.ts && node --import tsx tests/attribution-capture.test.ts && node --import tsx tests/order-attribution-v2.test.ts && node --import tsx tests/attribution-tracker-consent.test.ts && node --import tsx tests/attribution-checkout-route.test.ts",
     "test:manual-followup": "env NODE_ENV=test SMN_TEST_DATA_DIR=\"$(mktemp -d)\" node --import tsx tests/manual-followup.test.ts && node --import tsx tests/manual-followup-ui-race.test.ts",
-    "test:wedding": "node scripts/wedding/test.mjs"
+    "test:wedding": "node scripts/wedding/test.mjs",
+    "test:group-proofs": "node --test tests/group-card-proofs.test.cjs scripts/group-card-proofs/publish.test.cjs",
+    "proofs:group-cards": "node scripts/group-card-proofs/build.cjs"
   },
   "dependencies": {
     "@google-cloud/secret-manager": "^7.2.0",

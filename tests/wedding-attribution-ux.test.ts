@@ -176,7 +176,7 @@ async function testServerMetaCapiConversion() {
 
 function testBrowserPurchaseHelper() {
   const prevWindow = (globalThis as { window?: unknown }).window;
-  const prevNav = (globalThis as { navigator?: unknown }).navigator;
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const prevPublicStaging = process.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY;
 
   try {
@@ -198,9 +198,7 @@ function testBrowserPurchaseHelper() {
         removeItem: () => {},
       },
     };
-    (globalThis as { navigator: unknown }).navigator = {
-      globalPrivacyControl: false,
-    };
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { globalPrivacyControl: false } });
 
     // Suppressed on staging
     const staged = fireWeddingBrowserPurchase({
@@ -253,7 +251,7 @@ function testBrowserPurchaseHelper() {
     else (globalThis as { window: unknown }).window = prevWindow;
     if (prevNav === undefined)
       delete (globalThis as { navigator?: unknown }).navigator;
-    else (globalThis as { navigator: unknown }).navigator = prevNav;
+    else Object.defineProperty(globalThis, "navigator", prevNav);
     if (prevPublicStaging === undefined)
       delete process.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY;
     else process.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY = prevPublicStaging;

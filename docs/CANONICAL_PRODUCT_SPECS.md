@@ -11,10 +11,10 @@ does not claim the current storefront has been corrected.
 | Property | Canonical status | Evidence / copy rule |
 | --- | --- | --- |
 | Fulfillment provider | Handwrytten API v2. | `lib/handwrytten.ts` uploads artwork, creates a custom card, then submits an order. |
-| Selected format | **A2 Folded Portrait**, `dimension_id: 4`. | Confirmed by authenticated read-only `GET /v2/design/dimensions`. |
-| Folded dimensions | **4.25 × 5.5 inches** (portrait). | Live card catalog independently reports `details_size: "4.25 x 5.5"` for dimension 4. |
-| Open dimensions | **8.5 × 5.5 inches**. | Live dimensions response: `open_width: "8.500"`, `open_height: "5.500"`, `format: "folded"`. |
-| Front aspect ratio | **17:22**, approximately 0.7727. | Derived from verified folded dimensions. 5:7 artwork is not the same geometry; do not describe it as exact A2 parity. |
+| Single-card format | **A2 Folded Portrait**, `dimension_id: 4`. | Confirmed by authenticated read-only `GET /v2/design/dimensions`. |
+| Single-card folded dimensions | **4.25 × 5.5 inches** (portrait). | Live card catalog independently reports `details_size: "4.25 x 5.5"` for dimension 4. |
+| Single-card open dimensions | **8.5 × 5.5 inches**. | Live dimensions response: `open_width: "8.500"`, `open_height: "5.500"`, `format: "folded"`. |
+| Single-card front aspect ratio | **17:22**, approximately 0.7727. | Derived from verified folded dimensions. 5:7 artwork is not the same geometry; do not describe it as exact A2 parity. |
 | Cover | Customer-selected or generated artwork, uploaded as `type: "cover"`. | Printed artwork; source imagery is not evidence of a letterpress process. |
 | Interior | Message written by automated equipment holding real pens. | Supplier documentation; integration sends `message` and a handwriting `font_label`. |
 | Optional greeting | Concatenated with the note into the same pen-written message. | Current implementation does not send the optional greeting as a separate printed header. |
@@ -26,7 +26,7 @@ does not claim the current storefront has been corrected.
 | Preparation time | Supplier general guidance: aim to complete in **1–2 business days**, dependent on queue and order size. | No verified 2 PM ET cutoff or same-day guarantee for this integration. |
 | Transit time | Supplier FAQ: typically **2–7 business days domestically**, may take longer. | Separate transit from preparation; estimate rather than guarantee. Another supplier article gives 1–5 days, so the FAQ's broader window is the interim guidance. |
 | Tracking | Order/fulfillment status is supported; actual tracking depends on service and returned data. | Do not promise tracked delivery or confirmed receipt for every stamped letter. |
-| Customer price | Current configured base price **$9 USD**, including mailing. | `CARD_FLAT_RATE_CENTS = 900`; supplied ads also say $9 including mailing. Existing discounts can alter payable amount. |
+| Single-card customer price | Current configured base price **$9 USD**, including mailing. | `CARD_FLAT_RATE_CENTS = 900`; supplied ads also say $9 including mailing. Existing discounts can alter payable amount. |
 | Actual supplier charge | **$4.88 per single domestic card**, including **$3.75 card + $0.82 postage + $0.31 tax** in the reviewed orders. | Founder confirmation November 9 and actual Handwrytten order receipts dated November 4 and 7. These are actual observed charges, not catalog estimates; recheck if destination, taxes, pricing or product changes. |
 | Stripe fee | **$0.56 on an undiscounted $9.00 single-card charge.** | Founder-confirmed November 9. Do not apply this fixed amount to discounted, international or multi-card payments. |
 | Single-card contribution | **$3.56 / 39.6%** after the confirmed supplier and Stripe charges. | Arithmetic: $9.00 − $4.88 − $0.56. Before advertising, generation/hosting/support costs and refunds; not net profit. |
@@ -34,6 +34,20 @@ does not claim the current storefront has been corrected.
 | Message fit | Safe limit not established by this audit. | Legacy UI permits 500 note characters plus a separate greeting; `/new` uses 450 combined. Neither alone proves physical fit across styles, line breaks, and margins. |
 | Apple Pay | **Unverified end to end.** | Founder tested a Stripe payment, not Apple Pay. Device-type labels do not verify a configured wallet. |
 | “60 seconds” | Experience target, **not measured completion time**. | Do not confuse checkout speed with preparation or delivery speed. |
+
+## Group senders · November 30, 2026
+
+The founder approved three entries for group sending. Wedding, kids’ birthday thank-you and general group projects share the following product decisions.
+
+| Item | Specification |
+| --- | --- |
+| A2 portrait | Supplier dimension 4, side-fold, 4.25 × 5.5 inches closed, upright 1275 × 1650 pixel trim artwork. |
+| A2 landscape | Supplier dimension 3, top-fold, 5.5 × 4.25 inches closed, 5.5 × 8.5 inches open, upright 1650 × 1275 pixel trim artwork. Dedicated upright back colophon. |
+| Price | One tax-inclusive USD unit rate for the full qualifying quantity. 1–10 at $9, 11–25 at $7.50, 26–99 at $7 and 100+ at $6.50. Add $5 per eligible international envelope. The founder accepted the total-price drops at the boundaries. |
+| Planned cards | A founder-approved project list can lock its unit price for later payments within its term. The ordinary rate applies to a fresh selection without an approved plan. Charge only selected cards. |
+| Proof acceptance | The founder accepts Handwrytten dashboard proofs for this release. Saved design 471270 is portrait and 471271 is landscape. Both have a 0.30-inch supplier writing inset. The production fit check uses a conservative 450-character limit and estimates line breaks by handwriting and orientation. Each real note can wrap differently in the supplier tool. |
+
+The proofbook contains the six captured dashboard faces and 420 handwriting cases, with separate supplier and local review fields. The inside capture is the supplier’s blank base design. Each note’s dashboard composition must be inspected to record a font-fit result. [Specifications and evidence](proposals/2026-11-30-group-sender/supplier.md) · [Open the proofbook](proposals/2026-11-30-group-sender/proofbook.html)
 
 ## Evidence and authority
 

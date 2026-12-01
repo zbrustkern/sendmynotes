@@ -544,6 +544,7 @@ async function prepareBatchSharedCard(
     const b = snap.data() as Record<string, unknown> | undefined;
     if (!b) return { state: "missing" as const };
     if (b.preparedCardId) {
+      if (b.coverOrientation && b.preparedOrientation !== b.coverOrientation) return {state:"uncertain" as const};
       return { state: "ready" as const, cardId: String(b.preparedCardId) };
     }
     if (b.preparationState === "preparing" || b.preparationState === "uncertain") {
@@ -570,6 +571,8 @@ async function prepareBatchSharedCard(
   const readCover = deps.readRetainedCover || defaultReadRetainedCover;
 
   try {
+    const orientation = batch.coverOrientation;
+    if (orientation !== undefined && orientation !== "portrait" && orientation !== "landscape") throw new Error("Invalid frozen card format.");
     const artPin = batch.artPin as { id: string; sha256: string; storageKey: string } | null | undefined;
     let prepResult: { success: true; cardId: string; environment: "test" | "live" } | { success: false; error: string };
 
@@ -586,6 +589,7 @@ async function prepareBatchSharedCard(
       prepResult = await prepareCard(
         {
           orderId: batchId,
+          orientation,
           imageUrl: "",
           rawCoverBytes: {
             bytes,
@@ -607,6 +611,7 @@ async function prepareBatchSharedCard(
       prepResult = await prepareCard(
         {
           orderId: batchId,
+          orientation,
           imageUrl: coverUrl,
           allowTestMode,
         },
@@ -645,6 +650,7 @@ async function prepareBatchSharedCard(
     await ref.update({
       preparedCardId: prepResult.cardId,
       preparedCardEnv: prepResult.environment,
+      preparedOrientation: orientation || "portrait",
       preparationState: "ready",
       dispatchError: null,
       updatedAt: now(),
@@ -973,8 +979,9 @@ export async function runWeddingDispatchPass(
         const noteFit = analyzeHandwryttenFit(
           String(card.note || ""),
           String(card.handwriting || "1"),
+          card.cover?.orientation,
         );
-        if (noteFit.unsupportedChars.length > 0 || !noteFit.normalizedText.trim()) {
+        if (noteFit.unsupportedChars.length > 0 || !noteFit.normalizedText.trim() || (card.cover?.orientation && !noteFit.fits)) {
           await db.runTransaction(async (tx) => {
             const snap = await tx.get(delRef);
             const current = snap.data() as Record<string, unknown> | undefined;

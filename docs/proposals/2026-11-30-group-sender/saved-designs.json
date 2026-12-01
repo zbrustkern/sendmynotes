@@ -1,0 +1,26 @@
+{
+  "version": "509a1dd30d4f17e6",
+  "library": "https://app.handwrytten.com/cards",
+  "cards": [
+    {
+      "id": "portrait",
+      "dimensionId": 4,
+      "name": "SMN Proof portrait 93091418baa4",
+      "cardId": 471270,
+      "surfaces": { "front": 1, "back": 1, "inside": 1 },
+      "widthIn": 4.25,
+      "heightIn": 5.5,
+      "catalogCharacters": 500
+    },
+    {
+      "id": "landscape",
+      "dimensionId": 3,
+      "name": "SMN Proof landscape 10454bfcad7b",
+      "cardId": 471271,
+      "surfaces": { "front": 1, "back": 1, "inside": 1 },
+      "widthIn": 5.5,
+      "heightIn": 4.25,
+      "catalogCharacters": 500
+    }
+  ]
+}

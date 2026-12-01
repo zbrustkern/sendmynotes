@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SaveStatus, useWeddingDraft } from "./useWeddingDraft";
 import { useAuth } from "@/context/AuthContext";
+import {studioProfile, type StudioProfileId} from '@/lib/wedding/profiles';
 import { newWeddingHousehold, weddingAddressReady } from "@/lib/wedding/domain";
 import type { WeddingImportRow } from "@/lib/wedding/import-contract";
 import WeddingListImport from "./WeddingListImport";
@@ -79,7 +80,7 @@ function guestStatusBadge(
     return { label: "Skipped", tone: "wed-pill wed-pill-neutral" };
   }
   if (r.pendingAddress) {
-    return { label: "Guest sent address", tone: "wed-pill wed-pill-info" };
+    return { label: "Recipient sent address", tone: "wed-pill wed-pill-info" };
   }
   if (weddingAddressReady(r)) {
     return { label: "Address ready", tone: "wed-pill wed-pill-ready" };
@@ -104,6 +105,7 @@ export function PeoplePanel(
     signIn,
     stagingReviewOnly = false,
   } = props;
+  const studio=studioProfile(state.project.profile);
   const [adding, setAdding] = useState(false),
     [importing, setImporting] = useState(() => state.households.length === 0),
     [focusPaste, setFocusPaste] = useState(false),
@@ -165,7 +167,7 @@ export function PeoplePanel(
     });
     setImporting(false);
     setFocusPaste(false);
-    notify("Your guest list has been saved.");
+    notify("Your recipient list has been saved.");
   }
 
   const requestAddressButton = (
@@ -193,10 +195,11 @@ export function PeoplePanel(
           className="wed-primary"
           onClick={() => {
             setFocusPaste(false);
-            setImporting(!importing);
+            setImporting(true);
+            requestAnimationFrame(() => document.getElementById("wed-import-file")?.focus());
           }}
         >
-          Upload a guest or gift list
+          Upload your {studio.list}
         </button>
         <button
           onClick={() => {
@@ -206,11 +209,13 @@ export function PeoplePanel(
         >
           Paste from spreadsheet
         </button>
-        <button onClick={newRow}>Add a guest</button>
+        <button onClick={newRow}>Add a recipient</button>
       </div>
       {importing && (
         <section className="wed-panel">
           <WeddingListImport
+            profile={state.project.profile}
+            projectId={state.project.id}
             existingHouseholds={state.households}
             onApply={apply}
             headers={authHeaders}
@@ -270,7 +275,7 @@ export function PeoplePanel(
                 });
               }}
             >
-              Review this guest
+              Review this recipient
             </button>
           </>
         ) : (
@@ -281,10 +286,10 @@ export function PeoplePanel(
         <section className="wed-panel">
           <h2>{pluralize(state.households.length, "envelope")}</h2>
           <p className="wed-meta">
-            One card per couple, family, or solo guest · up to 250 envelopes.
+            One card per envelope · up to 250 envelopes.
           </p>
           <label>
-            Find a guest
+            Find a recipient
             <input
               type="search"
               value={search}
@@ -297,13 +302,13 @@ export function PeoplePanel(
               checked={issuesOnly}
               onChange={(e) => setIssuesOnly(e.target.checked)}
             />
-            Show only guests needing a quick check
+            Show recipients needing a quick check
           </label>
           {!visible.length && (
             <p>
               {state.households.length
-                ? "No matching guests."
-                : "Add your first guest, or import your list above."}
+                ? "No matching recipients."
+                : "Add your first recipient or upload your list above."}
             </p>
           )}
           <ul className="wed-list wed-scroll">
@@ -320,7 +325,7 @@ export function PeoplePanel(
                       onEdit(r.id);
                     }}
                   >
-                    {r.envelopeName || "Unnamed guest"}
+                    {r.envelopeName || "Unnamed recipient"}
                   </button>
                   <span className={badge.tone}>{badge.label}</span>
                 </li>
@@ -350,21 +355,21 @@ export function PeoplePanel(
                   id: newId,
                 }
               }
+              profile={state.project.profile}
               register={formSave}
               existing={!!source}
               mutate={mutate}
               onDone={() => {
                 setAdding(false);
                 onEdit(null);
-                notify("Guest saved.");
+                notify("Recipient saved.");
               }}
             />
           ) : (
             <>
               <h2>Review an envelope</h2>
               <p>
-                Choose a guest to check their mailing address, greeting, or
-                gift.
+                Choose a recipient to check the mailing address, greeting and personal details.
               </p>
             </>
           )}
@@ -420,12 +425,14 @@ export function PeoplePanel(
 }
 
 function PersonForm({
+  profile,
   row,
   existing,
   mutate,
   onDone,
   register,
 }: {
+  profile?:StudioProfileId;
   row: Person;
   existing: boolean;
   mutate: PanelProps["mutate"];
@@ -490,7 +497,7 @@ function PersonForm({
       }}
     >
       <fieldset disabled={busy || !!row.paidBatchId}>
-        <legend>{existing ? "Edit guest" : "Add a guest"}</legend>
+        <legend>{existing ? "Edit recipient" : "Add a recipient"}</legend>
         <label>
           Name on the envelope
           <input
@@ -547,9 +554,9 @@ function PersonForm({
             .join(" ")}
         </label>
         <label>
-          Gift or gesture
+          {studioProfile(profile).detail}
           <input
-            placeholder="e.g., Linen napkins, stand mixer, or honeymoon fund"
+            placeholder={profile === "corporate" ? "The topic you discussed" : profile === "kids" ? "A present or a party memory" : "Linen napkins or honeymoon fund"}
             value={form.gift}
             onChange={(e) => edit({ gift: e.target.value })}
           />
@@ -589,7 +596,7 @@ function PersonForm({
           }
         />
         <button className="wed-primary" type="submit">
-          Save guest
+          Save recipient
         </button>
       </fieldset>
     </form>

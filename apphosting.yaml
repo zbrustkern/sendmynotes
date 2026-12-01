@@ -183,15 +183,15 @@ env:
     secret: wedding-ai-network-hash-secret@1
     availability: [RUNTIME]
 
-  # Wedding Thank-You Portal configuration (kept disabled until founder sign-off).
+  # Shared group-card workspace for general, wedding and birthday projects.
   - variable: NEXT_PUBLIC_WEDDING_PORTAL_ENABLED
-    value: "false"
+    value: "true"
     availability: [BUILD, RUNTIME]
   - variable: WEDDING_PROJECTS_ENABLED
-    value: "false"
+    value: "true"
     availability: [RUNTIME]
   - variable: WEDDING_CHECKOUT_ENABLED
-    value: "false"
+    value: "true"
     availability: [BUILD, RUNTIME]
   - variable: WEDDING_AI_TEXT_MODEL
     value: gemini-3.8-flash

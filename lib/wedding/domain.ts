@@ -9,8 +9,11 @@ export const WEDDING_DAY = 86_400_000;
 export interface WeddingAddress { address1: string; address2: string; city: string; state: string; zip: string; country: string }
 export interface WeddingReturnAddress extends WeddingAddress { firstName: string; lastName: string }
 export interface WeddingTemplate { id: string; name: string; body: string; signOff: string; revision: number }
-export interface WeddingCover { kind: 'preset'|'upload'; id: string; url: string; hash?: string; masterKey?: string }
+export interface WeddingCover { kind: 'preset'|'upload'; id: string; url: string; orientation?: import('../handwrytten-text-policy').FoldedOrientation; composition?: import('./artwork-policy').ArtworkComposition; hash?: string; masterKey?: string }
 export interface WeddingProject {
+  pricePlan?: import("../wedding-pricing").ProjectPricePlan;
+  activePricePlanCount?: number;
+  profile?: import('./profiles').StudioProfileId;
   id: string; revision: number; ownerId: string; sharedBody: string; signOff: string; handwriting: string;
   cover: WeddingCover; returnAddress: WeddingReturnAddress; templates: WeddingTemplate[];
   purchasedCount: number; activeBatchId: string|null; householdCount: number;
@@ -29,6 +32,7 @@ export interface WeddingHousehold {
   provenance: WeddingProvenance[]; pendingAddress: {address: WeddingAddress; submittedAt: number; requestId: string}|null;
   approvedAt?: number; approvedBy?: string; addressEvidence?: 'unreviewed'|'sender_confirmed'|'recipient_submitted';
   sourceHouseholdId?: string; greetingNeedsReview?: boolean;
+  dispatchStatus?: string; trackingNumber?: string; trackingUrl?: string; mailedAt?: number;
 }
 export interface WeddingActor {
   projectId: string; actorId: string; role: 'owner'|'editor'; verified: boolean; pilot: boolean;
@@ -53,11 +57,11 @@ export function weddingApprovalFingerprint(project: WeddingProject,row: WeddingH
   return weddingHash(canonicalWeddingJSON({version:1,id:row.id,identity:[row.envelopeName,row.firstName,row.lastName,row.insideName,row.insideNameConfirmed,row.identityConfirmed],...weddingResolvedFields(project,row)}));
 }
 export function weddingNoteFit(project: WeddingProject, row: WeddingHousehold): HandwryttenFitResult {
-  return analyzeHandwryttenFit(resolveWeddingNote(project, row), project.handwriting);
+  return analyzeHandwryttenFit(resolveWeddingNote(project, row), project.handwriting, project.cover.orientation);
 }
 export function weddingWordingIssues(project: WeddingProject,row: WeddingHousehold): string[] {
   const issues: string[] = [], {body,greeting} = weddingResolvedFields(project,row), text = resolveWeddingNote(project,row);
-  const fit = analyzeHandwryttenFit(text, project.handwriting);
+  const fit = analyzeHandwryttenFit(text, project.handwriting, project.cover.orientation);
   if (!row.identityConfirmed || !row.firstName.trim() || !row.envelopeName.trim()) issues.push('Confirm the envelope name.');
   if (row.greeting === null && (!row.insideName.trim() || !row.insideNameConfirmed) || row.greetingNeedsReview) issues.push('Confirm the inside greeting.');
   if (!body) issues.push('Write a note.');

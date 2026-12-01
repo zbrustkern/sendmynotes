@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import {
   quoteWeddingBatch,
-  WEDDING_PRICE_BANDS,
   WEDDING_PRICE_VERSION,
 } from "../wedding-pricing";
 import { INTERNATIONAL_SURCHARGE_CENTS } from "../order-pricing";
@@ -79,6 +78,7 @@ export function priceWeddingSelection(
   purchased: number,
   rows: PriceInput[],
   tax = pilotTax,
+  savedPlan?: { revision: number; unitCents: number; expiresAt: number },
 ) {
   if (
     !rows.length ||
@@ -86,16 +86,13 @@ export function priceWeddingSelection(
     new Set(rows.map((r) => r.id)).size !== rows.length
   )
     throw new Error("Select 1 to 100 different households.");
-  const bandQuote = quoteWeddingBatch(rows.length, purchased);
+  const bandQuote = quoteWeddingBatch(rows.length, purchased, savedPlan?.unitCents);
   const prices = rows.map((r, i) => {
     const ordinal = purchased + i + 1;
-    const band = WEDDING_PRICE_BANDS.find(
-      (b) => b.last === null || ordinal <= b.last,
-    )!;
     return {
       ...r,
       ordinal,
-      baseCents: band.unitCents,
+      baseCents: bandQuote.unitCents,
       mailingCents: r.country === "US" ? 0 : INTERNATIONAL_SURCHARGE_CENTS,
     };
   });
@@ -137,6 +134,7 @@ export function priceWeddingSelection(
   const quote = {
     schemaVersion: 1 as const,
     pricingVersion: WEDDING_PRICE_VERSION,
+    ...(savedPlan ? {savedPlan: {revision: savedPlan.revision, unitCents: savedPlan.unitCents, expiresAt: savedPlan.expiresAt}} : {}),
     destinationVersion: MAILING_DESTINATIONS_VERSION,
     currency: "USD" as const,
     tax: tax.policy,

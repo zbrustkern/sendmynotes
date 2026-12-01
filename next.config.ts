@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   serverExternalPackages: ["@google-cloud/secret-manager"],
   outputFileTracingIncludes: {
+    "/api/**": ["./public/aster-blanche-backplate.png", "./public/aster-blanche-landscape-backplate.png"],
     "/api/upload/**": ["./lib/upload/*.woff"],
     "/api/wedding/import": [
       "./lib/wedding/import-worker.cjs",

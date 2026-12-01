@@ -14,7 +14,7 @@ export type WeddingAiRequest =
   | ({ action: 'draft'; ids: string[]; tone: WeddingAiTone } & Consent)
   | ({ action: 'map'; headers: string[]; excerpt?: never } & Consent)
   | ({ action: 'map'; excerpt: string; headers?: never } & Consent)
-  | ({ action: 'image'; prompt: string; assetId?: string } & Consent)
+  | ({ action: 'image'; prompt: string; assetId?: string; orientation?: 'portrait'|'landscape' } & Consent)
   | ({ action: 'advance'; jobId: string } & Consent)
   | { action: 'cancel'; jobId: string; idempotencyKey: string };
 export type WeddingAiDraftInput = { id: string; gift: string; memory: string; maxChars: number };
@@ -104,11 +104,13 @@ export function validateWeddingAiRequest(value: unknown, headerKey?: string | nu
     return { ...base, action, excerpt };
   }
   if (action === 'image') {
-    aiExactKeys(input, [...common,'prompt','assetId']);
+    aiExactKeys(input, [...common,'prompt','assetId','orientation']);
+    const orientation=input.orientation;
+    if (orientation !== undefined && orientation !== 'portrait' && orientation !== 'landscape') throw new WeddingAiError('invalid_schema','Choose portrait or landscape.');
     const prompt = aiString(input.prompt, 1000);
     if (prepareWeddingAiExcerpt(prompt) !== prompt) throw new WeddingAiError('prompt_requires_review', 'Remove contact, address and payment details from the image direction.');
     if (aiInstructionLike(prompt)) throw new WeddingAiError('manual_review_required', 'Use a description of the artwork you want.');
-    return { ...base, action, prompt, ...(input.assetId === undefined ? {} : { assetId: aiId(input.assetId) }) };
+    return { ...base, action, prompt, ...(orientation ? {orientation} : {}), ...(input.assetId === undefined ? {} : { assetId: aiId(input.assetId) }) };
   }
   throw new WeddingAiError('invalid_action', 'Choose a supported AI action.');
 }
@@ -119,7 +121,7 @@ function outputText(value: unknown, max: number, allowEmpty = false): string {
   return text;
 }
 /** Reject an entire unexpected response; never pick actionable fields out of an untrusted object. */
-export function validateWeddingDraftOutput(value: unknown, inputs: WeddingAiDraftInput[], fontId?: string): WeddingAiDraftSuggestion[] {
+export function validateWeddingDraftOutput(value: unknown, inputs: WeddingAiDraftInput[], fontId?: string, orientation?: 'portrait'|'landscape'): WeddingAiDraftSuggestion[] {
   const object = aiObject(value); aiExactKeys(object, ['suggestions']);
   if (!Array.isArray(object.suggestions) || object.suggestions.length !== inputs.length) throw new WeddingAiError('invalid_output', 'The provider returned an incomplete suggestion.', 502);
   const used = new Set<string>();
@@ -132,7 +134,7 @@ export function validateWeddingDraftOutput(value: unknown, inputs: WeddingAiDraf
     const sanitized = sanitizeHandwryttenText(rawText);
     if (sanitized.unsupportedChars.length > 0) throw new WeddingAiError('unsafe_output', 'The suggestion includes emojis or special symbols that pens cannot draw. Keep your existing wording.', 502);
     const text = outputText(sanitized.text, Math.min(400, source.maxChars));
-    const fit = analyzeHandwryttenFit(text, fontId);
+    const fit = analyzeHandwryttenFit(text, fontId, orientation);
     if (!fit.fits) throw new WeddingAiError('note_overflow', fit.issues[0] || 'The suggestion is too long to fit inside the card.', 502);
     if (/\b(?:dear|dearest|hello|hi|hey)\s+[\p{L}]/iu.test(text) || /(?:^|\n)\s*(?:love|with love|warmly|sincerely|best(?: wishes)?|yours|cheers)[,!]?\s*(?:\n|$)/iu.test(text)) throw new WeddingAiError('unsafe_greeting', 'The suggestion includes a greeting or signature. Keep those in the card’s own fields.', 502);
     // Keep risky factual claims grounded even if the provider ignores its task.

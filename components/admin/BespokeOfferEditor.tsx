@@ -17,7 +17,9 @@ type Scenario = { country: string; missingDestination: boolean; count: string; v
 type CampaignItem = { campaign: any; draft: any; policy: any; balance: any; codes: any[] };
 type Preview = { revision: number; previewToken: string; previews: Record<string, PromotionEvaluation>; maximumOrderSubsidyCents: number | null; maximumCampaignSubsidyCents: number | null; weddingCheckoutAvailable: boolean; publicationAvailable: boolean; publicationBlockReason: string | null };
 
-const schedules: Record<Workflow, string> = { multisend: "multi-send-900-v1", single: "base900-international500-v1", wedding: "wedding-graduated-pilot-v1" };
+import { WEDDING_PRICE_VERSION } from "@/lib/wedding-pricing";
+
+const schedules: Record<Workflow, string> = { multisend: "multi-send-900-v1", single: "base900-international500-v1", wedding: WEDDING_PRICE_VERSION };
 const blank: Terms = { name: "", code: "", distribution: "public", workflow: "multisend", countries: "US", match: "matching", audience: "any", projectId: "", startsAt: "", endsAt: "", minQuantity: "5", minSpendCents: "", chargeTypes: "card_base", benefit: "percentage", value: "20", maxUnits: "", maxCents: "900", maxProjectUnits: "", maxProjectCents: "", perSenderLimit: "", maxUses: "", budgetCents: "", allowFreeDomesticSingle: false, payableFloor: "reject" };
 const templates: Array<{ label: string; terms: Terms; scenario: Scenario }> = [
   { label: "Multisend · 5+ cards · 20% base, $9 cap", terms: { ...blank, name: "Multisend 5+", workflow: "multisend" }, scenario: { country: "US", missingDestination: false, count: "5", verified: true, wrongProject: false, priorPurchases: "0", usedUnits: "0", usedCents: "0" } },

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedAdminActor } from "@/lib/admin-auth";
 import { isSameOrigin } from "@/lib/upload/http";
 import { readWeddingBody } from "@/lib/wedding/server";
+import { approveProjectPricePlan, inspectProjectPricePlan } from "@/lib/wedding/price-plan-admin";
 import { safeId } from "@/lib/wedding/checkout";
 import {
   getWeddingBatchDetailForAdmin,
@@ -27,6 +28,8 @@ export async function GET(req: NextRequest) {
     );
   }
   try {
+    const planProject = req.nextUrl.searchParams.get("pricePlanProject");
+    if (planProject) return NextResponse.json(await inspectProjectPricePlan(safeId(planProject)), {headers});
     const batchIdParam = req.nextUrl.searchParams.get("batchId");
     if (batchIdParam) {
       const detail = await getWeddingBatchDetailForAdmin(safeId(batchIdParam));
@@ -52,6 +55,10 @@ export async function POST(req: NextRequest) {
     const body = await readWeddingBody(req, 16384);
     const action = String(body.action || "");
     switch (action) {
+      case "approve_price_plan": {
+        const plan = await approveProjectPricePlan(safeId(body.projectId), String(body.digestId || ""), Number(body.expiresAt), actor);
+        return NextResponse.json({ok: true, plan}, {headers});
+      }
       case "release": {
         const batchId = safeId(body.batchId);
         const released = await releaseWeddingBatch(batchId, actor);

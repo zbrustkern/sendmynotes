@@ -1,5 +1,5 @@
 import { BASE_PRICE_CENTS, INTERNATIONAL_SURCHARGE_CENTS, ORDER_PRICE_VERSION } from "./order-pricing";
-import { WEDDING_PRICE_BANDS, WEDDING_PRICE_VERSION } from "./wedding-pricing";
+import { flatCardRate, WEDDING_PRICE_VERSION } from "./wedding-pricing";
 import { allocateTotalCents } from "./multi-send/contracts";
 
 export const MULTISEND_PROMOTION_SCHEDULE = "multi-send-900-v1";
@@ -299,7 +299,7 @@ export function buildSyntheticPromotionBasket(policy: PromotionPolicy, input: {
     const id = `card-${String(i + 1).padStart(3, "0")}`;
     const wedding = policy.workflow === "wedding";
     const grossCents = wedding
-      ? WEDDING_PRICE_BANDS.find((band) => ordinal >= band.first && (band.last === null || ordinal <= band.last))!.unitCents
+      ? flatCardRate(policy.scheduleVersion === "wedding-graduated-pilot-v1" ? ordinal : input.count)
       : BASE_PRICE_CENTS;
     const taxPolicyVersion = wedding ? "pilot-all-in-1" : "included-v1";
     const components: PromotionComponent[] = [{ id: `${id}-base`, chargeType: "card_base", grossCents, taxPolicyVersion }];

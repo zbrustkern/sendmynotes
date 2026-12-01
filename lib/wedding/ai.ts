@@ -1,3 +1,4 @@
+import {studioProfileId, type StudioProfileId} from './profiles';
 import { createHash } from 'node:crypto';
 import { firestoreDb, isFirestoreMock } from '../firebase-admin';
 import { resolveWeddingNote, weddingResolvedFields, type WeddingActor, type WeddingProject, type WeddingHousehold } from './domain';
@@ -14,6 +15,8 @@ type Item = WeddingAiDraftInput & { householdId: string; revision: number; conte
 type Status = 'queued'|'running'|'partial'|'ready'|'retryable'|'failed'|'unresolved'|'canceled';
 type Run = { id: string; ids: string[]; startedAt: number; deadline: number; state: 'running'|'complete'|'rejected'|'unresolved'; attempts: number };
 type Job = {
+  profile?:StudioProfileId;
+  orientation?:'portrait'|'landscape';
   id: string; projectId: string; actorId: string; deviceId: string; action: WeddingAiFeature;
   inputHash: string; provider: WeddingAiProviderInfo; policy: string; status: Status;
   createdAt: number; updatedAt: number; expiresAt: number; estimatedCents: number;
@@ -162,7 +165,9 @@ export function createWeddingAiService(deps: Dependencies = {}) {
       if (p.inflight.some(call=>call.deadline < now())) throw new WeddingAiError('provider_outcome_unknown','An earlier AI request needs reconciliation before another paid request.',409);
       const time = now();
       const job: Job = {
-        id,projectId:actor.projectId,actorId:actor.actorId,deviceId:ctx.deviceId,action:request.action,inputHash,provider:provider.info,policy:WEDDING_AI_POLICY,
+        id,profile:studioProfileId(project.profile),
+        orientation:(request.action==='image' ? request.orientation : undefined) ?? project.cover?.orientation ?? 'portrait',
+        projectId:actor.projectId,actorId:actor.actorId,deviceId:ctx.deviceId,action:request.action,inputHash,provider:provider.info,policy:WEDDING_AI_POLICY,
         status:'queued',createdAt:time,updatedAt:time,expiresAt:project.expiresAt,estimatedCents,
         consents:{[hash(actor.actorId)]:{policy:WEDDING_AI_POLICY,at:time,inputHash}},
         items:rows.map((row,index)=>minimalInput(project,row!,index)),tone:request.action==='draft'?request.tone:'warm',handwriting:project.handwriting,requiresVerified,run:null,completedCalls:0,retryCount:0,
@@ -199,7 +204,7 @@ export function createWeddingAiService(deps: Dependencies = {}) {
     const suggestions: WeddingAiDraftSuggestion[] = [];
     completed.forEach((item,i)=>{
       const row = docs[i].data() as WeddingHousehold|undefined;
-      if (mutableRow(project,row) && sourceHash(project,row)===item.contextHash && analyzeHandwryttenFit(resolveWeddingNote(project,{...row,bodyOverride:item.text!}),project.handwriting).fits) suggestions.push({id:item.householdId,text:item.text!});
+      if (mutableRow(project,row) && sourceHash(project,row)===item.contextHash && analyzeHandwryttenFit(resolveWeddingNote(project,{...row,bodyOverride:item.text!}),project.handwriting,project.cover.orientation).fits) suggestions.push({id:item.householdId,text:item.text!});
     });
     await fresh(ctx);
     return {jobId:job.id,complete:job.items.filter(item=>item.state!=='pending').length,total:job.items.length,suggestions};
@@ -295,8 +300,8 @@ export function createWeddingAiService(deps: Dependencies = {}) {
       let result: WeddingAiResult|undefined, suggestions: WeddingAiDraftSuggestion[]|undefined;
       if(job.action==='draft') {
         const inputs=job.items.filter(item=>job.run!.ids.includes(item.id)).map(safeInput);
-        started=true;const response=await provider.draft(inputs,job.tone,controller.signal);providerCompleted=true;
-        suggestions=validateWeddingDraftOutput(response,inputs,job.handwriting);
+        started=true;const response=await provider.draft(inputs,job.tone,controller.signal,job.profile);providerCompleted=true;
+        suggestions=validateWeddingDraftOutput(response,inputs,job.handwriting,job.orientation);
       } else if(job.action==='map') {
         started=true;const response=await provider.map(job.headers?{headers:job.headers}:{excerpt:job.excerpt},controller.signal);providerCompleted=true;
         const parsed=validateWeddingMapOutput(response,job.headers,job.excerpt);
@@ -307,10 +312,10 @@ export function createWeddingAiService(deps: Dependencies = {}) {
         // The immutable asset ID selected in this job remains authoritative.
         // Accepting a different front meanwhile does not authorize its use here.
         gate(await fresh(ctx),job.action,job.requiresVerified);
-        started=true;const bytes=await provider.image(job.prompt!,reference,controller.signal);providerCompleted=true;
+        started=true;const bytes=await provider.image(job.prompt!,reference,controller.signal,job.orientation);providerCompleted=true;
         aborted(ctx.signal);await fresh(ctx);
         if((await load(ctx,job.id)).canceledAt)throw new WeddingAiError('request_canceled','This request was canceled.',408);
-        result=await storeArtwork(job.projectId,bytes,{signal:controller.signal,authorize:async()=>{gate(await fresh(ctx),'image',job.requiresVerified);if((await load(ctx,job.id)).canceledAt)throw new WeddingAiError('request_canceled','This request was canceled.',408);}});
+        result=await storeArtwork(job.projectId,bytes,{orientation:job.orientation,signal:controller.signal,authorize:async()=>{gate(await fresh(ctx),'image',job.requiresVerified);if((await load(ctx,job.id)).canceledAt)throw new WeddingAiError('request_canceled','This request was canceled.',408);}});
       }
       await fresh(ctx);aborted(ctx.signal);
       return await finish(ctx,job,result,suggestions);

@@ -178,8 +178,7 @@ export function DraftAssistant({
     <div className="wed-notice">
       <h3>Personal note helper</h3>
       <p>
-        We&apos;ll weave each guest&apos;s gift and memory into a warm starting
-        draft you can edit — nothing is ever sent without your approval.
+        Use the selected details to draft a personal note. You can edit and approve each suggestion.
       </p>
       <p className="wed-meta">
         {requestedIds.length} selected. Greetings and sign-offs are added
@@ -191,7 +190,7 @@ export function DraftAssistant({
             Card {i + 1} ·{" "}
             {r.gift || r.memory
               ? [r.gift, r.memory].filter(Boolean).join(" · ")
-              : "General wedding thank-you (no gift noted)"}
+              : "General note (no personal detail)"}
           </li>
         ))}
       </ul>
@@ -221,8 +220,7 @@ export function DraftAssistant({
             checked={consent}
             onChange={(e) => setConsent(e.target.checked)}
           />
-          Allow SendMyNotes&apos; writing assistant to read these gift &amp;
-          memory notes to suggest drafts (guest addresses are never shared).
+          Allow SendMyNotes&apos; writing assistant to read these personal details to suggest drafts. Addresses stay out of the request.
         </label>
       </fieldset>
       {model.provider && (
@@ -292,7 +290,7 @@ export function DraftAssistant({
       {job && (
         <p role="status">
           {pluralize(job.suggestions?.length || 0, "suggestion")} ready across{" "}
-          {pluralize(job.total, "selected card")}. Open each guest to review its
+          {pluralize(job.total, "selected card")}. Open each recipient to review its
           words.
         </p>
       )}

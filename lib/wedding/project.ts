@@ -1,9 +1,9 @@
+import {studioProfile, studioProfileId, type StudioProfileId} from './profiles';
 import { randomInt, randomUUID } from 'node:crypto';
 import { sanitizeAttribution, sanitizeGoogleClientId, sanitizeUrlOrPath } from '../telemetry-schema';
 import { sanitizeAttributionSnapshot } from '../attribution-classifier';
 import { firestoreDb } from '../firebase-admin';
 import { CARD_PRESETS } from '../card-presets';
-import { WEDDING_DEFAULT_FONT_ID } from './fonts';
 import { canonicalWeddingJSON, weddingHash } from './hash';
 import { blankWeddingAddress, newWeddingHousehold, resolveWeddingNote, weddingApprovalFingerprint, weddingOverflow, weddingRowReady, weddingWordingIssues, WEDDING_DAY, WEDDING_MAX_HOUSEHOLDS, type WeddingActor, type WeddingHousehold, type WeddingProject } from './domain';
 import { WeddingError, assertWeddingActorInTransaction, assertWeddingMutable, assertWeddingRecent, newWeddingSecret, newWeddingSession, publicWeddingActor, weddingId, weddingInviteRef, weddingProjectRef, weddingSessionRef, type WeddingIdentity, type WeddingInvite, type WeddingMember } from './server';
@@ -63,11 +63,12 @@ export function sanitizeWeddingAttribution(raw: unknown): Record<string, unknown
   return Object.keys(out).length ? out : undefined;
 }
 
-export async function createWeddingProject(deviceId:string,sample=false,options:{attribution?:unknown;shard?:number}={}) {
+export async function createWeddingProject(deviceId:string,sample=false,options:{attribution?:unknown;shard?:number;profile?:StudioProfileId}={}) {
   const id=`wp_${randomUUID()}`,actorId=`wa_${randomUUID()}`,session=newWeddingSecret(),at=Date.now();
+  const profile=studioProfileId(options.profile), studio=studioProfile(profile);
   const preset=CARD_PRESETS.find(p=>p.id==='preset-thankyou-botanical')!;
   const attribution=sanitizeWeddingAttribution(options.attribution);
-  const project:WeddingProject={id,revision:1,ownerId:actorId,sharedBody:'',signOff:'',handwriting:WEDDING_DEFAULT_FONT_ID,cover:{kind:'preset',id:preset.id,url:preset.imageUrl},returnAddress:{...blankWeddingAddress(),firstName:'',lastName:''},templates:[],purchasedCount:0,activeBatchId:null,householdCount:sample?100:0,writingMode:'shared',createdAt:at,updatedAt:at,expiresAt:at+PROJECT_RETENTION_DAYS*WEDDING_DAY,claimedAt:null,pilotInviteId:null,...(attribution?{attribution}:{})};
+  const project:WeddingProject={id,profile,revision:1,ownerId:actorId,sharedBody:sample?studio.sampleBody:studio.defaultBody,signOff:sample?studio.sampleSignOff:studio.defaultSignOff,handwriting:studio.suggestedFonts[0],cover:{kind:'preset',id:preset.id,url:preset.imageUrl},returnAddress:{...blankWeddingAddress(),firstName:'',lastName:''},templates:[],purchasedCount:0,activeBatchId:null,householdCount:sample?studio.sampleSize:0,writingMode:'shared',createdAt:at,updatedAt:at,expiresAt:at+PROJECT_RETENTION_DAYS*WEDDING_DAY,claimedAt:null,pilotInviteId:null,...(attribution?{attribution}:{})};
   const member:WeddingMember={id:actorId,role:'owner',uid:null,canPay:true,canExport:true,revoked:false,createdAt:at,updatedAt:at};
   const limits=firestoreDb.collection('weddingStartLimits');
   const rateRef=limits.doc(weddingHash(deviceId));
@@ -84,17 +85,18 @@ export async function createWeddingProject(deviceId:string,sample=false,options:
     tx.set(globalRef,{used:total+weight,expiresAt:(hour+1)*3_600_000});
     tx.set(rateRef,{count:used+1,expiresAt:fresh?at+WEDDING_DAY:rate!.expiresAt});tx.create(weddingProjectRef(id),project);tx.create(weddingProjectRef(id).collection('members').doc(actorId),member);tx.create(weddingSessionRef(session.id),newWeddingSession(id,actorId));
     if (sample) {
-      const gifts = ['The blue serving bowl', 'The linen napkins', 'The picnic blanket', 'The recipe book', 'A wedding check', 'The tea set', 'The garden trowel', 'The cake stand'];
-      const missingStreet = new Set([7, 40, 68, 96]);
+      const gifts = profile==='corporate' ? ['The workshop discussion','The product demonstration','A question about implementation'] : profile==='kids' ? ['The watercolor paints','The puzzle','The birthday book'] : ['The blue serving bowl', 'The linen napkins', 'The picnic blanket', 'The recipe book', 'A wedding check', 'The tea set', 'The garden trowel', 'The cake stand'];
+      const missingStreet = new Set(profile==='corporate'?[7,40]:profile==='kids'?[7]:[7,40,68,96]);
       const households = weddingProjectRef(id).collection('households');
-      for (let n = 1; n <= 100; n++) {
+      for (let n = 1; n <= studio.sampleSize; n++) {
         const row = newWeddingHousehold('sample_' + String(n).padStart(3,'0'));
-        const country = n === 1 || n === 99 ? 'CA' : n === 2 ? 'GB' : 'US';
+        const country = profile!=='wedding' ? 'US' : n === 1 || n === 99 ? 'CA' : n === 2 ? 'GB' : 'US';
         const mailing = country === 'CA' ? {city:'Toronto',state:'ON',zip:'M5V 2T6'} :
           country === 'GB' ? {city:'London',state:'',zip:'SW1A 1AA'} : {city:'Chicago',state:'IL',zip:'60601'};
         const confirmed = !missingStreet.has(n);
+        const name = profile==='wedding' ? 'Sample household '+n : ['Robin','Morgan','Jules','Avery','Sky'][((n-1)%5)]+' '+['Finch','Vale','Reed','Rowan','Brook','Gale','Marin','Quill','Park','West'][Math.floor((n-1)/5)];
         Object.assign(row,{
-          envelopeName:'Sample household '+n, firstName:'Sample household '+n, insideName:'Sample '+n,
+          envelopeName:name, firstName:profile==='wedding'?name:name.split(' ')[0], lastName:profile==='wedding'?'':name.split(' ')[1], insideName:profile==='wedding'?'Sample '+n:name.split(' ')[0],
           insideNameConfirmed:true, identityConfirmed:true, gift:gifts[(n-1)%gifts.length],
           address:{...mailing,country,address1:confirmed ? (100+n)+' Example Lane' : '',address2:''},
           addressConfirmed:confirmed, addressEvidence:confirmed ? 'sender_confirmed' : 'unreviewed',
@@ -145,7 +147,9 @@ async function validateCover(tx:Tx,project:WeddingProject) {
       !/^[a-f0-9]{64}$/.test(String(asset.sha256)) || typeof asset.storageKey !== 'string') {
     throw new WeddingError('invalid_cover','Select a checked private cover from this project.',409);
   }
-  project.cover={kind:'upload',id:project.cover.id,url:`/api/wedding/artwork?id=${encodeURIComponent(project.cover.id)}`,hash:asset.sha256,masterKey:asset.storageKey};
+  const orientation=asset.orientation ?? asset.composition?.orientation ?? 'portrait';
+  if((orientation!=='portrait' && orientation!=='landscape') || (project.cover.orientation && project.cover.orientation!==orientation))throw new WeddingError('invalid_cover','The card format changed. Review the saved front again.',409);
+  project.cover={kind:'upload',orientation,...(asset.composition ? {composition:asset.composition} : {}),id:project.cover.id,url:`/api/wedding/artwork?id=${encodeURIComponent(project.cover.id)}`,hash:asset.sha256,masterKey:asset.storageKey};
 }
 export async function saveWeddingProject(actor:WeddingActor,input:Record<string,unknown>,preview=false) {
   const requestedCover=object(input.patch).cover;
@@ -253,10 +257,11 @@ export async function extendWeddingProject(actor:WeddingActor) {
 export async function inviteWeddingMember(actor:WeddingActor,input:Record<string,unknown>) {
   const kind=input.kind;if(kind!=='device'&&kind!=='partner'&&kind!=='address')throw new WeddingError('invalid_invite','Choose a device, partner, or address invitation.');
   const secret=newWeddingSecret(),at=Date.now(),householdId=kind==='address'?weddingId(input.householdId):null;
+  let projectPath:string='/thank-you/wedding';
   const invite:WeddingInvite={id:secret.id,projectId:actor.projectId,kind,actorId:actor.actorId,householdId,expiresAt:at+7*WEDDING_DAY,revoked:false,consumedAt:null,createdAt:at};
   await firestoreDb.runTransaction(async tx=>{
     const {project}=await assertWeddingActorInTransaction(tx,actor,'owner');
-    if(project.expiresAt<=at)throw new WeddingError('project_expired','Extend this project before sharing.',410);
+    projectPath=studioProfile(project.profile).path;if(project.expiresAt<=at)throw new WeddingError('project_expired','Extend this project before sharing.',410);
     if(kind==='address'){const row=(await tx.get(weddingProjectRef(project.id).collection('households').doc(householdId!))).data() as WeddingHousehold|undefined;if(!row)throw new WeddingError('not_found','Household not found.',404);editableRow(project,row);}
     const prev=kind==='device'&&project.recoveryInviteId?(await tx.get(weddingInviteRef(project.recoveryInviteId))).data() as WeddingInvite|undefined:undefined;
     // A bounded per-project invitation budget avoids an unbounded child/session surface.
@@ -268,7 +273,7 @@ export async function inviteWeddingMember(actor:WeddingActor,input:Record<string
     if(kind==='device')tx.set(weddingProjectRef(project.id),{...bump(project),recoveryInviteId:secret.id});
     audit(tx,project.id,actor.actorId,`invite_${kind}`,secret.id);
   });
-  return {inviteId:secret.id,expiresAt:invite.expiresAt,link:kind==='address'?`/thank-you/wedding/address#address=${secret.token}`:`/thank-you/wedding#wedding=${secret.token}`};
+  return {inviteId:secret.id,expiresAt:invite.expiresAt,link:kind==='address'?`${projectPath}/address#address=${secret.token}`:`${projectPath}#wedding=${secret.token}`};
 }
 export async function redeemWeddingInvite(token:unknown,current?:WeddingActor) {
   if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))throw new WeddingError('invalid_link','This private link is invalid.',400);
@@ -346,7 +351,7 @@ export async function exportWeddingTracker(actor:WeddingActor,includeGift=false)
     for (const row of rows) {
       const paid = row.paidBatchId || (project as WeddingProject & {paidHouseholds?:Record<string,string>}).paidHouseholds?.[row.id];
       const wording = row.excluded ? 'excluded' : paid ? 'ordered' : row.approvedFingerprint === weddingApprovalFingerprint(project,row) ? 'approved' : 'draft';
-      const mailing = row.refundStatus === 'refunded' ? 'refunded' : paid ? 'ordered/on hold' : row.excluded ? 'excluded' : weddingRowReady(project,row) ? 'ready' : 'held';
+      const mailing = row.refundStatus === 'refunded' ? 'refunded' : paid ? (row.dispatchStatus === 'mailed' ? 'mailed' : row.dispatchStatus === 'accepted' ? 'in production' : 'ordered/on hold') : row.excluded ? 'excluded' : weddingRowReady(project,row) ? 'ready' : 'held';
       output.push([row.envelopeName,...(includeGift ? [row.gift] : []),wording,mailing]);
     }
     audit(tx,project.id,actor.actorId,'tracker_exported',String(rows.length));return '\uFEFF'+output.map(cells=>cells.map(csvCell).join(',')).join('\r\n');
@@ -377,16 +382,18 @@ export async function revokeWeddingSession(actor:WeddingActor,sessionId:unknown)
 export async function listWeddingAccountProjects(identity:WeddingIdentity) {
   const docs=await firestoreDb.collection('weddingAccounts').doc(weddingHash(identity.uid)).collection('projects').limit(50).get();
   const projects=[];
-  for(const doc of docs.docs){const link=doc.data(),ref=weddingProjectRef(link.projectId);const [p,m]=await Promise.all([ref.get(),ref.collection('members').doc(weddingId(link.actorId)).get()]);const project=p.data() as WeddingProject|undefined,member=m.data() as WeddingMember|undefined;if(project&&!project.deletedAt&&member&&!member.revoked&&member.uid===identity.uid)projects.push({projectId:project.id,actorId:member.id,role:member.role,expiresAt:project.expiresAt,updatedAt:project.updatedAt,householdCount:project.householdCount});}
+  for(const doc of docs.docs){const link=doc.data(),ref=weddingProjectRef(link.projectId);const [p,m]=await Promise.all([ref.get(),ref.collection('members').doc(weddingId(link.actorId)).get()]);const project=p.data() as WeddingProject|undefined,member=m.data() as WeddingMember|undefined;if(project&&!project.deletedAt&&member&&!member.revoked&&member.uid===identity.uid)projects.push({projectId:project.id,profile:studioProfileId(project.profile),projectPath:studioProfile(project.profile).path,actorId:member.id,role:member.role,expiresAt:project.expiresAt,updatedAt:project.updatedAt,householdCount:project.householdCount});}
   return {projects};
 }
 export async function resumeWeddingAccount(identity:WeddingIdentity,input:Record<string,unknown>) {
   const projectId=weddingId(input.projectId),actorId=weddingId(input.actorId),secret=newWeddingSecret();
+  let profile:StudioProfileId='wedding';
   await firestoreDb.runTransaction(async tx=>{
     const ref=weddingProjectRef(projectId),[p,m]=await Promise.all([tx.get(ref),tx.get(ref.collection('members').doc(actorId))]);const project=p.data() as WeddingProject|undefined,member=m.data() as WeddingMember|undefined;
     if(!project||project.deletedAt||!member||member.revoked||member.uid!==identity.uid)throw new WeddingError('account_mismatch','This account cannot resume that membership.',403);
+    profile=studioProfileId(project.profile);
     const limitRef=firestoreDb.collection('weddingAccountSessionLimits').doc(weddingHash(identity.uid)),limit=(await tx.get(limitRef)).data(),at=Date.now();const used=limit&&limit.expiresAt>at?Number(limit.count||0):0;
     if(used>=30)throw new WeddingError('session_limit','Too many device sessions. Try again tomorrow.',429);
     tx.set(limitRef,{count:used+1,expiresAt:limit&&limit.expiresAt>at?limit.expiresAt:at+WEDDING_DAY});tx.create(weddingSessionRef(secret.id),newWeddingSession(projectId,actorId));audit(tx,projectId,actorId,'account_resumed',secret.id);
-  });return {token:secret.token,projectId,actorId};
+  });return {token:secret.token,projectId,actorId,profile,projectPath:studioProfile(profile).path};
 }

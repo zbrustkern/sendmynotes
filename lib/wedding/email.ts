@@ -1,3 +1,4 @@
+import {studioProfile, studioProfileId, type StudioProfileId} from './profiles';
 import { firestoreDb } from "../firebase-admin";
 import { resend } from "../email/resend";
 import { WEDDING_DAY } from "./domain";
@@ -29,6 +30,7 @@ export interface WeddingConfirmationEmailData {
   internationalCount: number;
   totalCents: number;
   recoveryUrl: string;
+  profile?:StudioProfileId;
 }
 
 export function escapeWeddingEmailHtml(text: string): string {
@@ -43,6 +45,7 @@ export function escapeWeddingEmailHtml(text: string): string {
 export function buildWeddingConfirmationEmailContent(
   input: WeddingConfirmationEmailData,
 ): { subject: string; text: string; html: string } {
+  const studio=studioProfile(input.profile);
   const shortBatchId = input.batchId.replace(/^wb_/, "").slice(0, 8).toUpperCase();
   const cardLabel = `${input.cardCount} ${input.cardCount === 1 ? "card" : "cards"}`;
   const formattedTotal = `$${(input.totalCents / 100).toFixed(2)}`;
@@ -54,7 +57,7 @@ export function buildWeddingConfirmationEmailContent(
   const subject = `SendMyNotes Order Confirmed — ${cardLabel} (#${shortBatchId})`;
 
   const text = [
-    "SendMyNotes — Wedding Thank-You Order Confirmation",
+    `SendMyNotes — ${studio.label} order confirmation`,
     "==================================================",
     `Order Reference: #${shortBatchId} (${input.batchId})`,
     `Cards Ordered: ${cardLabel}`,
@@ -68,7 +71,7 @@ export function buildWeddingConfirmationEmailContent(
       ? "- International delivery timing varies by destination."
       : "",
     "",
-    "Track your batch or return to your wedding thank-you list:",
+    "Track your batch or return to your card project:",
     input.recoveryUrl,
     "",
     "Thank you for trusting SendMyNotes with your notes.",
@@ -101,7 +104,7 @@ export function buildWeddingConfirmationEmailContent(
 <body>
   <div class="card">
     <span class="badge">Order Confirmed</span>
-    <h1 class="title">Your wedding thank-you batch is confirmed</h1>
+    <h1 class="title">Your ${studio.label.toLowerCase()} batch is confirmed</h1>
     <p style="font-size: 14px; color: #57534E; line-height: 1.6;">
       We received your payment and locked in your cards. Each card will be written with real pens, stamped, and mailed for you.
     </p>
@@ -212,11 +215,14 @@ export async function sendWeddingBatchConfirmationEmail(
     const cardCount = Number(initial.quote?.count || lines.length || 0);
     const totalCents = Number(initial.capturedCents || initial.quote?.totalCents || 0);
     const appUrl = (deps.appUrl || process.env.NEXT_PUBLIC_APP_URL || "https://sendmynotes.com").replace(/\/$/, "");
+    let profile:StudioProfileId='wedding';
     let recoveryUrl = `${appUrl}/thank-you/wedding`;
     const projectId = typeof initial.projectId === "string" ? initial.projectId.trim() : "";
     if (projectId) {
       try {
         const projectSnap = await db.collection("weddingProjects").doc(projectId).get();
+        profile=studioProfileId(projectSnap.data()?.profile);
+        recoveryUrl=appUrl+studioProfile(profile).path;
         const ownerId = typeof projectSnap.data()?.ownerId === "string" ? String(projectSnap.data()?.ownerId) : "";
         if (projectSnap.exists && ownerId) {
           const secret = newWeddingSecret();
@@ -233,7 +239,7 @@ export async function sendWeddingBatchConfirmationEmail(
             createdAt: issuedAt,
           };
           await db.collection("weddingInvites").doc(secret.id).set(invite);
-          recoveryUrl = `${appUrl}/thank-you/wedding#wedding=${secret.token}`;
+          recoveryUrl = `${recoveryUrl}#wedding=${secret.token}`;
         }
       } catch (err) {
         console.warn("[Wedding Email] Could not mint project recovery link, falling back to portal URL:", err);
@@ -246,7 +252,7 @@ export async function sendWeddingBatchConfirmationEmail(
       cardCount,
       internationalCount,
       totalCents,
-      recoveryUrl,
+      recoveryUrl,profile,
     });
 
     const fromEmail = process.env.RESEND_FROM_EMAIL || "orders@sendmynotes.com";

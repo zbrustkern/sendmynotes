@@ -10,7 +10,8 @@ import {
 import { prepareWeddingAiExcerpt } from "@/lib/wedding/ai-schema";
 import { errorMessage, pluralize, postWedding, weddingRequest } from "./client";
 
-const fields = {
+import {studioProfile, type StudioProfileId} from '@/lib/wedding/profiles';
+const baseFields = {
   sourceId: "Guest ID",
   firstName: "First name",
   lastName: "Last name",
@@ -59,6 +60,8 @@ type ExistingHousehold = {
 };
 
 type Props = {
+  profile?:StudioProfileId;
+  projectId?:string;
   existingHouseholds?: ExistingHousehold[];
   onApply: (rows: WeddingImportRow[], importId: string) => Promise<void>;
   onClose?: () => void;
@@ -100,12 +103,17 @@ function rowLabel(row: WeddingImportRow) {
 export default function WeddingListImport({
   onApply,
   onClose,
+  profile = "wedding",
+  projectId,
   existingHouseholds = [],
   verified = false,
   onSignIn,
   focusPaste = false,
   onPasteFocused,
 }: Props) {
+  const studio=studioProfile(profile);
+  const fields=profile==='corporate'?{...baseFields,sourceId:'Recipient ID',additionalGuest:'Additional recipient',gift:'Conversation detail',giver:'Contact',giftId:'Detail ID',status:'Card status'}:baseFields;
+  const previewKey=projectId?'smn-import-preview-'+projectId:'smn-wedding-import-preview';
   const [file, setFile] = useState<File | null>(null),
     [paste, setPaste] = useState(""),
     [pasteFormat, setPasteFormat] = useState("tsv"),
@@ -204,14 +212,14 @@ export default function WeddingListImport({
     );
     show(p);
     try {
-      sessionStorage.setItem("smn-wedding-import-preview", p.importId);
+      sessionStorage.setItem(previewKey, p.importId);
     } catch {}
   }
 
   async function restore() {
     let id = "";
     try {
-      id = sessionStorage.getItem("smn-wedding-import-preview") || "";
+      id = sessionStorage.getItem(previewKey) || "";
     } catch {}
     if (!id)
       throw Error(
@@ -285,7 +293,7 @@ export default function WeddingListImport({
     }));
     if (selected.some((r) => !r.envelopeName.trim()))
       throw Error(
-        "Give each selected guest an envelope name, or leave its passage for later.",
+        "Give each selected recipient an envelope name, or leave its passage for later.",
       );
     for (const x of preview.exceptions) {
       if (!x.gift || !assigned[x.source]) continue;
@@ -312,15 +320,15 @@ export default function WeddingListImport({
 
   return (
     <div className="wed-list-import">
-      <h3>Import your guest &amp; gift list</h3>
+      <h3>Import your {studio.list}</h3>
       <p className="wed-meta">
-        Works with exports from Zola, The Knot, Joy, Minted, Excel, Google
-        Sheets, Apple Contacts (.vcf), or plain text notes (up to 5 MB).
+        {profile === "wedding" ? "Use an export from Zola, The Knot, Joy or Minted, or choose a spreadsheet." : "Choose a spreadsheet with names, addresses and optional personal notes."} CSV, TSV, XLSX, VCF and text files up to 5 MB.
       </p>
       <fieldset disabled={busy}>
         <label>
           Choose a file
           <input
+            id="wed-import-file"
             type="file"
             accept=".csv,.tsv,.vcf,.xlsx,.txt"
             onChange={(e) => setFile(e.target.files?.[0] || null)}
@@ -359,16 +367,16 @@ export default function WeddingListImport({
             >
               <option value="tsv">Copied spreadsheet cells</option>
               <option value="csv">Comma-separated list</option>
-              <option value="txt">Family notes</option>
+              <option value="txt">Plain text notes</option>
             </select>
           </label>
           <label>
-            Guest or gift list
+            List contents
             <textarea
               ref={pasteRef}
               rows={4}
               value={paste}
-              placeholder="Paste rows from Zola, Excel, Google Sheets, or notes…"
+              placeholder="Paste rows from a spreadsheet or notes…"
               onChange={(e) => setPaste(e.target.value)}
             />
           </label>
@@ -392,17 +400,17 @@ export default function WeddingListImport({
           <legend>Review your imported list</legend>
           <p>
             Found {pluralize(rows.length, "envelope")} (
-            {pluralize(preview.counts.guests, "guest")}) in your list.
+            {pluralize(preview.counts.guests, studio.recipient)}) in your list.
           </p>
           {!!matches.length && (
             <details open>
               <summary>
-                {pluralize(matches.length, "guest")}{" "}
+                {pluralize(matches.length, studio.recipient)}{" "}
                 {matches.length === 1 ? "is" : "are"} already in this project
               </summary>
               <p>
                 Their saved names, notes and addresses will be kept. Open a
-                guest under Your people to make a correction.
+                recipient under Your people to make a correction.
               </p>
               {matches.some((m) => m.changed) && (
                 <ul className="wed-list wed-scroll">
@@ -542,10 +550,10 @@ export default function WeddingListImport({
           )}
           {!!preview.excerpts.length && (
             <section>
-              <h4>Family notes</h4>
+              <h4>Plain text notes</h4>
               <p>
                 Choose one passage to work through. You can leave uncertain
-                names or gifts for later.
+                names or details for later.
               </p>
               <label>
                 Passage
@@ -571,7 +579,7 @@ export default function WeddingListImport({
                   </blockquote>
                   <div className="wed-actions">
                     <button type="button" onClick={startManual}>
-                      Enter this guest myself
+                      Enter this recipient myself
                     </button>
                     <button
                       type="button"
@@ -604,7 +612,7 @@ export default function WeddingListImport({
                           Copy an excerpt from this passage. Review the exact
                           text going to {meta.provider || "the writing assistant"}
                           {meta.model ? ` (${meta.model})` : ""} for name and
-                          gift suggestions.
+                          detail suggestions.
                         </p>
                         <pre style={{ whiteSpace: "pre-wrap" }}>{prepared}</pre>
                         <label>
@@ -700,7 +708,7 @@ export default function WeddingListImport({
                   </p>
                   {x.gift && (
                     <label>
-                      Assign gift to
+                      Assign this detail to
                       <select
                         value={assigned[x.source] || ""}
                         onChange={(e) =>
@@ -732,12 +740,12 @@ export default function WeddingListImport({
                 marked already thanked.
               </p>
               <label>
-                Review a guest
+                Review a recipient
                 <select
                   value={rowId}
                   onChange={(e) => setRowId(e.target.value)}
                 >
-                  <option value="">Choose a guest</option>
+                  <option value="">Choose a recipient</option>
                   {[...rows]
                     .sort((a, b) => b.issues.length - a.issues.length)
                     .map((r) => (
@@ -803,7 +811,7 @@ export default function WeddingListImport({
                       setRowId("");
                     }}
                   >
-                    Leave this guest out
+                    Leave this recipient out
                   </button>
                 </section>
               )}
@@ -829,7 +837,7 @@ export default function WeddingListImport({
               </div>
               {rows.length > 250 && (
                 <p>
-                  Split this list or leave guests out to fit the 250-envelope
+                  Split this list or leave recipients out to fit the 250-envelope
                   project limit.
                 </p>
               )}

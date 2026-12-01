@@ -6,6 +6,7 @@ import {
   weddingOverflow,
   weddingNoteFit,
 } from "@/lib/wedding/domain";
+import { studioProfile } from '@/lib/wedding/profiles';
 import { weddingFontDisplayName } from "@/lib/wedding/fonts";
 import {
   errorMessage,
@@ -98,6 +99,7 @@ function fitMessage(status: string): { label: string; tone: string } {
 }
 
 type WritingProps = PanelProps & {
+  reviewNoteId?:string|null;
   registerFlush: (cb: () => Promise<boolean>) => () => void;
   onContinueToReview?: () => void;
 };
@@ -110,8 +112,14 @@ export function WritingPanel(props: WritingProps) {
     registerFlush,
     onContinueToReview,
   } = props;
+  const studio = studioProfile(p.profile);
+  const starters = !p.profile || p.profile==='wedding' ? BRIDAL_STARTERS : [
+    {id:'shared-thanks',label:p.profile==='corporate'?'After a meeting':'After the party',body:studio.sampleBody,signOff:p.profile==='corporate'?'Best,':'Your friend,'},
+    p.profile==='corporate'?{id:'follow-up',label:'Keep in touch',body:'I enjoyed our conversation. Thank you for sharing what your team is working on. Please reach out if there is anything I can help with.',signOff:'Warm regards,'}:{id:'party-gift',label:'A birthday gift',body:'Thank you for my birthday present! It made my day feel extra special.',signOff:'Thank you,'},
+  ];
   const cursorKey = "wed-cursor-" + p.id;
   const [current, setCurrent] = useState(() => {
+      if(props.reviewNoteId) return props.reviewNoteId;
       try {
         return sessionStorage.getItem(cursorKey) || "";
       } catch {
@@ -119,6 +127,7 @@ export function WritingPanel(props: WritingProps) {
       }
     }),
     [filter, setFilter] = useState<Filter>(() => {
+      if(props.reviewNoteId) return "All";
       try {
         return (
           filters.find(
@@ -132,12 +141,13 @@ export function WritingPanel(props: WritingProps) {
   const [query, setQuery] = useState(""),
     [template, setTemplate] = useState(""),
     [selected, setSelected] = useState<Set<string>>(new Set()),
+    [subset, setSubset] = useState<{body:string;signOff:string} | null>(null),
     [preview, setPreview] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [count, setCount] = useState(0),
     [last, setLast] = useState<string | null>(null);
-  const [mode, setMode] = useState(p.writingMode || "shared"),
+  const [mode, setMode] = useState(props.reviewNoteId ? "individual" : p.writingMode || "shared"),
     [newName, setNewName] = useState(""),
     [lastAssignment, setLastAssignment] = useState<
       { id: string; previous: string | null; appliedRevision: number }[]
@@ -145,7 +155,7 @@ export function WritingPanel(props: WritingProps) {
   const [showAI, setShowAI] = useState(false),
     [suggestions, setSuggestions] = useState<Record<string, string>>({});
   const rowFlush = useRef<() => Promise<boolean>>(async () => true);
-  const focusOnArrival = useRef<string | null>(null);
+  const focusOnArrival = useRef<string | null>(props.reviewNoteId || null);
   const latest = useRef(props.state);
   latest.current = props.state;
   const group = p.templates.find((t) => t.id === template);
@@ -207,13 +217,14 @@ export function WritingPanel(props: WritingProps) {
     }
   }, [person?.id, current]);
   const selectedRows = visible.filter((r) => selected.has(r.id));
-  const eligible = selectedRows.filter(
-    (r) =>
+  const uncustomized = selectedRows.filter(r => r.bodyOverride === null && r.signOffOverride === null);
+  const matchesShared = (r:Person) =>
       r.templateId === (template || null) &&
       r.bodyOverride === null &&
       r.signOffOverride === null &&
-      weddingWordingIssues(p, r).length === 0,
-  );
+      weddingWordingIssues(p, r).length === 0;
+  const eligible = selectedRows.filter(matchesShared);
+  const reviewable = visible.filter(r => matchesShared(r) && !isApproved(p,r));
   const over = weddingOverflow(
     {
       ...p,
@@ -227,20 +238,17 @@ export function WritingPanel(props: WritingProps) {
     },
     households,
   );
-  const totalNotes = households.length;
-  const progress = households.filter((r) => isApproved(p, r)).length;
-  const readyToSendCount = households.filter((r) => isReady(p, r)).length;
-  const progressPct = totalNotes
-    ? Math.min(100, Math.round((progress / totalNotes) * 100))
-    : 0;
-  const progressSummary =
-    progress === 0
-      ? `0 of ${totalNotes} notes ready — start with a shared note or write one by one`
-      : progress < totalNotes / 2
-        ? `${progress} of ${totalNotes} notes ready — you're off to a wonderful start`
-        : progress < totalNotes
-          ? `${progress} of ${totalNotes} notes ready — over halfway there!`
-          : `All ${totalNotes} notes are ready!`;
+  const openRows = households.filter(r=>!r.excluded && !r.paidBatchId);
+  const totalNotes = openRows.length;
+  const progress = openRows.filter(r=>isApproved(p,r)).length;
+  const readyToSendCount = openRows.filter(r=>isReady(p,r)).length;
+  const progressPct = totalNotes ? Math.round(progress / totalNotes * 100) : 0;
+  const progressSummary = `${progress} of ${totalNotes} notes approved`;
+  const defaultReaders = openRows.filter(r => r.templateId === (template || null) && r.bodyOverride === null).length;
+  const showPreview = () => {
+    setPreview(true);
+    requestAnimationFrame(() => document.getElementById("wed-shared-preview")?.focus());
+  };
 
   const goto = (id: string) => {
     if (mode === "individual") focusOnArrival.current = id;
@@ -305,7 +313,7 @@ export function WritingPanel(props: WritingProps) {
         appliedRevision: r.revision,
       })),
     );
-    notify("Wording assigned to " + pluralize(installed.length, "guest") + ".");
+    notify("Wording assigned to " + pluralize(installed.length, "recipient") + ".");
   }
   async function undoAssignment() {
     for (const previous of new Set(lastAssignment.map((a) => a.previous))) {
@@ -328,7 +336,7 @@ export function WritingPanel(props: WritingProps) {
           <strong>{progressSummary}</strong>
           <div className="wed-actions" style={{ margin: 0 }}>
             <span className="wed-meta">{readyToSendCount} ready to send</span>
-            {totalNotes > 0 && progress >= totalNotes && onContinueToReview && (
+            {readyToSendCount > 0 && onContinueToReview && (
               <button
                 type="button"
                 className="wed-primary"
@@ -342,7 +350,7 @@ export function WritingPanel(props: WritingProps) {
         <div
           className="wed-progress-bar"
           role="progressbar"
-          aria-label="Notes ready progress"
+          aria-label="Notes approved"
           aria-valuenow={progressPct}
           aria-valuemin={0}
           aria-valuemax={100}
@@ -358,13 +366,13 @@ export function WritingPanel(props: WritingProps) {
           aria-pressed={mode === "shared"}
           onClick={() => void work(() => changeMode("shared"))}
         >
-          Use one note with everyone’s names
+          Shared note
         </button>
         <button
           aria-pressed={mode === "individual"}
           onClick={() => void work(() => changeMode("individual"))}
         >
-          Write individual notes
+          Personal notes
         </button>
       </div>
       <div
@@ -379,7 +387,7 @@ export function WritingPanel(props: WritingProps) {
           {mode === "shared" && (
             <>
               <label>
-                Wording template
+                Edit shared wording for
                 <select
                   value={template}
                   onChange={async (e) => {
@@ -390,7 +398,7 @@ export function WritingPanel(props: WritingProps) {
                     }
                   }}
                 >
-                  <option value="">Shared wedding note</option>
+                  <option value="">Project default</option>
                   {p.templates.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
@@ -398,15 +406,14 @@ export function WritingPanel(props: WritingProps) {
                   ))}
                 </select>
               </label>
-              <p className="wed-meta">
-                Need a starting point? Pick a bridal starter note to customize:
-              </p>
+              <p className="wed-meta">This body applies to {pluralize(defaultReaders, "recipient")} using this wording. Each person keeps their greeting and any personal wording.</p>
+              <details><summary>Choose a different starter note</summary>
               <div
                 className="wed-starter-pills"
                 role="group"
-                aria-label="Bridal starter note templates"
+                aria-label="Starter note templates"
               >
-                {BRIDAL_STARTERS.map((starter) => (
+                {starters.map((starter) => (
                   <button
                     key={starter.id}
                     type="button"
@@ -423,6 +430,7 @@ export function WritingPanel(props: WritingProps) {
                   </button>
                 ))}
               </div>
+              </details>
               <label>
                 Your shared note
                 <textarea
@@ -440,7 +448,7 @@ export function WritingPanel(props: WritingProps) {
                 <textarea
                   aria-label="Sign-off"
                   rows={2}
-                  placeholder="With love, Claire & Jordan"
+                  placeholder={studio.defaultSignOff + " Your name"}
                   value={shared.value.signOff}
                   onChange={(e) => {
                     setPreview(false);
@@ -479,6 +487,14 @@ export function WritingPanel(props: WritingProps) {
                   </pre>
                 }
               />
+              <button className="wed-primary" disabled={busy || (!shared.dirty && !reviewable.length)} onClick={() => void work(async () => {
+                if (!(await shared.flush()) || !(await rowFlush.current())) return;
+                const snapshot = latest.current;
+                const ids = new Set(visible.map(r=>r.id));
+                setSelected(new Set(snapshot.households.filter(r=>ids.has(r.id) && r.templateId === (template || null) &&
+                  r.bodyOverride === null && r.signOffOverride === null && !isApproved(snapshot.project,r) && !weddingWordingIssues(snapshot.project,r).length).map(r=>r.id)));
+                showPreview();
+              })}>Review shared notes{shared.dirty ? "" : ` (${reviewable.length})`}</button>
               {p.templates.length < 4 && (
                 <details>
                   <summary>Create another shared template</summary>
@@ -521,7 +537,7 @@ export function WritingPanel(props: WritingProps) {
             </>
           )}
           <label>
-            Search guests
+            Search recipients
             <input
               type="search"
               value={query}
@@ -529,7 +545,7 @@ export function WritingPanel(props: WritingProps) {
             />
           </label>
           <label>
-            Show guests
+            Show recipients
             <select
               value={filter}
               onChange={async (e) => {
@@ -542,7 +558,7 @@ export function WritingPanel(props: WritingProps) {
                 }
               }}
             >
-              {filters.map((f) => (
+              {filters.filter(f=>p.profile!=="corporate" || !["Missing gift","Cash gift"].includes(f)).map((f) => (
                 <option key={f}>{f}</option>
               ))}
             </select>
@@ -581,7 +597,7 @@ export function WritingPanel(props: WritingProps) {
                     }}
                   />
                   {r.envelopeName}
-                  {isApproved(p, r) ? " · ready" : ""}
+                  {isReady(p,r) ? " · ready to send" : isApproved(p,r) ? " · note approved, needs address" : ""}
                 </label>
               </li>
             ))}
@@ -593,7 +609,7 @@ export function WritingPanel(props: WritingProps) {
                   disabled={!selectedRows.length || busy}
                   onClick={() =>
                     void work(async () => {
-                      if (await shared.flush()) setPreview(true);
+                      if ((await shared.flush()) && (await rowFlush.current())) showPreview();
                     })
                   }
                 >
@@ -604,7 +620,7 @@ export function WritingPanel(props: WritingProps) {
                     disabled={busy || !selectedRows.length}
                     onClick={() => void work(() => assign(template || null))}
                   >
-                    Assign this template to selected guests
+                    Assign this template to selected recipients
                   </button>
                 )}
                 {lastAssignment.length > 0 && (
@@ -616,9 +632,27 @@ export function WritingPanel(props: WritingProps) {
                   </button>
                 )}
               </div>
+              {selectedRows.length > 0 && (<details>
+                <summary>Write different wording for selected recipients</summary>
+                <p>Applies to {pluralize(uncustomized.length,"selected recipient")} using shared wording. {selectedRows.length - uncustomized.length} personal notes are protected.</p>
+                {subset ? <>
+                  <label>Note for selected recipients<textarea rows={4} value={subset.body} onChange={e=>setSubset({...subset, body:e.target.value})}/></label>
+                  <label>Sign-off for selected recipients<textarea rows={2} value={subset.signOff} onChange={e=>setSubset({...subset,signOff:e.target.value})}/></label>
+                  <button disabled={busy || !uncustomized.length || !subset.body.trim()} onClick={()=>void work(async()=>{
+                    if (!(await shared.flush()) || !(await rowFlush.current())) return;
+                    const result=await mutate("applySelectedWording",{
+                      ids:uncustomized.map(r=>r.id),revisions:Object.fromEntries(uncustomized.map(r=>[r.id,r.revision])),
+                      projectRevision:latest.current.project.revision, ...subset,
+                    });
+                    setTemplate(String(result.templateId ?? "")); setSubset(null); setSelected(new Set(uncustomized.map(r=>r.id)));
+                    showPreview();
+                  })}>Apply to {pluralize(uncustomized.length,"selected recipient")}</button>
+                  <button onClick={()=>setSubset(null)}>Cancel wording edit</button>
+                </> : <button disabled={!uncustomized.length} onClick={()=>setSubset({...shared.value})}>Write a group note</button>}
+              </details>)}
               {preview && (
                 <section className="wed-notice">
-                  <h3>Approve the shared note</h3>
+                  <h3 tabIndex={-1} id="wed-shared-preview">Approve the shared note</h3>
                   <pre className="wed-letter">
                     {inherited.body + "\n\n" + inherited.signOff}
                   </pre>
@@ -651,12 +685,12 @@ export function WritingPanel(props: WritingProps) {
                           mode: "shared",
                         });
                         setPreview(false);
-                        notify("Shared notes saved.");
+                        notify("Shared notes approved.");
                       })
                     }
                   >
                     Approve shared note for{" "}
-                    {pluralize(eligible.length, "selected guest")}
+                    {pluralize(eligible.length, "selected recipient")}
                   </button>
                 </section>
               )}
@@ -699,7 +733,7 @@ export function WritingPanel(props: WritingProps) {
           {person ? (
             <>
               <label>
-                Guest
+                Recipient
                 <select
                   value={person.id}
                   onChange={async (e) => {
@@ -782,7 +816,7 @@ export function WritingPanel(props: WritingProps) {
               )}
             </>
           ) : (
-            <p>Add a guest or choose a different filter to write a card.</p>
+            <p>Add a recipient or choose a different filter to write a card.</p>
           )}
         </section>
       </div>
@@ -854,7 +888,7 @@ function RowWriter({
         {row.envelopeName}
       </h3>
       <p>
-        {row.gift ? "Gift: " + row.gift : "No gift listed."}{" "}
+        {row.gift ? studioProfile(p.profile).detail + " · " + row.gift : "No detail listed."}{" "}
         {weddingAddressReady(row)
           ? "Address ready."
           : "You can write while waiting for their address."}
@@ -905,7 +939,7 @@ function RowWriter({
             })
           }
         >
-          <option value="names">Use guest&apos;s greeting</option>
+          <option value="names">Use recipient’s greeting</option>
           <option value="custom">Write a greeting</option>
           <option value="none">Leave greeting blank</option>
         </select>

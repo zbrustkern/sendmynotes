@@ -6,7 +6,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import sharp, {type OverlayOptions} from 'sharp';
 import {normalizeUploadImage} from '../upload/media';
 import {layoutTreatment, renderLetteringSvg} from '../upload/treatments';
-import {ARTWORK_LIMITS, artworkComposition, assertStillArtwork, WeddingArtworkError} from './artwork-policy';
+import {ARTWORK_LIMITS, artworkDimensions, artworkComposition, assertStillArtwork, WeddingArtworkError} from './artwork-policy';
 sharp.cache(false);
 sharp.concurrency(1);
 let finishing=false;
@@ -34,7 +34,8 @@ async function main() {
     normalized.width = metadata.width!; normalized.height = metadata.height!;
   }
   const crop = artworkComposition(job.composition);
-  const w = ARTWORK_LIMITS.width, h = ARTWORK_LIMITS.height;
+  const canvas = artworkDimensions(crop.orientation);
+  const {width:w, height:h} = canvas;
   const scale = (crop.fit === 'cover' ? Math.max(w / normalized.width, h / normalized.height) : Math.min(w / normalized.width, h / normalized.height)) * crop.zoom;
   const rw = Math.round(normalized.width * scale), rh = Math.round(normalized.height * scale);
   // Resize extreme panoramas without allocating the entire scaled panorama: libvips
@@ -44,12 +45,14 @@ async function main() {
   const visible = await sharp(normalized.bytes, {limitInputPixels: ARTWORK_LIMITS.pixels}).resize(rw,rh)
     .extract({left: Math.max(0,-ox), top: Math.max(0,-oy), width: Math.min(w,rw), height: Math.min(h,rh)}).png().toBuffer();
   const overlays: OverlayOptions[] = [{input: visible, left: Math.max(0,ox), top: Math.max(0,oy)}];
-  if (crop.lettering.text) overlays.push({input: Buffer.from(renderLetteringSvg(layoutTreatment(crop.lettering.text,crop.lettering.treatment))), left: 0, top: 0});
+  if (crop.lettering.text) overlays.push({input: Buffer.from(renderLetteringSvg(layoutTreatment(crop.lettering.text,crop.lettering.treatment,canvas),canvas)), left: 0, top: 0});
   const master = await sharp({create: {width:w, height:h, channels:3, background:'#f4f1eb'}}).composite(overlays).removeAlpha().png().toBuffer();
   if (normalized.bytes.length > ARTWORK_LIMITS.outputBytes || master.length > ARTWORK_LIMITS.outputBytes) throw new WeddingArtworkError('output_too_large', 'Choose a smaller image.', 413);
   await writeFile(job.source, normalized.bytes, {mode: 0o600});
   await writeFile(job.output, master, {mode: 0o600});
-  process.stdout.write(JSON.stringify({width: w,height: h,sourceWidth: normalized.width,sourceHeight: normalized.height,warning: normalized.warning}));
+  const effectivePpi = Math.round(300 / scale);
+  const warning = effectivePpi < 200 ? `This crop has about ${effectivePpi} pixels per inch. The printed image may look soft. Use a larger image or zoom out for more detail.` : undefined;
+  process.stdout.write(JSON.stringify({width: w,height: h,sourceWidth: normalized.width,sourceHeight: normalized.height,warning}));
 }
 main().catch(error => {
   const allowed = typeof error?.code === 'string' && typeof error?.status === 'number';

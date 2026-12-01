@@ -36,8 +36,8 @@ export function WeddingEntry() {
       aria-label="Thank-you projects"
       className="border-b border-stone-200 bg-[#f4f2e9] px-4 py-2 text-center text-sm text-stone-700"
     >
-      Sending wedding thank-yous?{" "}
-      <WeddingLink className="ml-1 font-semibold text-emerald-900 underline underline-offset-4" />
+      Sending more than one card?{" "}
+      <WeddingLink className="ml-1 font-semibold text-emerald-900 underline underline-offset-4">Choose a card studio</WeddingLink>
     </nav>
   );
 }

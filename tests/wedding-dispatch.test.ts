@@ -285,6 +285,7 @@ async function main() {
       cover: withUploadCover
         ? {
             kind: "upload",
+            orientation: "landscape",
             id: "art_cover_1",
             url: "/api/wedding/artwork?id=art_cover_1",
             hash: coverSha,
@@ -529,6 +530,7 @@ async function main() {
 
       const heldBatch = (await weddingBatchRef(batchId).get()).data()!;
       assert.equal(heldBatch.dispatchStatus, "awaiting_release");
+      assert.equal(heldBatch.coverOrientation,"landscape");
 
       // Dispatch pass does not touch awaiting_release batch
       const preRelease = await runWeddingDispatchPass({ targetBatchId: batchId });
@@ -551,6 +553,7 @@ async function main() {
           prepareCard: async (p) => {
             assert.ok(p.rawCoverBytes, "Must pass rawCoverBytes for private uploaded cover");
             assert.equal(p.rawCoverBytes.sha256, coverSha);
+            assert.equal(p.orientation,"landscape");
             return { success: true, cardId: "hw_private_card_1", environment: "live" };
           },
           submitOrder: async () => ({ success: true, order_id: `hw_priv_${randomUUID().slice(0, 6)}` }),

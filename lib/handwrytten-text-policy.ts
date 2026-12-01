@@ -292,9 +292,28 @@ function wrapTextForCard(normalizedText: string, metric: HandwryttenFontMetric):
   return lines;
 }
 
-/** Analyze 2D physical card fit and pen compatibility for an A2 folded portrait card (dimension_id: 4). */
-export function analyzeHandwryttenFit(text: string, fontId?: string): HandwryttenFitResult {
-  const metric = resolveHandwryttenFontMetric(fontId);
+export type FoldedOrientation = 'portrait' | 'landscape';
+
+/** Both A2 dashboard proofs expose a 0.30-inch margin on every writing edge.
+ * Scale the existing conservative wrap estimate to the usable panel. The
+ * supplier's live composition preview is the reference for an individual note. */
+function writingMetric(fontId: string | undefined, orientation: FoldedOrientation): HandwryttenFontMetric {
+  const portrait = resolveHandwryttenFontMetric(fontId);
+  if (orientation === 'portrait') return portrait;
+  const shortSide = 4.25 - 2 * 0.30;
+  const longSide = 5.50 - 2 * 0.30;
+  const maxLines = Math.floor(portrait.maxLines * shortSide / longSide);
+  return {
+    ...portrait,
+    charsPerLine: Math.floor(portrait.charsPerLine * longSide / shortSide),
+    maxLines,
+    softLineLimit: Math.min(maxLines - 1, Math.floor(portrait.softLineLimit * shortSide / longSide)),
+    maxExplicitBreaks: Math.min(portrait.maxExplicitBreaks, maxLines - 1),
+  };
+}
+
+export function analyzeHandwryttenFit(text: string, fontId?: string, orientation: FoldedOrientation = 'portrait'): HandwryttenFitResult {
+  const metric = writingMetric(fontId, orientation);
   const sanitized = sanitizeHandwryttenText(text);
   const normalizedText = sanitized.text;
   const charCount = normalizedText.length;

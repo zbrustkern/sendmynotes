@@ -8,7 +8,7 @@ import {
   useElements,
 } from "@stripe/react-stripe-js";
 import { useAuth } from "@/context/AuthContext";
-import { quoteWeddingBatch, WEDDING_PRICE_BANDS } from "@/lib/wedding-pricing";
+import { classifyPlanSelection, quoteWeddingBatch, WEDDING_PRICE_VERSION, WEDDING_PRICE_BANDS } from "@/lib/wedding-pricing";
 import { weddingAddressReady } from "@/lib/wedding/domain";
 import {
   fireWeddingBrowserPurchase,
@@ -24,15 +24,19 @@ import {
   pluralize,
   postWedding,
   safePreview,
+  scopedStudioImage,
   type Person,
   type Project,
   type PanelProps,
 } from "./client";
+import {CardFaces} from "./CardFaces";
+import type {FoldedOrientation} from "@/lib/handwrytten-text-policy";
 import { handFont } from "./CardPanel";
 
 type Quote = {
   id: string;
   count: number;
+  pricingVersion?: string;
   previouslyPurchased: number;
   promotion?: {
     savingsCents: number;
@@ -62,12 +66,15 @@ export function Rates({
   selected = 0,
   purchased = 0,
   international = 0,
+  plannedUnitCents,
 }: {
   selected?: number;
   purchased?: number;
   international?: number;
+  plannedUnitCents?: number;
 }) {
-  const estimate = quoteWeddingBatch(selected, purchased);
+  const estimate = quoteWeddingBatch(selected, purchased, plannedUnitCents);
+  const nextBand = plannedUnitCents === undefined && selected > 0 ? WEDDING_PRICE_BANDS.find(b => b.first > selected && b.first - selected <= 2) : null;
   return (
     <>
       <div className="wed-table-wrap">
@@ -77,18 +84,14 @@ export function Rates({
           </caption>
           <thead>
             <tr>
-              <th>Project cards</th>
+              <th>Envelopes in selection or plan</th>
               <th>Each</th>
               <th>This selection</th>
             </tr>
           </thead>
           <tbody>
             {WEDDING_PRICE_BANDS.map((b) => {
-              const l = estimate.lines.find(
-                (line) =>
-                  line.first >= b.first &&
-                  (b.last === null || line.first <= b.last),
-              );
+              const l = estimate.lines.find(line => line.unitCents === b.unitCents);
               return (
                 <tr key={b.first}>
                   <th>{b.last ? b.first + "–" + b.last : b.first + "+"}</th>
@@ -104,8 +107,9 @@ export function Rates({
       </div>
       <p>
         Domestic mailing included. International mailing adds $5.00 per
-        envelope. Your next batch picks up where you left off.
+        envelope. One base rate applies to every card in this selection.
       </p>
+      {nextBand && <p>{nextBand.first} envelopes cost {dollars(nextBand.first * nextBand.unitCents)} at {dollars(nextBand.unitCents)} each before international mailing.</p>}
       {selected > 0 && (
         <p>
           <strong className="wed-price">
@@ -147,7 +151,7 @@ function PayForm({
           const { error } = await stripe.confirmPayment({
             elements,
             confirmParams: {
-              return_url: location.origin + "/thank-you/wedding?return=payment",
+              return_url: location.origin + location.pathname + "?return=payment",
             },
             redirect: "if_required",
           });
@@ -185,14 +189,17 @@ function envelopeBadge(
   stagingReviewOnly: boolean,
 ): { label: string; tone: string } {
   if (r.paidBatchId) {
-    if ((r as Person & { refundStatus?: string }).refundStatus === "refunded") {
+    if (r.refundStatus === "refunded") {
       return { label: "Refunded", tone: "wed-pill wed-pill-neutral" };
     }
+    if (r.dispatchStatus === "mailed") return { label: "Mailed", tone: "wed-pill wed-pill-ready" };
+    if (r.dispatchStatus === "accepted") return { label: "In production", tone: "wed-pill wed-pill-ready" };
     return {
-      label: stagingReviewOnly ? "Ordered (test)" : "Ordered",
+      label: stagingReviewOnly ? "Paid (test)" : "Paid",
       tone: "wed-pill wed-pill-ready",
     };
   }
+  if (r.excluded) return {label:"Skipped",tone:"wed-pill wed-pill-neutral"};
   if (isReady(p, r)) {
     return { label: "Ready", tone: "wed-pill wed-pill-ready" };
   }
@@ -209,12 +216,23 @@ export function ReviewPanel({
   signIn,
   purchasingOpen,
   stagingReviewOnly = false,
-}: PanelProps & { purchasingOpen: boolean; stagingReviewOnly?: boolean }) {
+  fixRow,
+}: PanelProps & { purchasingOpen: boolean; stagingReviewOnly?: boolean; fixRow: (row: Person) => void }) {
   const { user } = useAuth();
   const ready = households.filter((r) => isReady(p, r));
   const waitingCount = households.filter(
-    (r) => !r.paidBatchId && !isReady(p, r),
+    (r) => !r.paidBatchId && !r.excluded && !isReady(p, r),
   ).length;
+  const [statusFilter, setStatusFilter] = useState("all");
+  const filteredRows = households.filter(r=>{
+    if(statusFilter==="ready") return isReady(p,r);
+    if(statusFilter==="mailed") return Boolean(r.paidBatchId) && r.dispatchStatus === "mailed" && !r.refundStatus;
+    if(statusFilter==="held") return !r.paidBatchId && !r.excluded && !isReady(p,r);
+    if(statusFilter==="paid") return Boolean(r.paidBatchId) && r.refundStatus!=="refunded";
+    if(statusFilter==="refunded") return r.refundStatus==="refunded";
+    if(statusFilter==="skipped") return r.excluded && !r.paidBatchId;
+    return true;
+  });
   const [selection, setSelection] = useState<Set<string>>(
       () => new Set(ready.slice(0, 100).map((r) => r.id)),
     ),
@@ -237,7 +255,7 @@ export function ReviewPanel({
     (r) => r.address.country !== "US",
   ).length;
   const shown =
-    households.find((r) => r.id === preview) || selected[0] || households[0];
+    filteredRows.find((r) => r.id === preview) || filteredRows.find(r=>selection.has(r.id)) || filteredRows[0];
   const signature = JSON.stringify(selected.map((r) => [r.id, r.revision]));
   const quoteKey = JSON.stringify({
     signature,
@@ -462,10 +480,15 @@ export function ReviewPanel({
     !["held", "paid", "queued", "dispatched", "canceled", "cancelled"].includes(
       batch.status || "",
     );
-  const localEstimate = quoteWeddingBatch(selected.length, p.purchasedCount);
+  const priceBasis = classifyPlanSelection(p.pricePlan, selected);
+  const savedRate = priceBasis === "planned" ? p.pricePlan?.unitCents : undefined;
+  const activePlan = p.pricePlan && p.pricePlan.expiresAt > Date.now() ? p.pricePlan : null;
+  const reserved = activePlan ? p.activePricePlanCount ?? 0 : 0;
+  const localEstimate = quoteWeddingBatch(selected.length, p.purchasedCount, savedRate);
   const summaryTotalCents =
     batch?.quote?.totalCents ??
     localEstimate.subtotalCents + internationalSelected * 500;
+  const totalLabel = priceBasis === "mixed" && !batch?.batchId ? "Choose one group" : dollars(summaryTotalCents);
   const settledCount =
     batch?.quote?.count ?? batch?.count ?? selected.length;
 
@@ -475,28 +498,16 @@ export function ReviewPanel({
         <section className="wed-panel">
           <h2>Choose your envelopes</h2>
           <p>
-            {ready.length} ready · {waitingCount} waiting (needs address or
-            note) · {p.purchasedCount} ordered.
+            {ready.length} ready · {waitingCount} held for a note or address · {households.filter(r=>r.paidBatchId && r.refundStatus !== "refunded").length} paid.
           </p>
-          {waitingCount > 0 && (
-            <div className="wed-notice">
-              <strong>
-                Send what&apos;s ready now — keep your volume rate for the rest.
-              </strong>
-              <p>
-                Mail your {ready.length} ready cards today; when remaining
-                addresses arrive, your next batch continues right where your
-                volume tier left off.
-              </p>
-            </div>
-          )}
-          {ready.length > 100 && (
-            <p className="wed-notice">
-              You have {ready.length} ready cards! Each batch sends up to 100 —
-              send your first 100 now, and the rest automatically start at
-              $6.50/card.
-            </p>
-          )}
+          <details><summary>Project reference</summary><p>{p.id}</p></details>
+          {activePlan && <div className="wed-notice">
+            <strong>Your price for {Object.keys(activePlan.recipients).length} planned envelopes · {dollars(activePlan.unitCents)} each</strong>
+            <p>{activePlan.spentIds.length} purchased · {reserved} reserved · {Object.keys(activePlan.recipients).length - activePlan.spentIds.length - reserved} available through {new Date(activePlan.expiresAt).toLocaleDateString()}.</p>
+          </div>}
+          {waitingCount > 0 && <p>Cards waiting for a note or address stay in your project. Pay when you choose them.</p>}
+          {ready.length > 100 && <p>Choose up to 100 envelopes in each checkout.</p>}
+          {priceBasis === "mixed" && <p role="alert">Select saved-price cards separately from extra recipients, or have your project plan extended.</p>}
           <div className="wed-actions">
             <button
               disabled={frozen || busy}
@@ -517,8 +528,20 @@ export function ReviewPanel({
               Clear selection
             </button>
           </div>
+          <label>Show envelopes
+            <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>
+              <option value="all">All envelopes ({households.length})</option>
+              <option value="ready">Ready ({ready.length})</option>
+              <option value="held">Held ({waitingCount})</option>
+              <option value="paid">Paid ({households.filter(r=>r.paidBatchId && r.refundStatus !== "refunded").length})</option>
+              {households.some(r=>r.dispatchStatus==="mailed" && !r.refundStatus) && <option value="mailed">Mailed</option>}
+              {households.some(r=>r.refundStatus==="refunded") && <option value="refunded">Refunded</option>}
+              {households.some(r=>r.excluded && !r.paidBatchId) && <option value="skipped">Skipped</option>}
+            </select>
+          </label>
+          {!filteredRows.length && <p>No envelopes in this view.</p>}
           <ul className="wed-list wed-scroll">
-            {households.map((r) => {
+            {filteredRows.map((r) => {
               const badge = envelopeBadge(r, p, stagingReviewOnly);
               return (
                 <li key={r.id}>
@@ -543,6 +566,14 @@ export function ReviewPanel({
                     <span>{r.envelopeName}</span>
                     <span className={badge.tone}>{badge.label}</span>
                   </label>
+                  {r.dispatchStatus === "mailed" && r.paidBatchId && !r.refundStatus && (r.mailedAt || r.trackingNumber) && (
+                    <small className="wed-meta">
+                      {r.mailedAt ? "Mailing confirmed " + new Date(r.mailedAt).toLocaleDateString() : "Mailing confirmed"}
+                      {r.trackingNumber ? " · Tracking " + r.trackingNumber : ""}
+                    </small>
+                  )}
+                  {!frozen && !r.excluded && !r.paidBatchId && !isReady(p,r) &&
+                    <button onClick={()=>fixRow(r)}>{weddingAddressReady(r) ? "Review note" : "Edit address"}</button>}
                   <button onClick={() => setPreview(r.id)}>
                     Preview card &amp; envelope
                   </button>
@@ -556,11 +587,12 @@ export function ReviewPanel({
           <h2>Your total</h2>
           <details className="wed-mobile-collapse" open>
             <summary>Pricing breakdown</summary>
-            <Rates
+            {priceBasis !== "mixed" && <Rates
+              plannedUnitCents={savedRate}
               selected={selected.length}
               purchased={p.purchasedCount}
               international={internationalSelected}
-            />
+            />}
           </details>
           <p className="wed-meta">
             {stagingReviewOnly
@@ -623,25 +655,15 @@ export function ReviewPanel({
                   ? "Test order received"
                   : "Order confirmed"
                 : "Batch total"}{" "}
-              · <span className="wed-price">{dollars(summaryTotalCents)}</span>
+              · <span className="wed-price">{totalLabel}</span>
             </h3>
             {batch?.quote ? (
               <>
                 <p>
                   {pluralize(batch.quote.count, "card")} ·{" "}
-                  <span className="wed-price">
-                    {dollars(batch.quote.baseCents)}
-                  </span>{" "}
-                  (domestic USPS First-Class stamps &amp; tax included · avg{" "}
-                  <span className="wed-price">
-                    {dollars(
-                      Math.round(
-                        batch.quote.totalCents /
-                          Math.max(1, batch.quote.count),
-                      ),
-                    )}
-                  </span>
-                  /card)
+                  {batch.quote.pricingVersion === WEDDING_PRICE_VERSION ?
+                    <><span className="wed-price">{dollars(batch.quote.baseCents / batch.quote.count)}</span> per card · </> : null}
+                  <span className="wed-price">{dollars(batch.quote.baseCents)}</span> before offers and international mailing.
                   {batch.quote.mailingCents > 0 && (
                     <>
                       {" "}
@@ -671,7 +693,7 @@ export function ReviewPanel({
               <p className="wed-meta">
                 {selected.length === 0
                   ? "Select ready cards on the left to calculate your batch total."
-                  : quoting
+                  : priceBasis === "mixed" ? "Choose either saved-price cards or extra recipients." : quoting
                     ? "Calculating exact batch total…"
                     : `${pluralize(selected.length, "card")} selected · estimated ${dollars(summaryTotalCents)}.`}
               </p>
@@ -708,7 +730,7 @@ export function ReviewPanel({
                   type="button"
                   disabled={
                     busy ||
-                    !selected.length ||
+                    priceBasis === "mixed" || !selected.length ||
                     !(actor.role === "owner" || actor.canPay)
                   }
                   className="wed-primary"
@@ -716,7 +738,7 @@ export function ReviewPanel({
                 >
                   {busy
                     ? "Preparing payment…"
-                    : stagingReviewOnly
+                    : priceBasis === "mixed" ? "Choose one price group" : stagingReviewOnly
                       ? `Continue to test checkout — ${dollars(summaryTotalCents)}`
                       : `Continue to secure checkout — ${dollars(summaryTotalCents)}`}
                 </button>
@@ -759,8 +781,8 @@ export function ReviewPanel({
               <div className="wed-notice">
                 <strong>
                   {stagingReviewOnly
-                    ? `Test order received! ${pluralize(settledCount, "wedding thank-you card")} queued in staging.`
-                    : `You did it! ${pluralize(settledCount, "wedding thank-you card")} ${settledCount === 1 ? "is" : "are"} headed to the pens.`}
+                    ? `Test order received! ${pluralize(settledCount, "card")} queued in staging.`
+                    : `You did it! ${pluralize(settledCount, "card")} ${settledCount === 1 ? "is" : "are"} headed to the pens.`}
                 </strong>
                 <ol className="wed-timeline">
                   <li>Email receipt &amp; private tracker link sent</li>
@@ -771,8 +793,7 @@ export function ReviewPanel({
                   <li>Estimated 2–7 business days USPS domestic transit</li>
                 </ol>
                 <p>
-                  Any remaining envelopes stay saved in your project at your
-                  unlocked volume tier.
+                  Your remaining envelopes stay in this project. Review their price when you are ready to send.
                 </p>
               </div>
             )}
@@ -821,7 +842,7 @@ export function ReviewPanel({
         <div className="wed-sticky-summary" aria-label="Selected batch summary">
           <div>
             <strong>{pluralize(selected.length, "card")}</strong>
-            <span className="wed-price"> · {dollars(summaryTotalCents)}</span>
+            <span className="wed-price"> · {totalLabel}</span>
           </div>
           <a href="#wed-review-total" className="wed-primary">
             {batch?.clientSecret ? "Finish payment" : "Continue to checkout"}
@@ -848,7 +869,8 @@ type SavedCard = {
       country: string;
     };
   };
-  cover: { url: string };
+  returnAddress?: SavedCard["recipient"]["address"];
+  cover: { url: string; orientation?: FoldedOrientation };
 };
 
 function CardInspection({ row, project }: { row: Person; project: Project }) {
@@ -884,7 +906,7 @@ function CardInspection({ row, project }: { row: Person; project: Project }) {
         .filter(Boolean)
         .join("\n")
     : formatAddress(row);
-  const ret = project.returnAddress;
+  const ret = card?.returnAddress ? {...card.returnAddress,address1:card.returnAddress.street1,address2:card.returnAddress.street2} : project.returnAddress;
   const returnName = [ret?.firstName, ret?.lastName].filter(Boolean).join(" ");
   const returnAddressText = [
     returnName || "Your return address",
@@ -897,7 +919,7 @@ function CardInspection({ row, project }: { row: Person; project: Project }) {
   const url = card?.cover.url;
   const src =
     url && url.startsWith("/api/wedding/") && !url.includes("//")
-      ? url
+      ? scopedStudioImage(url)
       : safePreview(url || project.cover.url);
   const fontFamily = handFont(card?.handwriting || project.handwriting);
 
@@ -913,13 +935,9 @@ function CardInspection({ row, project }: { row: Person; project: Project }) {
         <p role="status">Loading the purchased card…</p>
       ) : (
         <>
-          <img className="wed-front" src={src} alt="Selected card front" />
-          <pre
-            className="wed-letter wed-letter-preview"
-            style={{ fontFamily }}
-          >
-            {card?.note ?? noteFor(project, row)}
-          </pre>
+          <CardFaces orientation={(card ? card.cover.orientation : project.cover.orientation) || "portrait"}
+            front={src} note={card?.note ?? noteFor(project,row)}
+            font={card?.handwriting || project.handwriting} caption={card?"Purchased card front":"Selected card front"}/>
           <div
             className="wed-envelope-proof"
             aria-label="Illustrative white envelope proof"

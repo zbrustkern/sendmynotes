@@ -54,15 +54,14 @@ export default function AddressRequestPage() {
         <h1>
           {sent
             ? "Address received"
-            : "Where should we send your thank-you card?"}
+            : "Where should we send your card?"}
         </h1>
         {sent ? (
-          <p>Thank you! We&apos;ve shared your address with the couple.</p>
+          <p>Thank you! We&apos;ve shared your address with the sender.</p>
         ) : ready ? (
           <form onSubmit={submit}>
             <p>
-              Share your mailing address below so the couple can send your
-              wedding thank-you card.
+              Share your mailing address below so the sender can mail your card.
             </p>
             <AddressFields value={address} onChange={setAddress} />
             <button

@@ -1,8 +1,8 @@
 import type {NextRequest} from 'next/server';
-import {artworkId, WeddingArtworkError} from './artwork-policy';
+import {artworkId, WeddingArtworkError, type ArtworkOrientation} from './artwork-policy';
 import {artworkSha} from './artwork-storage';
 import {storeWeddingGeneratedArtwork, type WeddingArtworkSelection} from './artwork';
-type Context={signal:AbortSignal;authorize:()=>Promise<void>};
+type Context={orientation?:ArtworkOrientation;signal:AbortSignal;authorize:()=>Promise<void>};
 type StudioBoundary={
   actor:(req:Request)=>Promise<{uid:string}>;
   grant:(uid:string)=>Promise<unknown>;

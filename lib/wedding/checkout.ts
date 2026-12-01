@@ -12,6 +12,7 @@ import {
 import { resolvePaymentMode } from "../payment-mode";
 import { getStripeClient } from "../stripe";
 import { recordPaymentCaptureFact } from "../financial-ledger";
+import { classifyPlanSelection } from "../wedding-pricing";
 import { analyzeHandwryttenFit } from "../handwrytten-text-policy";
 import {
   resolveWeddingNote,
@@ -102,6 +103,7 @@ type Batch = {
   refundedCents: number;
   refundReservedCents: number;
   dueAt?: number | null;
+  coverOrientation?: "portrait" | "landscape";
   artPin?: { id: string; sha256: string; storageKey: string } | null;
   paymentMode?: "live" | "stripe_test";
   storageEnv?: "staging" | "production";
@@ -344,7 +346,7 @@ function freezeCard(
       "A selected card changed or needs review. Refresh the selection.",
     );
   const note = resolveWeddingNote(project, row);
-  const fit = analyzeHandwryttenFit(note, project.handwriting);
+  const fit = analyzeHandwryttenFit(note, project.handwriting, project.cover.orientation);
   if (!fit.normalizedText.trim() || !fit.fits)
     throw new WeddingCheckoutError(
       fit.issues[0] || "Review the complete note before paying.",
@@ -467,10 +469,19 @@ export async function quoteWeddingSelection(
         contentHash: digest(card),
       };
     });
+    const rows = docs.map(doc => ({...doc.data(), id: doc.id}) as WeddingHousehold);
+    const rateBasis = classifyPlanSelection(project.pricePlan, rows);
+    if (rateBasis === "mixed")
+      throw new WeddingCheckoutError("Select saved-price cards separately from extra recipients, or have your project plan extended.");
+    const savedPlan = rateBasis === "planned" ? project.pricePlan : undefined;
+    if (savedPlan && promotionCode)
+      throw new WeddingCheckoutError("These cards already have a saved project price. Remove the extra offer before checkout.");
     const baseQuote = priceWeddingSelection(
       actor.projectId,
       project.purchasedCount || 0,
       lines,
+      undefined,
+      savedPlan,
     );
     const promoted = promotionCode
       ? await prepareWeddingPromotion(tx, actor, baseQuote, promotionCode)
@@ -494,6 +505,7 @@ export async function quoteWeddingSelection(
     const attribution = sanitizeWeddingAttribution(
       options?.attribution ?? (project as { attribution?: unknown }).attribution,
     );
+    const expiresAt = Math.min(now + HOUR, savedPlan?.expiresAt ?? Infinity);
     const batch: Batch = {
       id: batchId,
       projectId: actor.projectId,
@@ -501,7 +513,7 @@ export async function quoteWeddingSelection(
       status: "preparing",
       quote,
       createdAt: now,
-      expiresAt: now + HOUR,
+      expiresAt,
       preparedCount: 0,
       completedCount: 0,
       paymentIntentId: null,
@@ -509,9 +521,10 @@ export async function quoteWeddingSelection(
       capturedCents: 0,
       refundedCents: 0,
       refundReservedCents: 0,
-      dueAt: now + HOUR,
+      dueAt: expiresAt,
       paymentMode: runtime!.paymentMode,
       storageEnv: runtime!.storageEnv,
+      coverOrientation: project.cover.orientation || "portrait",
       dispatchMode: configuredDispatchMode(),
       ...(buyerEmail ? { buyerEmail } : {}),
       ...(attribution ? { attribution } : {}),
@@ -524,6 +537,7 @@ export async function quoteWeddingSelection(
     tx.update(ref, {
       activeBatchId: batchId,
       activeHouseholdIds: selection.map((s) => s.id),
+      activePricePlanCount: savedPlan ? selection.length : 0,
       checkoutActorId: actor.actorId,
       checkoutRevocationRequestedFor: null,
       paymentReconciliationRequired: false,
@@ -643,7 +657,7 @@ export async function getPaidWeddingCard(
       ? "/api/wedding/checkout?art=" + encodeURIComponent(batchId)
       : cover.url;
     return {
-      card: { ...card, cover: { kind: cover.kind, id: cover.id, url } },
+      card: { ...card, cover: { kind: cover.kind, id: cover.id, orientation: cover.orientation || "portrait", url } },
       line: child.line,
       refundStatus: child.refundStatus,
     };
@@ -682,6 +696,7 @@ export async function readPaidWeddingCover(actor: Payer, batchId: string) {
 const clearLock = {
   activeBatchId: null,
   activeHouseholdIds: [],
+  activePricePlanCount: 0,
   checkoutActorId: null,
   checkoutRevocationRequestedFor: null,
   paymentReconciliationRequired: false,
@@ -917,10 +932,16 @@ export async function settleWeddingIntent(pi: Stripe.PaymentIntent) {
         );
       paidHouseholds[l.householdId] = id;
     }
+    const savedPlan = p.pricePlan;
+    if (b.quote.savedPlan && (!savedPlan || savedPlan.revision !== b.quote.savedPlan.revision ||
+        savedPlan.unitCents !== b.quote.savedPlan.unitCents || b.quote.lines.some(line =>
+          !Object.hasOwn(savedPlan.recipients, line.householdId) || savedPlan.spentIds.includes(line.householdId))))
+      throw new WeddingCheckoutError("Hold this project rate for reconciliation.");
     await finalizeWeddingPromotion(tx, b, "consume", pi.id);
     tx.update(ref, {
       ...clearLock,
       purchasedCount: b.quote.previouslyPurchased + b.quote.count,
+      ...(b.quote.savedPlan && savedPlan ? {pricePlan: {...savedPlan, spentIds: [...savedPlan.spentIds, ...b.quote.lines.map(l => l.householdId)]}} : {}),
       paidHouseholds,
     });
     const settledAt = Date.now();

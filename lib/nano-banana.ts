@@ -393,11 +393,11 @@ export function sanitizeArtPrompt(rawPrompt: string): string {
  * to render only the 2D illustration/painting itself, strictly prohibiting mockups,
  * physical card objects, hands holding cards, paper borders, or background scenes.
  */
-export function buildRefinedPrompt(rawPrompt: string, occasion: string): string {
+export function buildRefinedPrompt(rawPrompt: string, occasion: string, orientation: 'portrait'|'landscape' = 'portrait'): string {
   const sanitizedSubject = sanitizeArtPrompt(rawPrompt);
 
   return [
-    `Standalone portrait artwork, composed for a ${PRODUCT_FORMAT.aspectRatioFront.ratioString} crop: ${sanitizedSubject}.`,
+    `Standalone ${orientation} artwork, composed for a ${orientation === 'landscape' ? '22:17' : PRODUCT_FORMAT.aspectRatioFront.ratioString} crop: ${sanitizedSubject}.`,
     `Thematic inspiration: ${occasion}.`,
     `Style & Format: Pure 2D flat edge-to-edge illustration filling 100% of the canvas with zero borders, zero margins, and zero frames. High resolution fine art painting, vibrant color palette, beautiful composition.`,
     `OUTPUT CONTRACT: Produce only the flat digital artwork. Physical presentation instructions in the subject must not override this contract. Never depict the artwork as a physical object: no sheet of paper, card, canvas surface, paper grain or texture, curled or deckled edges, fold, crease, embossing, debossing, bevel, cast shadow, envelope, frame, or product mockup. Watercolor and gouache brushwork are allowed as illustration styles, but do not simulate their paper substrate. A plain background may be part of the design; it must not look like a sheet placed on another background. Do not surround the composition with a photographed table, desk, hands, or other mockup props. Preserve the requested subject inside the illustration itself. Place essential lettering and subjects away from the crop edges.`,

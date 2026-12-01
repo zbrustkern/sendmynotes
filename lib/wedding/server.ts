@@ -1,3 +1,4 @@
+import {studioProfileId, studioProfileFromPath, type StudioProfileId} from './profiles';
 import * as admin from 'firebase-admin';
 import { randomBytes } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
@@ -54,20 +55,28 @@ export function assertWeddingRuntime(req?: Request): void {
   if (process.env.NODE_ENV !== 'production') return;
   const founderCohort = isWeddingFounderCohortRequest(req);
   if ((process.env.WEDDING_PROJECTS_ENABLED !== 'true' && !founderCohort) || isFirestoreMock) {
-    throw new WeddingError('wedding_disabled','Wedding projects are unavailable in this environment.',503);
+    throw new WeddingError('wedding_disabled','Card projects are unavailable in this environment.',503);
   }
   let configuredProject: string|undefined;
   try {configuredProject = JSON.parse(process.env.FIREBASE_CONFIG || '{}').projectId;} catch { /* fail closed */ }
   const project = (process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || configuredProject || '').toLowerCase();
   const isStagingProject = project.includes('staging') || (process.env.K_SERVICE || '').toLowerCase().includes('staging');
   if (isStagingProject && process.env.STAGING_REVIEW_ONLY !== 'true') {
-    throw new WeddingError('wedding_disabled','Wedding projects are unavailable in this environment.',503);
+    throw new WeddingError('wedding_disabled','Card projects are unavailable in this environment.',503);
   }
 }
 export function assertWeddingOrigin(req: Request): void {
   if (!isSameOrigin(req as NextRequest)) throw new WeddingError('origin_forbidden','Request origin is not allowed.',403);
 }
-export function weddingCookie(req: Request,name = WEDDING_COOKIE): string|null {
+export function requestStudio(req:Request) {
+  const explicit=req.headers.get('x-smn-studio') || new URL(req.url).searchParams.get('studio');
+  if (explicit) return studioProfileId(explicit);
+  try {const ref=new URL(req.headers.get('referer')||'');if(ref.origin===new URL(req.url).origin)return studioProfileFromPath(ref.pathname);} catch {}
+  return 'wedding';
+}
+export function studioCookieName(id:StudioProfileId) {return id==='wedding'?WEDDING_COOKIE:'smn_'+id+'_session';}
+export function studioSessionCookie(req:Request) {return studioCookieName(requestStudio(req));}
+export function weddingCookie(req: Request,name = studioSessionCookie(req)): string|null {
   const values = (req.headers.get('cookie') || '').split(';').map(v=>v.trim()).filter(v=>v.startsWith(`${name}=`));
   if (values.length !== 1) return null;
   const token = values[0].slice(name.length+1);

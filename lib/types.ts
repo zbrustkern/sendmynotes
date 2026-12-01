@@ -264,6 +264,7 @@ export interface HandwryttenAddress {
 }
 
 export interface HandwryttenOrderParams {
+  orientation?: "portrait" | "landscape";
   /** Only a server-resolved, immutable order reference may populate this field. */
   uploadMaster?: UploadOrderMaster;
   orderId?: string; // Internal order ID for idempotency & deduplication

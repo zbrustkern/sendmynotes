@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process';
 import {mkdtemp, writeFile, readFile, rm, stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {ARTWORK_LIMITS, ArtworkComposition, WeddingArtworkError} from './artwork-policy';
+import {ARTWORK_LIMITS, artworkDimensions, ArtworkComposition, WeddingArtworkError} from './artwork-policy';
 
 let activeWorkers = 0;
 async function residentBytes(pid: number): Promise<number> {
@@ -54,7 +54,8 @@ export async function processWeddingArtwork(bytes: Buffer, mime: string, composi
         try {
           const data=JSON.parse(reply);
           if (data.error) return reject(new WeddingArtworkError(data.code,data.error,data.status));
-          if (code!==0 || data.width!==ARTWORK_LIMITS.width || data.height!==ARTWORK_LIMITS.height) throw new Error();
+          const expected = artworkDimensions(composition.orientation);
+          if (code!==0 || data.width!==expected.width || data.height!==expected.height) throw new Error();
           resolve(data);
         } catch { reject(new WeddingArtworkError('processing_failed','Image processing failed. Retry or replace the file.',503)); }
       });

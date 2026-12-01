@@ -129,14 +129,14 @@ async function main() {
 
     const wedding = await request({
       action: "draft-save", name: "Synthetic wedding", distribution: "private", budgetCents: 5000,
-      policy: { ...v2Policy, workflow: "wedding", scheduleVersion: "wedding-graduated-pilot-v1", countryCodes: ["US", "CA"],
+      policy: { ...v2Policy, workflow: "wedding", scheduleVersion: "project-flat-volume-v1", countryCodes: ["US", "CA"],
         match: "matching", audience: "project", projectId: "synthetic-project", minimumQuantity: 1,
         maxDiscountCentsPerOrder: undefined, maxUnitsPerProject: 25, benefit: { type: "fixed_unit", amountCents: 100 } },
     });
     assert.equal(wedding.status, 200, JSON.stringify(wedding.data));
     const weddingId = wedding.data.campaign.id;
     const weddingPreview = await request({ action: "draft-preview", campaignId: weddingId, revision: 1, scenario: { countryCode: "US", count: 50 } });
-    assert.equal(weddingPreview.data.previews.custom.netCents, 35250);
+    assert.equal(weddingPreview.data.previews.custom.netCents, 32500);
     assert.equal(weddingPreview.data.weddingCheckoutAvailable, false);
     const publishWedding = () => request({ action: "draft-publish", campaignId: weddingId, revision: 1, previewToken: weddingPreview.data.previewToken, reason: "Synthetic availability check" });
     assert.equal((await publishWedding()).status, 409);

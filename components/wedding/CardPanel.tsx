@@ -1,8 +1,13 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type {ArtworkComposition} from "@/lib/wedding/artwork-policy";
+import type {FoldedOrientation} from "@/lib/handwrytten-text-policy";
+import {CardFaces,cardFormats} from "./CardFaces";
+import {studioProfile} from '@/lib/wedding/profiles';
 import { useAuth } from "@/context/AuthContext";
 import { useUploadStudioAccess } from "@/lib/upload/useUploadStudioAccess";
 import {
+  LEGACY_WEDDING_FONTS,
   WEDDING_BRIDAL_FONTS,
   WEDDING_DEFAULT_FONT_ID,
   WEDDING_FONT_CATEGORIES,
@@ -14,6 +19,7 @@ import { SaveStatus, useWeddingDraft } from "./useWeddingDraft";
 import { trackWeddingFunnelEvent } from "@/lib/wedding/attribution-client";
 import {
   blankAddress,
+  noteFor,
   errorMessage,
   pluralize,
   postWedding,
@@ -49,7 +55,7 @@ export const handFont = weddingFontCssFamily;
 const BRIDAL_SAMPLE_NOTE =
   "Dear Aunt Sarah,\n\nThank you so much for celebrating with us and for the lovely linen napkins. We think of you every time we set the table!\n\nWith love,\nClaire & Jordan";
 
-type Asset = { assetId: string; url: string };
+type Asset = { assetId: string; url: string; orientation?: FoldedOrientation; composition?:ArtworkComposition; warning?:string };
 type Meta = {
   provider?: string;
   model?: string;
@@ -68,13 +74,22 @@ export function CardPanel({
   registerFlush,
 }: { registerFlush: (cb: () => Promise<boolean>) => () => void } & PanelProps) {
   const p = state.project;
+  const latest = useRef(p);
+  latest.current = p;
+  const savedFormat = p.cover.orientation || "portrait";
+  const savedCrop = p.cover.composition;
+  const [orientation,setOrientation] = useState<FoldedOrientation>(savedFormat);
+  useEffect(()=>setOrientation(savedFormat),[savedFormat]);
+  const sampleNote = state.households[0] ? noteFor(p,state.households[0]) : [p.sharedBody,p.signOff].filter(Boolean).join("\n\n");
+  const profile = studioProfile(p.profile);
   const { user, loading: authLoading } = useAuth();
   const studio = useUploadStudioAccess(user, authLoading);
   const [asset, setAsset] = useState<Asset | null>(null),
     [original, setOriginal] = useState<Asset | null>(null),
-    [fit, setFit] = useState("cover"),
+    [fit, setFit] = useState<"cover"|"contain">("contain"),
     [zoom, setZoom] = useState(1),
     [lettering, setLettering] = useState(""),
+    [treatment, setTreatment] = useState<ArtworkComposition["lettering"]["treatment"]>("classic-serif"),
     [x, setX] = useState(0),
     [y, setY] = useState(0),
     [dragging, setDragging] = useState(false);
@@ -116,39 +131,80 @@ export function CardPanel({
     }
   }
 
-  const uploadArtworkFile = (f: File) =>
-    work(async () => {
-      const form = new FormData();
-      form.append("file", f);
-      const a = await weddingRequest<Asset>("artwork", {
-        method: "POST",
-        body: form,
-      });
-      setAsset(a);
-      setOriginal(a);
-      setFit("cover");
-      setZoom(1);
-      setX(0);
-      setY(0);
-      setLettering("");
-      setModified(false);
-    });
+  async function intake(file: File,format: FoldedOrientation,fitMode:"cover"|"contain"="contain"){
+    const form = new FormData();
+    form.append("file",file);
+    const a = await weddingRequest<Asset>(`artwork?orientation=${format}&fit=${fitMode}`,{method:"POST",body:form});
+    return {...a,orientation:format};
+  }
+  function resetControls(crop?:ArtworkComposition){
+    setFit(crop?.fit || "contain");setZoom(crop?.zoom || 1);setX(crop?.x || 0);setY(crop?.y || 0);setLettering(crop?.lettering?.text || "");setTreatment(crop?.lettering?.treatment || "classic-serif");setModified(false);
+  }
+  const uploadArtworkFile = (file:File) => work(async()=>{
+    const a = await intake(file,orientation);
+    setOriginal(a);setAsset(a);resetControls();
+  });
+  async function compose(source:Asset,format:FoldedOrientation){
+    const a = await postWedding<Asset>("artwork",{action:"compose",assetId:source.assetId,orientation:format,
+      fit,zoom:fit==="contain"?1:zoom,x:fit==="contain"?0:x,y:fit==="contain"?0:y,lettering:{text:lettering,treatment}});
+    setAsset({...a,orientation:format});setModified(false);
+  }
+  async function changeFormat(format:FoldedOrientation){
+    if(format===orientation) return;
+    const source = original || (p.cover.kind==="upload"?{assetId:p.cover.id,url:p.cover.url}:null);
+    if(source){
+      if(!original && savedCrop){
+        const next=await postWedding<Asset>("artwork",{action:"compose",assetId:source.assetId,...savedCrop,orientation:format});
+        setAsset({...next,orientation:format});resetControls(savedCrop);
+      } else await compose(source,format);
+      setOriginal(source);
+    } else {
+      const preset=presets.find(item=>item.id===p.cover.id);
+      if(!preset) throw new Error("Upload a card front to change its format.");
+      await preparePreset(preset,format);
+    }
+    setOrientation(format);
+  }
+  async function preparePreset(card:typeof presets[number], format:FoldedOrientation){
+    const proof=await postWedding<Asset>("artwork",{action:"compose",presetId:card.id,orientation:format,fit:"contain",zoom:1,x:0,y:0,lettering:""});
+    const a={...proof,orientation:format};
+    setAsset(a);setOriginal(a);resetControls();
+  }
+  function cancelArtwork(){
+    setAsset(null);setOriginal(null);setOrientation(savedFormat);resetControls(savedCrop);
+  }
+
+  useEffect(()=>{
+    try {
+      const key=`smn-${p.profile || "wedding"}-studio-proof`;
+      const pending = JSON.parse(sessionStorage.getItem(key) || "null");
+      if(!pending || pending.projectId!==p.id) return;
+      sessionStorage.removeItem(key);
+      if(!/^art_[a-f0-9]{64}$/.test(pending.assetId) || pending.url!=="/api/wedding/artwork?id="+pending.assetId) return;
+      const format=pending.orientation==="landscape"?"landscape":"portrait";
+      setAsset(pending);setOriginal(pending);setOrientation(format);resetControls(pending.composition);
+    } catch {}
+  },[p.id,p.profile]);
 
   const openStudio = async () => {
     if (!(await senderDraft.flush())) return;
     const fresh = await weddingRequest<{ project: Project }>("project");
+    sessionStorage.setItem("wed-step-"+fresh.project.id,"0");
     sessionStorage.setItem(
-      "smn-wedding-studio-handoff",
+      `smn-${fresh.project.profile || "wedding"}-studio-handoff`,
       JSON.stringify({
         id: fresh.project.id,
         revision: fresh.project.revision,
+        profile: fresh.project.profile || "wedding",
+        orientation,
       }),
     );
-    location.assign("/create/upload?returnTo=wedding");
+    location.assign(`/create/upload?returnTo=${fresh.project.profile || "wedding"}`);
   };
 
   const saveCover = async (cover: Cover) => {
-    await mutate("saveProject", { revision: p.revision, patch: { cover } });
+    if (!(await senderDraft.flush())) return;
+    await mutate("saveProject", { revision: latest.current.revision, patch: { cover } });
     trackWeddingFunnelEvent("wedding_cover_saved", {
       coverKind: cover.kind,
       presetId: cover.kind === "preset" ? cover.id : undefined,
@@ -176,12 +232,24 @@ export function CardPanel({
     },
   );
   useEffect(
-    () => registerFlush(senderDraft.flush),
-    [registerFlush, senderDraft.flush],
+    () => registerFlush(async()=>{
+      if (asset || busy) {
+        setError(busy ? "Your card is being prepared. Continue when the proof is ready." : "Save this card front or cancel your changes before continuing.");
+        document.getElementById("wed-artwork-proof")?.focus(); return false;
+      }
+      return senderDraft.flush();
+    }),
+    [registerFlush, senderDraft.flush, asset, busy],
   );
 
   const activeFontId = p.handwriting || WEDDING_DEFAULT_FONT_ID;
-  const isBridalFont = WEDDING_BRIDAL_FONTS.some((f) => f.id === activeFontId);
+  const allFonts = [...WEDDING_BRIDAL_FONTS,...Object.values(LEGACY_WEDDING_FONTS)];
+  const suggestions:readonly string[] = profile.suggestedFonts;
+  const fontGroups = p.profile && p.profile !== 'wedding' ? [
+    {label:'Suggested for '+profile.label.toLowerCase(),choices:suggestions.map(id=>allFonts.find(f=>f.id===id)!)},
+    {label:'More handwriting styles',choices:allFonts.filter(f=>!suggestions.includes(f.id))},
+  ] : WEDDING_FONT_CATEGORIES.map(label=>({label,choices:WEDDING_BRIDAL_FONTS.filter(f=>f.category===label)}));
+  const isBridalFont = fontGroups.some(g=>g.choices.some(f=>f.id===activeFontId));
 
   const returnName = [senderDraft.value.firstName, senderDraft.value.lastName]
     .filter(Boolean)
@@ -195,7 +263,7 @@ export function CardPanel({
       senderDraft.value.zip?.trim(),
   );
   const returnPreviewText = [
-    returnName || "Claire & Jordan Miller",
+    returnName || "Your name",
     senderDraft.value.address1?.trim() || "123 Maple Street",
     senderDraft.value.address2?.trim(),
     [
@@ -213,6 +281,15 @@ export function CardPanel({
     <div className="wed-columns">
       <section className="wed-panel">
         <h2>Your card front</h2>
+        <fieldset disabled={busy}><legend>Choose the folded card format</legend>
+          <div className="wed-format-picker" role="group" aria-label="Card orientation">
+            {(Object.keys(cardFormats) as FoldedOrientation[]).map(format=>
+              <button type="button" key={format} aria-pressed={orientation===format} onClick={()=>void work(()=>changeFormat(format))}>
+                <span aria-hidden="true" className={"wed-format-icon "+format}/>
+                <strong>{cardFormats[format].title}</strong><small>{cardFormats[format].size}<br/>{cardFormats[format].fold}</small>
+              </button>)}
+          </div>
+        </fieldset>
         <div
           className={`wed-dropzone${dragging ? " wed-dropzone-active" : ""}`}
           onDragOver={(e) => {
@@ -228,13 +305,13 @@ export function CardPanel({
             if (f) void uploadArtworkFile(f);
           }}
         >
-          <strong>Upload your favorite wedding photo</strong>
+          <strong>{profile.artworkLabel}</strong>
           <p className="wed-meta">
-            Drag &amp; drop a photo here, or click to choose. JPG, PNG, or WebP
+            Choose a finished design or photo. JPG, PNG, or WebP
             up to 15 MB.
           </p>
           <label>
-            Choose wedding photo
+            Choose image
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp"
@@ -250,34 +327,27 @@ export function CardPanel({
 
         {asset && (
           <>
-            <div className="wed-front-stage">
-              <img
-                src={safePreview(asset.url)}
-                alt="Your proposed card front"
-                style={{
-                  objectFit: fit === "contain" ? "contain" : "cover",
-                  transform: `scale(${zoom}) translate(${x * 20}%, ${y * 20}%)`,
-                }}
-              />
-              {lettering.trim() && (
-                <div className="wed-front-lettering">{lettering}</div>
-              )}
+            <div id="wed-artwork-proof" tabIndex={-1}>
+              <CardFaces orientation={asset.orientation || orientation} front={safePreview(asset.url)} note={sampleNote} font={p.handwriting} caption={modified?"Previous proof · update to see your edits":"Prepared card front"}/>
+              {asset.warning && <p className="wed-notice" role="status">{asset.warning}</p>}
+              {modified && <p className="wed-notice" role="status">Your settings have changed. Update the proof to see the finished front.</p>}
             </div>
             <fieldset disabled={busy}>
-              <legend>Crop &amp; personalize your photo</legend>
+              <legend>Fit and lettering</legend>
               <label>
                 Fit
                 <select
                   value={fit}
                   onChange={(e) => {
-                    setFit(e.target.value);
+                    setFit(e.target.value === "cover" ? "cover" : "contain");
                     setModified(true);
                   }}
                 >
-                  <option value="cover">Fill the card</option>
-                  <option value="contain">Show the whole photo</option>
+                  <option value="cover">Fill and crop</option>
+                  <option value="contain">Fit entire image</option>
                 </select>
               </label>
+              {fit==="cover" && <>
               <label>
                 Zoom
                 <input
@@ -315,11 +385,12 @@ export function CardPanel({
                   </label>
                 ))}
               </div>
+              </>}
               <label>
-                Optional names or wedding date
+                Optional front lettering
                 <input
                   maxLength={40}
-                  placeholder="Thank you · Claire & Jordan · Oct 12"
+                  placeholder={p.profile === "corporate" ? "A message from our team" : p.profile === "kids" ? "Thank you for celebrating!" : "Thank you · Claire & Jordan · Oct 12"}
                   value={lettering}
                   onChange={(e) => {
                     setLettering(e.target.value);
@@ -334,34 +405,16 @@ export function CardPanel({
                 disabled={busy}
                 onClick={() =>
                   void work(async () => {
-                    const finalAsset = modified
-                      ? await postWedding<Asset>("artwork", {
-                          action: "compose",
-                          assetId: (original || asset).assetId,
-                          fit,
-                          zoom,
-                          x,
-                          y,
-                          lettering,
-                        })
-                      : asset;
-                    await saveCover({
-                      kind: "upload",
-                      id: finalAsset.assetId,
-                      url: finalAsset.url,
-                    });
+                    if(modified) {await compose(original || asset,orientation);return;}
+                    await saveCover({kind:"upload",id:asset.assetId,url:asset.url,orientation});
                   })
                 }
               >
-                Save card front
+                {modified ? "Update print proof" : "Save reviewed card front"}
               </button>
               <button
                 disabled={busy}
-                onClick={() => {
-                  setAsset(null);
-                  setOriginal(null);
-                  setModified(false);
-                }}
+                onClick={cancelArtwork}
               >
                 Cancel changes
               </button>
@@ -369,9 +422,14 @@ export function CardPanel({
           </>
         )}
 
-        <span className="wed-divider">
-          — or choose a timeless botanical front —
-        </span>
+        {!asset && <div id="wed-artwork-proof" tabIndex={-1}>
+          <CardFaces orientation={savedFormat} front={safePreview(p.cover.url)} note={sampleNote} font={p.handwriting} caption="Saved card front"/>
+          {p.cover.kind==="upload" && <button type="button" disabled={busy} onClick={()=>{
+            const current={assetId:p.cover.id,url:p.cover.url,orientation:savedFormat};
+            setAsset(current);setOriginal(current);resetControls(savedCrop);
+          }}>Edit saved front</button>}
+        </div>}
+        <details><summary>Choose a stationery design</summary>
         <div className="wed-thumbs">
           {presets.map((card) => (
             <button
@@ -379,9 +437,7 @@ export function CardPanel({
               aria-pressed={p.cover?.id === card.id}
               disabled={busy}
               onClick={() =>
-                void work(() =>
-                  saveCover({ kind: "preset", id: card.id, url: card.url }),
-                )
+                void work(() => preparePreset(card,orientation))
               }
             >
               <img src={card.url} alt="" />
@@ -390,6 +446,7 @@ export function CardPanel({
           ))}
         </div>
 
+        </details>
         {studio.state === "active" && (
           <div className="wed-actions">
             <button disabled={busy} onClick={() => void work(openStudio)}>
@@ -456,13 +513,13 @@ export function CardPanel({
                 void work(async () => {
                   const a = await postWedding<Asset>("ai", {
                     action: "image",
+                    orientation,
                     prompt,
                     assetId: asset?.assetId,
                     consent: true,
                     idempotencyKey: aiIntent,
                   });
-                  setAsset(a);
-                  setOriginal(a);
+                  setAsset({...a,orientation});setOriginal(a);resetControls(a.composition);
                   void refreshAI();
                   setConsent(false);
                   setModified(false);
@@ -476,7 +533,7 @@ export function CardPanel({
           {meta.available === false && (
             <p className="wed-notice">
               AI artwork is temporarily unavailable. You can still upload a
-              wedding photo or choose a botanical front.
+              finished front or choose a design.
             </p>
           )}
           {meta.remaining && (
@@ -498,23 +555,17 @@ export function CardPanel({
 
       <section className="wed-note">
         <h2>On every card</h2>
-        <img
-          className="wed-front"
-          src={safePreview(p.cover?.url)}
-          alt="Selected wedding card front"
-        />
+
         <h3>Handwriting style</h3>
         <p className="wed-meta">
           Written with real ballpoint ink on 120 lb vellum A2 cards.
         </p>
         <div role="radiogroup" aria-label="Handwriting style">
-          {WEDDING_FONT_CATEGORIES.map((category) => (
+          {fontGroups.map(({label:category,choices}) => (
             <div key={category}>
               <h4 className="wed-font-group-title">{category}</h4>
               <div className="wed-font-grid">
-                {WEDDING_BRIDAL_FONTS.filter(
-                  (f) => f.category === category,
-                ).map((font) => {
+                {choices.map((font) => {
                   const checked = activeFontId === font.id;
                   return (
                     <button
@@ -567,7 +618,7 @@ export function CardPanel({
           className="wed-letter wed-letter-preview"
           style={{ fontFamily: handFont(activeFontId) }}
         >
-          {BRIDAL_SAMPLE_NOTE}
+          {!p.profile || p.profile === "wedding" ? BRIDAL_SAMPLE_NOTE : `Dear Robin,\n\n${profile.sampleBody}\n\n${profile.sampleSignOff}`}
         </pre>
 
         <details open={!returnReady}>

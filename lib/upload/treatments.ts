@@ -55,8 +55,12 @@ function wrapBalanced(text:string,face:opentype.Font,maxLines=3):string[] {
   visit(0,[]);return best?.lines||[text];
 }
 
-export function layoutTreatment(exactText:string,treatmentId:UploadTreatment):TreatmentLayout {
-  let lines=splitExact(exactText); const region={x:112,y:50,width:1051,height:390};
+type CanvasSize = {width:number; height:number};
+export function layoutTreatment(exactText:string,treatmentId:UploadTreatment,canvas:CanvasSize=UPLOAD_LIMITS):TreatmentLayout {
+  let lines=splitExact(exactText);
+  const region=canvas.width > canvas.height
+    ? {x:112, y:105, width:canvas.width-224, height:305}
+    : {x:112, y:50, width:1051, height:390};
   if(!lines.length)return {lines:[],color:'#243b35',font:'bundled',align:'center',region,decoration:'none'};
   assertGlyphSupport(exactText,treatmentId);
   const face=getTreatmentFont(treatmentId); const font=`bundled-${treatmentId==='classic-serif'?'dm-serif-display':'fredoka'}`;
@@ -64,16 +68,16 @@ export function layoutTreatment(exactText:string,treatmentId:UploadTreatment):Tr
   let size=treatmentId==='classic-serif'?164:treatmentId==='gentle-arch'?156:176;
   const maxAdvance=Math.max(...lines.map(line=>face.getAdvanceWidth(line,1,{kerning:true})));
   const lineGapFactor=treatmentId==='playful-stack'?1.05:1.12;
-  size=Math.min(size,Math.floor(980/Math.max(0.01,maxAdvance)),Math.floor(region.height/(lines.length*lineGapFactor)));
+  size=Math.min(size,Math.floor((region.width-71)/Math.max(0.01,maxAdvance)),Math.floor(region.height/(lines.length*lineGapFactor)));
   if(size<38)throw new UploadError('text_does_not_fit','These words are too long for this treatment. Shorten the words or add line breaks.');
   const lineGap=Math.round(size*lineGapFactor); const blockHeight=lines.length*lineGap;
   if(blockHeight>region.height)throw new UploadError('text_does_not_fit','These words do not fit in the lettering area. Use fewer lines.');
   const baseline=region.y+(region.height-blockHeight)/2+size*0.82;
-  const layouts=lines.map((line,i)=>({text:line,x:637.5,y:baseline+i*lineGap,size,rotate:treatmentId==='playful-stack'?(i%2===0?-2:2):0}));
+  const layouts=lines.map((line,i)=>({text:line,x:canvas.width/2,y:baseline+i*lineGap,size,rotate:treatmentId==='playful-stack'?(i%2===0?-2:2):0}));
   return {lines:layouts,color:treatmentId==='classic-serif'?'#243b35':treatmentId==='gentle-arch'?'#9b4939':'#e06b43',font,align:'center',region,decoration:treatmentId==='playful-stack'?'shadow':treatmentId==='gentle-arch'?'arch':'none'};
 }
 
-export function renderLetteringSvg(layout:TreatmentLayout):string {
+export function renderLetteringSvg(layout:TreatmentLayout,canvas:CanvasSize=UPLOAD_LIMITS):string {
   const nodes=layout.lines.map((line,i)=>{
     const face=getTreatmentFont(layout.font.includes('serif')?'classic-serif':'playful-stack');
     const width=face.getAdvanceWidth(line.text,line.size,{kerning:true});
@@ -90,5 +94,5 @@ export function renderLetteringSvg(layout:TreatmentLayout):string {
     }
     return `${shadow}<g fill="${layout.color}"${line.rotate?` transform="rotate(${line.rotate} ${line.x} ${line.y-line.size/2})"`:''}>${paths}</g>`;
   }).join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1275" height="1650" viewBox="0 0 1275 1650">${nodes}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}" viewBox="0 0 ${canvas.width} ${canvas.height}">${nodes}</svg>`;
 }

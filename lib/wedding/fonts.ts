@@ -143,7 +143,7 @@ export const WEDDING_BRIDAL_FONTS: readonly WeddingFontOption[] = [
   },
 ];
 
-const LEGACY_WEDDING_FONTS: Record<
+export const LEGACY_WEDDING_FONTS: Record<
   WeddingLegacyFontId,
   {
     id: WeddingLegacyFontId;

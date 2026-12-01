@@ -1,5 +1,6 @@
 "use client";
 
+import GroupPricePlan from "./GroupPricePlan";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -194,6 +195,7 @@ export function WeddingBatchesPanel() {
 
   return (
     <div className="space-y-5">
+      <GroupPricePlan />
       <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-6 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">

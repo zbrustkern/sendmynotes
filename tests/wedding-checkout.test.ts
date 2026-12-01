@@ -123,22 +123,18 @@ async function main() {
       [0, 0],
       [1, 900],
       [10, 9000],
-      [11, 9750],
-      [25, 20250],
-      [26, 20950],
-      [50, 37750],
-      [98, 71350],
-      [99, 72050],
-      [100, 72700],
-      [101, 73350],
+      [11, 8250],
+      [25, 18750],
+      [26, 18200],
+      [50, 35000],
+      [98, 68600],
+      [99, 69300],
+      [100, 65000],
+      [101, 65650],
     ])
       assert.equal(quoteWeddingBatch(count).subtotalCents, expected);
     for (let paid = 0; paid <= 220; paid++)
-      assert.equal(
-        quoteWeddingBatch(21, paid).subtotalCents +
-          quoteWeddingBatch(paid).subtotalCents,
-        quoteWeddingBatch(paid + 21).subtotalCents,
-      );
+      assert.equal(quoteWeddingBatch(21, paid).subtotalCents, 21 * 750);
     assert.throws(() =>
       C.readSelection([
         { id: "x", revision: 1 },
@@ -362,14 +358,14 @@ async function main() {
       const foreign = await setup(1, false);
       await assert.rejects(C.quoteWeddingSelection(foreign.actor,foreign.sel,undefined,code), /unavailable/);
       const sample = await C.quoteWeddingSelection(actor,sel,undefined,code);
-      assert.equal(sample.quote.totalCents, 35250);
+      assert.equal(sample.quote.totalCents, 32500);
       const one = await reserve(actor,sel.slice(0,20),code);
-      assert.equal(one.quote.totalCents,14500);
+      assert.equal(one.quote.totalCents,13000);
       one.pi.status="succeeded"; one.pi.amount_received=one.pi.amount;
       await C.settleWeddingIntent(one.pi);
       await C.settleWeddingIntent(one.pi);
       const two = await reserve(actor,sel.slice(20),code);
-      assert.equal(two.quote.totalCents,20750);
+      assert.equal(two.quote.totalCents,20500);
       two.pi.status="succeeded"; two.pi.amount_received=two.pi.amount;
       await C.settleWeddingIntent(two.pi);
       assert.equal((await ref.get()).data()?.purchasedCount,50);
@@ -383,7 +379,7 @@ async function main() {
       const code = mixed ? "MIXED-25" : undefined;
       if (code) await seedWeddingCredit(actor, code);
       const first = await reserve(actor, sel.slice(0, 98),code);
-      assert.equal(first.quote.totalCents, mixed ? 69850 : 71350);
+      assert.equal(first.quote.totalCents, mixed ? 67100 : 68600);
       assert.equal(first.quote.includedTaxCents, null);
       first.pi.status = "succeeded";
       first.pi.amount_received = first.pi.amount;
@@ -399,8 +395,8 @@ async function main() {
         C.settleWeddingIntent(first.pi),
       ]);
       const second = await reserve(actor, sel.slice(98));
-      assert.equal(second.quote.totalCents, mixed ? 1850 : 1350);
-      assert.equal(second.quote.lines[0].totalCents, mixed ? 1200 : 700);
+      assert.equal(second.quote.totalCents, mixed ? 2300 : 1800);
+      assert.equal(second.quote.lines[0].totalCents, mixed ? 1400 : 900);
       second.pi.status = "succeeded";
       second.pi.amount_received = second.pi.amount;
       // Simulate closing the browser and missing the first webhook.
@@ -424,7 +420,7 @@ async function main() {
           "fixture-key",
           "admin",
         );
-        assert.equal(ack.amountCents, 1200);
+        assert.equal(ack.amountCents, 1400);
         assert.equal(ack.status, "succeeded");
         assert.equal(refundCalls, 1);
         await R.refundWeddingCard(
@@ -439,11 +435,11 @@ async function main() {
           R.refundWeddingCard(second.batchId, "H099", "another-key", "admin"),
         );
         const saved = (await C.weddingBatchRef(second.batchId).get()).data()!;
-        assert.equal(saved.refundedCents, 1200);
+        assert.equal(saved.refundedCents, 1400);
         assert.equal(saved.refundReservedCents, 0);
         assert.equal(
           first.pi.amount + second.pi.amount - saved.refundedCents,
-          70500,
+          68000,
         );
         const { exportWeddingTracker } = await import("../lib/wedding/project");
         const verifiedOwner = { ...actor, verified: true, uid: "test-owner" };
@@ -518,6 +514,58 @@ async function main() {
         (await ref.get()).data()?.purchasedCount,
         captureBeforeRevoke ? 2 : 0,
       );
+    }
+    const planService = await import("../lib/wedding/price-plan-admin");
+    for (const [quantity, nowCount] of [[50,48],[100,96]]) {
+      const {actor, ref, sel} = await setup(quantity, quantity === 100);
+      const review = await planService.inspectProjectPricePlan(actor.projectId);
+      const expiresAt = Date.now() + 3600000;
+      await assert.rejects(planService.approveProjectPricePlan(actor.projectId,"stale",expiresAt,"operator"), /changed/);
+      const plan = await planService.approveProjectPricePlan(actor.projectId,review.digestId,expiresAt,"operator");
+      assert.equal(plan.unitCents, quantity === 100 ? 650 : 700);
+      await assert.rejects(C.quoteWeddingSelection(actor,sel.slice(0,1),undefined,"EXTRA"), /already have a saved/);
+      const initial = await reserve(actor,sel.slice(0,nowCount));
+      assert.equal(initial.quote.baseCents, quantity === 100 ? 62400 : 33600);
+      assert.equal(initial.quote.savedPlan?.revision,1);
+      await assert.rejects(planService.approveProjectPricePlan(actor.projectId,review.digestId,expiresAt,"operator"), /active checkout/);
+      initial.pi.status = "succeeded"; initial.pi.amount_received = initial.pi.amount;
+      await C.settleWeddingIntent(initial.pi); await C.settleWeddingIntent(initial.pi);
+      assert.equal((await ref.get()).data()?.pricePlan.spentIds.length, nowCount);
+      const remaining = await reserve(actor,sel.slice(nowCount));
+      assert.equal(remaining.quote.baseCents, quantity === 100 ? 2600 : 1400);
+      assert.equal(initial.quote.totalCents + remaining.quote.totalCents, quantity === 100 ? 66500 : 35000);
+      remaining.pi.status = "succeeded"; remaining.pi.amount_received = remaining.pi.amount;
+      await C.settleWeddingIntent(remaining.pi);
+      assert.equal((await ref.get()).data()?.pricePlan.spentIds.length, quantity);
+    }
+    {
+      const {actor,ref,sel} = await setup(27);
+      const extra = ref.collection("households").doc(sel[26].id);
+      await extra.update({excluded:true});
+      const deadline = Date.now() + 600000;
+      const initial = await planService.inspectProjectPricePlan(actor.projectId);
+      await planService.approveProjectPricePlan(actor.projectId,initial.digestId,deadline,"operator");
+      await extra.update({excluded:false});
+      assert.equal((await C.quoteWeddingSelection(actor, sel.slice(-1))).quote.totalCents,900);
+      await assert.rejects(C.quoteWeddingSelection(actor,[sel[0],sel[26]]), /separately/);
+      const extended = await planService.inspectProjectPricePlan(actor.projectId);
+      await planService.approveProjectPricePlan(actor.projectId,extended.digestId,deadline,"operator");
+      assert.equal((await C.quoteWeddingSelection(actor,sel.slice(-1))).quote.totalCents,700);
+      const addressRecord = ref.collection("households").doc(sel[26].id);
+      const old = (await addressRecord.get()).data()!;
+      await addressRecord.update({address:{...old.address,address1:"22 Example Ave"}});
+      assert.equal((await C.quoteWeddingSelection(actor,sel.slice(-1))).quote.totalCents,700);
+      const booked = await reserve(actor,sel.slice(-1));
+      assert.equal((await ref.get()).data()?.activePricePlanCount,1);
+      await C.cancelWeddingBatch(actor,booked.batchId);
+      assert.equal((await ref.get()).data()?.activePricePlanCount,0);
+      assert.equal((await ref.get()).data()?.pricePlan.spentIds.length,0);
+      const project = (await ref.get()).data() as WeddingProject;
+      const changed = {...old, firstName:"New",envelopeName:"New Person"};
+      await addressRecord.update({...changed,approvedFingerprint:weddingApprovalFingerprint(project,changed as ReturnType<typeof newWeddingHousehold>)});
+      assert.equal((await C.quoteWeddingSelection(actor,sel.slice(-1))).quote.totalCents,900);
+      await ref.update({pricePlan: {...project.pricePlan, expiresAt: Date.now()-1}});
+      assert.equal((await C.quoteWeddingSelection(actor,sel.slice(0,1))).quote.totalCents,900);
     }
     console.log(
       "Verified frozen Stripe/Firestore fixture batches, exact refund, consented tax examples, replay, closed-browser settlement and payment revocation.",

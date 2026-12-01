@@ -1,3 +1,4 @@
+import {studioProfileFromPath} from '@/lib/wedding/profiles';
 import { getFirebaseAuth } from "@/lib/firebase-client";
 
 import {
@@ -84,13 +85,15 @@ export function formatAddress(row: { envelopeName: string; address: Address }) {
     .join("\n");
 }
 export async function authHeaders(): Promise<Record<string, string>> {
+  const headers:Record<string,string> = typeof location==='undefined'?{}:{'x-smn-studio':studioProfileFromPath(location.pathname)};
   let user;
   try {
     user = getFirebaseAuth().currentUser;
   } catch {
-    return {};
+    return headers;
   }
-  return user ? { Authorization: "Bearer " + (await user.getIdToken()) } : {};
+  if(user) headers.Authorization="Bearer " + (await user.getIdToken());
+  return headers;
 }
 export class WeddingRequestError extends Error {
   constructor(
@@ -133,11 +136,17 @@ export function postWedding<T>(path: string, body: Record<string, unknown>) {
 }
 export const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : "Please try again.";
+export function scopedStudioImage(url:string) {
+  if (!url.startsWith('/api/wedding/') || typeof location==='undefined') return url;
+  const scoped=new URL(url,location.origin);
+  scoped.searchParams.set('studio',studioProfileFromPath(location.pathname));
+  return scoped.pathname+scoped.search;
+}
 export function safePreview(url: string | undefined) {
   return typeof url === "string" &&
     /^\/(?:presets\/[^/?#]+\.(?:jpg|png|webp)|wedding\/[^/?#]+\.(?:jpg|png|webp)|api\/wedding\/artwork\?id=[\w-]+)$/.test(
       url,
     )
-    ? url
+    ? scopedStudioImage(url)
     : "/presets/thank-you-botanical.jpg";
 }

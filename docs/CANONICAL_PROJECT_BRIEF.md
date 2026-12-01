@@ -12,7 +12,7 @@ not itself evidence.
 
 | Topic | Canonical answer | Implication |
 | --- | --- | --- |
-| Audience | Personal senders, 100%. | Design for individual gestures to friends, family, and loved ones. Professional client outreach is not the target audience. |
+| Audience | Personal senders are the core storefront audience. On November 30 the founder authorized a general group sender for individual senders, including a corporate sales customer. | Preserve personal positioning on the main storefront. The group sender accepts the customer’s own artwork, list and words. The wedding and kids’ birthday senders serve couples and parents. |
 | Primary value | A thoughtful gesture made seamless. | The emotional impact of a physical personal note leads; phone convenience removes the work of sending it. |
 | Customization | The custom aspect is part of thoughtfulness. | Preserve personal words and meaningful design choice. The placement of custom artwork generation remains a design hypothesis; the founder has not approved hiding or removing it. |
 | Stationery quality | Secondary to the thoughtful gesture. | Quality supports the emotional promise. Paper specifications and atelier language must not dominate the sending flow. |

@@ -1,4 +1,5 @@
 "use client";
+import {studioProfile} from '@/lib/wedding/profiles';
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -10,6 +11,7 @@ import {
 } from "./client";
 import { PrivateLink } from "./PeoplePanel";
 export function SharingPanel({ state, mutate, signIn, notify }: PanelProps) {
+  const studio=studioProfile(state.project.profile);
   const [link, setLink] = useState(""),
     [issued, setIssued] = useState(""),
     [error, setError] = useState(""),
@@ -66,14 +68,14 @@ export function SharingPanel({ state, mutate, signIn, notify }: PanelProps) {
     const url = URL.createObjectURL(await res.blob()),
       a = document.createElement("a");
     a.href = url;
-    a.download = "wedding-thank-you-tracker.csv";
+    a.download = (state.project.profile||"wedding")+"-card-tracker.csv";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return (
     <details className="wed-panel">
       <summary>
-        Share with your partner, backup link &amp; thank-you tracker
+        Share your project and export your card tracker
       </summary>
       <p>
         Project access expires{" "}
@@ -97,7 +99,7 @@ export function SharingPanel({ state, mutate, signIn, notify }: PanelProps) {
               disabled={busy}
               onClick={() => void work(() => invite("partner"))}
             >
-              Invite a partner to edit
+              Invite a {studio.collaborator} to edit
             </button>
             <button
               disabled={busy}
@@ -182,8 +184,7 @@ export function SharingPanel({ state, mutate, signIn, notify }: PanelProps) {
       {!state.actor.verified && (
         <div className="wed-notice">
           <p>
-            Sign in to export your thank-you tracker or let your partner help
-            checkout.
+            Sign in to export your tracker or invite someone to help with checkout.
           </p>
           <button disabled={busy} onClick={() => void work(claim)}>
             {user ? "Verify and link account" : "Sign in to link account"}
@@ -280,7 +281,7 @@ export function SharingPanel({ state, mutate, signIn, notify }: PanelProps) {
         <>
           <h3>Private tracker</h3>
           <p>
-            Download guest names, note and mailing status. Street addresses and
+            Download recipient names, note and mailing status. Street addresses and
             messages are omitted.
           </p>
           <label>
@@ -289,7 +290,7 @@ export function SharingPanel({ state, mutate, signIn, notify }: PanelProps) {
               checked={includeGift}
               onChange={(e) => setIncludeGift(e.target.checked)}
             />
-            Include gift descriptions
+            Include personal details
           </label>
           <button disabled={busy} onClick={() => void work(download)}>
             Download tracker CSV
@@ -319,7 +320,7 @@ function Partner({
     [exp, setExp] = useState(m.canExport);
   return (
     <fieldset>
-      <legend>{index === 0 ? "Your partner" : `Your partner ${index + 1}`}</legend>
+      <legend>{index === 0 ? "Project editor" : `Project editor ${index + 1}`}</legend>
       <label>
         <input
           type="checkbox"
@@ -343,7 +344,7 @@ function Partner({
         >
           Save permissions
         </button>
-        <button onClick={() => void onRevoke()}>Revoke partner access</button>
+        <button onClick={() => void onRevoke()}>Revoke editor access</button>
       </div>
     </fieldset>
   );

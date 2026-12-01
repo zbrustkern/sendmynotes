@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { HandwryttenOrderParams, HandwryttenOrderResult } from "./types";
 import { getSystemConfig, setSystemConfig } from "./firebase-admin";
+import type { FoldedOrientation } from "./handwrytten-text-policy";
 import { getSupplierCountry } from "./mailing-destinations";
 import { normalizeBodyText, normalizeGreetingText } from "./multi-send/contracts";
 
@@ -80,79 +81,62 @@ export function buildSingleStepOrderPayload(
   };
 }
 
-/**
- * Ensures the Aster & Blanche Press backplate image is uploaded to Handwrytten.
- * Resolves from:
- * 1. Process environment (HANDWRYTTEN_BACKPLATE_IMAGE_ID)
- * 2. Firestore system settings (system_config/handwrytten)
- * 3. Uploading public/aster-blanche-backplate.png to Handwrytten and caching the ID.
- */
+/** Old single-card jobs may use the original portrait override and cache. Each
+ * group master is keyed by supplier account, mode, folded format and exact plate. */
 export async function getOrCreateBackplateImageId(
   apiKey: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  orientation?: FoldedOrientation,
 ): Promise<number | null> {
-  // 1. Environment Variable check
-  const envBackplateId = process.env.HANDWRYTTEN_BACKPLATE_IMAGE_ID;
-  if (envBackplateId) {
-    const parsed = parseInt(envBackplateId, 10);
-    if (!isNaN(parsed)) return parsed;
+  const legacy = orientation === undefined;
+  if (legacy) {
+    const configured = Number(process.env.HANDWRYTTEN_BACKPLATE_IMAGE_ID);
+    if (Number.isSafeInteger(configured) && configured > 0) return configured;
   }
-
-  // 2. Firestore persistent system configuration check
+  const filename = orientation === "landscape"
+    ? "aster-blanche-landscape-backplate.png"
+    : "aster-blanche-backplate.png";
   try {
-    const config = await getSystemConfig<{ backplateImageId?: number }>("handwrytten");
-    if (config?.backplateImageId) {
-      return config.backplateImageId;
+    const fileBytes = await fs.promises.readFile(path.join(process.cwd(), "public", filename));
+    const account = createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
+    const version = createHash("sha256").update(fileBytes).digest("hex").slice(0, 16);
+    const mode = process.env.HANDWRYTTEN_TEST_MODE === "true" ? "test" : "live";
+    const key = legacy ? "handwrytten" : `handwrytten-${account}-${mode}-${orientation}-${version}`;
+    try {
+      const config = await getSystemConfig<{ backplateImageId?: number }>(key);
+      const id = Number(config?.backplateImageId);
+      if (Number.isSafeInteger(id) && id > 0) return id;
+    } catch {
+      console.warn("[Handwrytten] Backplate cache unavailable. Uploading the selected plate.");
     }
-  } catch (err) {
-    console.warn("[Handwrytten] Failed to read backplate ID from Firestore config:", err);
-  }
-
-  // 3. Upload backplate image asset
-  try {
-    const backplatePath = path.join(process.cwd(), "public", "aster-blanche-backplate.png");
-    if (!fs.existsSync(backplatePath)) {
-      console.warn("[Handwrytten] Backplate PNG asset missing at:", backplatePath);
-      return null;
-    }
-
-    console.log("[Handwrytten] Uploading Aster & Blanche Press backplate to Handwrytten...");
-    const fileBytes = fs.readFileSync(backplatePath);
     const formData = new FormData();
-    const blob = new Blob([fileBytes], { type: "image/png" });
-    formData.append("file", blob, "aster-blanche-backplate.png");
-    formData.append("type", "logo"); // Handwrytten accepts 'logo' or 'cover' for custom card art uploads
-
+    formData.append("file", new Blob([new Uint8Array(fileBytes)], { type: "image/png" }), filename);
+    formData.append("type", "logo");
     const res = await fetchImpl("https://api.handwrytten.com/v2/cards/uploadCustomLogo", {
-      method: "POST",
-      headers: { Authorization: apiKey },
-      body: formData,
+      method: "POST", headers: { Authorization: apiKey }, body: formData, signal: AbortSignal.timeout(20_000),
     });
-
     const data = await res.json();
-    if (res.ok && data.status === "ok" && data.id) {
-      const backplateId = Number(data.id);
-      console.log(`[Handwrytten] Backplate uploaded successfully. Image ID: ${backplateId}`);
-
-      // Persist in Firestore for subsequent runs
-      try {
-        await setSystemConfig("handwrytten", {
-          backplateImageId: backplateId,
-          updatedAt: Date.now(),
-        });
-      } catch (saveErr) {
-        console.warn("[Handwrytten] Failed to cache backplate ID in Firestore:", saveErr);
-      }
-
-      return backplateId;
-    } else {
-      console.error("[Handwrytten] Backplate upload failed:", data);
-      return null;
+    const id = Number(data.id);
+    if (!res.ok || data.status !== "ok" || !Number.isSafeInteger(id) || id <= 0) return null;
+    try {
+      await setSystemConfig(key, { backplateImageId: id, updatedAt: Date.now() });
+    } catch {
+      console.warn("[Handwrytten] Backplate cache write unavailable.");
     }
-  } catch (err) {
-    console.error("[Handwrytten] Exception uploading backplate:", err);
+    return id;
+  } catch {
     return null;
   }
+}
+
+function customCardPayload(name: string, coverId: number | string, backId: number | null, orientation?: FoldedOrientation) {
+  if (orientation && !backId) throw new Error("The selected card back could not be prepared.");
+  return {
+    dimension_id: orientation === "landscape" ? 3 : 4,
+    name, cover_id: coverId, back_type: "logo",
+    ...(backId ? { back_logo_id: backId } : {}),
+    ...(orientation ? { back_size_percent: 100, back_align: "center", back_vertical_align: "center" } : {}),
+  };
 }
 
 /**
@@ -239,7 +223,7 @@ export async function fulfillHandwryttenOrder(
       order_id: `mock_hw_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       details: {
         mode: "mock_simulation",
-        cardType: "A2 Folded Portrait Custom Card (5x7 equivalent)",
+        cardType: params.orientation === "landscape" ? "A2 Folded Landscape" : "A2 Folded Portrait",
         robotPenStatus: "queued_for_writing",
       },
     };
@@ -371,19 +355,11 @@ export async function fulfillHandwryttenOrder(
     console.log(`[Handwrytten] Cover uploaded successfully. Cover ID: ${coverId}`);
 
     // 2. Resolve Aster & Blanche backplate ID
-    const backId = await getOrCreateBackplateImageId(apiKey);
+    const backId = await getOrCreateBackplateImageId(apiKey, fetch, params.orientation);
     console.log(`[Handwrytten] Using backplate ID: ${backId || "(none)"}`);
 
-    // 3. Create Custom Folded Portrait Card (dimension_id: 4, A2 Folded Portrait)
-    // Note: Handwrytten expects back_type: "logo" and back_logo_id for backplates
-    console.log("[Handwrytten] Creating custom card via /v2/cards/createCustomCard...");
-    const cardPayload: Record<string, unknown> = {
-      dimension_id: 4, // A2 Folded Portrait (4.25 x 5.5)
-      name: params.orderId ? `SendMyNotes-${params.orderId}` : `SendMyNotes-${Date.now()}`,
-      back_type: "logo",
-      cover_id: coverId,
-      ...(backId ? { back_logo_id: backId } : {}),
-    };
+    const name = params.orderId ? `SendMyNotes-${params.orderId}` : `SendMyNotes-${Date.now()}`;
+    const cardPayload = customCardPayload(name, coverId, backId, params.orientation);
 
     const cardRes = await fetch("https://api.handwrytten.com/v2/cards/createCustomCard", {
       method: "POST",
@@ -460,7 +436,7 @@ export async function fulfillHandwryttenOrder(
 }
 
 export interface PrepareHandwryttenCustomCardParams
-  extends Pick<HandwryttenOrderParams, "imageUrl" | "uploadMaster" | "orderId"> {
+  extends Pick<HandwryttenOrderParams, "imageUrl" | "uploadMaster" | "orderId" | "orientation"> {
   rawCoverBytes?: {
     bytes: Buffer | Uint8Array;
     mimeType?: string;
@@ -547,8 +523,8 @@ export async function prepareHandwryttenCustomCard(
     const upload = await fetchImpl("https://api.handwrytten.com/v2/cards/uploadCustomLogo", { method: "POST", headers: { Authorization: apiKey }, body: form, signal: AbortSignal.timeout(20_000) });
     const uploaded: any = await upload.json();
     if (!upload.ok || uploaded.status !== "ok" || !uploaded.id) throw new Error(uploaded.message || "Failed to upload shared card artwork");
-    const backId = await getOrCreateBackplateImageId(apiKey, fetchImpl);
-    const card = await fetchImpl("https://api.handwrytten.com/v2/cards/createCustomCard", { method: "POST", headers: { Authorization: apiKey, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ dimension_id: 4, name: `SendMyNotes-${params.orderId}`, back_type: "logo", cover_id: uploaded.id, ...(backId ? { back_logo_id: backId } : {}) }), signal: AbortSignal.timeout(20_000) });
+    const backId = await getOrCreateBackplateImageId(apiKey, fetchImpl, params.orientation);
+    const card = await fetchImpl("https://api.handwrytten.com/v2/cards/createCustomCard", { method: "POST", headers: { Authorization: apiKey, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(customCardPayload(`SendMyNotes-${params.orderId}`, uploaded.id, backId, params.orientation)), signal: AbortSignal.timeout(20_000) });
     const data: any = await card.json();
     if (!card.ok || data.status !== "ok" || !data.card_id) throw new Error(data.message || "Failed to create shared custom card");
     return { success: true, cardId: String(data.card_id), environment: isTestMode ? "test" : "live" };

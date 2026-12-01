@@ -1,5 +1,8 @@
 "use client";
 import Link from "next/link";
+import {quoteWeddingBatch} from '@/lib/wedding-pricing';
+import {dollars} from './client';
+import {studioProfileId, studioProfile, type StudioProfileId} from '@/lib/wedding/profiles';
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AuthModal } from "@/components/AuthModal";
@@ -9,6 +12,7 @@ import {
   trackWeddingFunnelEvent,
 } from "@/lib/wedding/attribution-client";
 import { CardPanel } from "./CardPanel";
+import { weddingAddressReady } from "@/lib/wedding/domain";
 import { PeoplePanel } from "./PeoplePanel";
 import { WritingPanel } from "./WritingPanel";
 import { Rates, ReviewPanel } from "./ReviewPanel";
@@ -37,11 +41,14 @@ type APIResult = Record<string, unknown> & Partial<Snapshot>;
 
 export function WeddingWorkspace({
   purchasingOpen,
+  profile = "wedding",
   stagingReviewOnly = false,
 }: {
   purchasingOpen: boolean;
+  profile?: StudioProfileId;
   stagingReviewOnly?: boolean;
 }) {
+  const studio=studioProfile(profile);
   const [state, setState] = useState<Snapshot | null>(null),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false),
@@ -50,8 +57,9 @@ export function WeddingWorkspace({
     [step, setStep] = useState(0),
     [auth, setAuth] = useState(false),
     [editId, setEditId] = useState<string | null>(null),
+    [reviewNoteId, setReviewNoteId] = useState<string | null>(null),
     [newStart, setNewStart] = useState(false),
-    [estimate, setEstimate] = useState("100"),
+    [estimate, setEstimate] = useState(String(studio.sampleSize)),
     [intl, setIntl] = useState("0");
   const { loading: authLoading } = useAuth();
   const mounted = useRef(true),
@@ -97,6 +105,7 @@ export function WeddingWorkspace({
   const navigate = useCallback(
     async (n: number) => {
       for (const flush of flushers.current) if (!(await flush())) return;
+      if (n !== 2) setReviewNoteId(null);
       setStep(n);
       try {
         if (state)
@@ -142,13 +151,17 @@ export function WeddingWorkspace({
               e.code === "project_required"
             ) {
               setNotice(
-                "Choose Start my thank-you cards to apply this tester invitation to your new project.",
+                "Start your cards to apply this tester invitation to your new project.",
               );
               return;
             }
             throw e;
           }
         } else data = await weddingRequest<Snapshot>("project");
+        if(studioProfileId(data.project.profile)!==profile) {
+          location.replace(studioProfile(data.project.profile).path);
+          return;
+        }
         apply(data);
         let initial = 0;
         try {
@@ -169,7 +182,7 @@ export function WeddingWorkspace({
         if (mounted.current) setLoading(false);
       }
     })();
-  }, [apply, authLoading]);
+  }, [apply, authLoading, profile]);
 
   const showingLanding = !loading && (!state || newStart);
   useEffect(() => {
@@ -198,15 +211,15 @@ export function WeddingWorkspace({
       setNewStart(false);
       setNotice(
         sample
-          ? "Exploring a sample wedding with 100 fictional guests."
-          : "Your private wedding project is ready.",
+          ? `Exploring ${studio.sampleSize} fictional recipients.`
+          : "Your private card project is ready.",
       );
       trackWeddingFunnelEvent(
         sample ? "wedding_sample_started" : "wedding_project_started",
         {
           sample,
           projectId: d.project?.id,
-          ...(sample ? { householdCount: d.households?.length ?? 100 } : {}),
+          ...(sample ? { householdCount: d.households?.length ?? studio.sampleSize } : {}),
         },
       );
       if (!d.project) await refresh();
@@ -247,7 +260,7 @@ export function WeddingWorkspace({
       <header className="wed-top">
         <Link href="/">SendMyNotes</Link>
         <div className="wed-top-right">
-          <span>Wedding thank-you notes</span>
+          <span>{studio.label}</span>
           {state && !newStart && (
             <nav className="wed-top-nav" aria-label="Workspace navigation">
               <button
@@ -264,7 +277,7 @@ export function WeddingWorkspace({
                   disabled={busy}
                   onClick={() => void start(true, true)}
                 >
-                  Sample wedding
+                  Sample project
                 </button>
               )}
               <button
@@ -274,7 +287,7 @@ export function WeddingWorkspace({
                 onClick={() => {
                   if (
                     window.confirm(
-                      "Start a brand-new blank wedding project? Your current project stays saved via its backup link.",
+                      "Start a blank card project? Your current project stays saved via its backup link.",
                     )
                   ) {
                     void start(false, true);
@@ -289,17 +302,15 @@ export function WeddingWorkspace({
       </header>
       {loading ? (
         <p className="wed-notice" role="status">
-          Opening your wedding project…
+          Opening your project…
         </p>
       ) : !state || newStart ? (
         <>
           <section className="wed-landing">
             <div>
-              <h1>Your wedding thank-yous, written in real pen &amp; ink.</h1>
+              <h1>{studio.heading}</h1>
               <p>
-                Every note in your own words, paired with your favorite wedding
-                photo—written by real ballpoint pens (never printed), addressed
-                with your personal return address, stamped, and mailed for you.
+                {studio.description}
               </p>
               <div className="wed-cta-stack">
                 <div className="wed-actions">
@@ -308,14 +319,14 @@ export function WeddingWorkspace({
                     onClick={() => void start(false)}
                     disabled={busy}
                   >
-                    Start my thank-you cards
+                    {studio.start}
                   </button>
                   <button
                     className="wed-quiet-btn"
                     onClick={() => void start(true)}
                     disabled={busy}
                   >
-                    Preview a sample wedding
+                    {profile === "wedding" ? "Preview a sample wedding" : "Explore a sample project"}
                   </button>
                   {state && (
                     <button onClick={() => setNewStart(false)}>
@@ -331,8 +342,8 @@ export function WeddingWorkspace({
               <p className="wed-pricing-bar">
                 Volume pricing from{" "}
                 <span className="wed-price">$9.00</span> down to{" "}
-                <span className="wed-price">$6.50/card</span> · e.g., 100
-                domestic cards = <span className="wed-price">$727</span> total ·
+                <span className="wed-price">$6.50/card</span> · {studio.sampleSize}
+                domestic cards = <span className="wed-price">{dollars(quoteWeddingBatch(studio.sampleSize).subtotalCents)}</span> total ·
                 Stamp &amp; tax included · Pay in batches as addresses arrive
               </p>
               {stagingReviewOnly && (
@@ -358,20 +369,19 @@ export function WeddingWorkspace({
                   />
                 </picture>
                 <figcaption className="wed-hero-caption">
-                  Unretouched real ballpoint ink (shown on an everyday card —
-                  yours features your wedding photo &amp; words)
+                  Real ballpoint ink from a SendMyNotes card
                 </figcaption>
               </figure>
               <div className="wed-hero-card-wrap">
                 <img
-                  src="/presets/thank-you-laurel-wreath.jpg"
-                  alt="Laurel wreath thank-you card front preview"
+                  src={profile === "kids" ? "/presets/birthday-balloons.jpg" : profile === "corporate" ? "/presets/thinking-of-you-misty-pines.jpg" : "/presets/thank-you-laurel-wreath.jpg"}
+                  alt="Example illustrated card front"
                   className="wed-hero-card"
                   width={340}
                   height={440}
                 />
                 <span className="wed-hero-badge">
-                  Your wedding photo or botanical front
+                  Your {studio.artwork}
                 </span>
               </div>
             </div>
@@ -384,8 +394,7 @@ export function WeddingWorkspace({
               <strong>Real pen &amp; ink</strong>
               <p>
                 Precision writing machines hold real ballpoint pens on 120 lb
-                vellum folded A2 cards (4.25&quot; × 5.5&quot;)—never printed
-                fonts.
+                vellum folded A2 cards.
               </p>
             </li>
             <li className="wed-trust-item">
@@ -398,15 +407,13 @@ export function WeddingWorkspace({
             <li className="wed-trust-item">
               <strong>Your exact words</strong>
               <p>
-                Write one heartfelt note or personalize every card by gift and
-                memory.
+                Write one shared note or give each recipient their own wording.
               </p>
             </li>
             <li className="wed-trust-item">
               <strong>Mail in batches</strong>
               <p>
-                Send 40 today and 60 next week; your earned volume pricing
-                carries forward automatically.
+                Mail the ready cards now and keep any unfinished rows in your project.
               </p>
             </li>
           </ul>
@@ -414,19 +421,17 @@ export function WeddingWorkspace({
             <h2>How it works</h2>
             <ol className="wed-how-grid">
               <li>
-                <strong>1. Upload your wedding photo or pick a design</strong>
+                <strong>1. Upload your {studio.artwork} or pick a design</strong>
                 <p>
-                  Crop your favorite photo and add optional names or date, or
-                  pick a timeless botanical front.
+                  Fit or crop your front and add optional lettering.
                 </p>
               </li>
               <li>
                 <strong>
-                  2. Import your guest &amp; gift list and personalize each note
+                  2. Import your {studio.list}
                 </strong>
                 <p>
-                  Bring exports from Zola, The Knot, Joy, or spreadsheets, write
-                  one shared note, or personalize by gift.
+                  Check the imported names and addresses, then review each note before sending.
                 </p>
               </li>
               <li>
@@ -503,7 +508,7 @@ export function WeddingWorkspace({
             <h1 tabIndex={-1} ref={heading}>
               {tabs[step]}
             </h1>
-            <nav className="wed-steps" aria-label="Wedding project steps">
+            <nav className="wed-steps" aria-label="Card project steps">
               {tabs.map((name, i) => (
                 <button
                   key={name}
@@ -519,7 +524,7 @@ export function WeddingWorkspace({
             </nav>
             {synthetic && (
               <p className="wed-notice">
-                You’re exploring a sample wedding with fictional guests.{" "}
+                You’re exploring a sample project with fictional recipients.{" "}
                 <button onClick={() => setNewStart(true)}>
                   Start my own project
                 </button>
@@ -540,6 +545,7 @@ export function WeddingWorkspace({
             {step === 2 && (
               <WritingPanel
                 {...props}
+                reviewNoteId={reviewNoteId}
                 registerFlush={registerFlush}
                 onContinueToReview={() => void navigate(3)}
               />
@@ -547,6 +553,11 @@ export function WeddingWorkspace({
             {step === 3 && (
               <ReviewPanel
                 {...props}
+                fixRow={row=>{
+                  if (!weddingAddressReady(row)) {setEditId(row.id); void navigate(1);return;}
+                  setReviewNoteId(row.id);
+                  void navigate(2);
+                }}
                 purchasingOpen={purchasingOpen}
                 stagingReviewOnly={stagingReviewOnly}
               />
@@ -596,7 +607,7 @@ export function WeddingWorkspace({
           isOpen={auth}
           onClose={() => setAuth(false)}
           onSuccess={() => void finishSignIn()}
-          title="Sign in to your wedding project"
+          title="Sign in to your card project"
           subtitle="Your project stays saved while you verify your account."
         />
       )}

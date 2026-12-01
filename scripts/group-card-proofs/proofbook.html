@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Folded card proof book · SendMyNotes</title>
+<style>
+:root{--ink:#183b32;--body:#283e36;--muted:#52645a;--border:#c8d0c4;--paper:#fffefa;--wash:#f8f8f1;--board:#e6ece1;--serif:Baskerville,Georgia,serif;--sans:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--wash);color:var(--body);font:15px/1.5 var(--sans)}
+main{max-width:1190px;margin:auto;padding:0 clamp(14px,4vw,56px) 40px}
+header{padding:22px 0 15px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.brand{font:600 27px/1 var(--serif);letter-spacing:-.045em;color:var(--ink)}
+h1,h2,p,figure,fieldset,dl,dd{margin:0}h1,h2{font:normal 30px/1.12 var(--serif);letter-spacing:-.035em;color:var(--ink)}h1{font-size:clamp(37px,5vw,58px);margin:24px 0 5px}h3{font-size:15px;margin:0;color:var(--ink)}
+p,.muted,small{color:var(--muted)}small,.small{font-size:12px;line-height:1.5}.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.between{justify-content:space-between}
+button,select,input,textarea,.action-link{font:inherit;color:var(--body)}button,select,.action-link{cursor:pointer}button,.action-link{border:1px solid var(--border);border-radius:5px;background:var(--paper);padding:7px 12px;min-height:37px;display:inline-flex;align-items:center;justify-content:center;line-height:1.32;font-size:14px;text-decoration:none}
+button[aria-pressed=true],.primary{background:var(--ink);color:#fff;border-color:var(--ink)}button:disabled{opacity:.5;cursor:default}
+select,input[type=text],textarea{background:var(--paper);border:1px solid #a7b4a7;border-radius:5px;padding:7px 9px;width:100%;font:normal 15px/1.4 var(--sans)}:focus-visible{outline:3px solid #926518;outline-offset:3px}
+.controls{display:grid;grid-template-columns:1.15fr .78fr 1.2fr 1.25fr;margin:18px 0 11px;gap:10px}.field{display:grid;gap:4px;font-size:13px;font-weight:650;color:var(--ink)}.toolbar{padding:12px 0;border-block:1px solid var(--border);margin:14px 0}.case-summary{margin-top:7px;font-size:14px}#case-id{overflow-wrap:anywhere}
+.view-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}.proof{background:var(--board);border-radius:7px;overflow:hidden;min-width:0}.proof figcaption{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:10px 12px;font-size:13px;color:var(--ink)}.proof figcaption a{font-size:12px;color:var(--ink);text-underline-offset:3px}
+.stage{position:relative;display:grid;place-items:center;min-width:0;padding:0 14px 16px}.scaled{position:relative;margin:0 auto;overflow:visible}.surface{position:absolute;top:0;left:0;transform-origin:top left;box-shadow:0 4px 10px #344e3c32;background:#fffdf7}.face{position:relative;overflow:hidden;background:#fffdf7;width:var(--w);height:var(--h)}.face img{width:100%;height:100%;display:block}.safe-guide:after{content:'';position:absolute;inset:.25in;border:1px dashed #ab5939;pointer-events:none}.note-area{position:absolute;inset:var(--inset);font:normal var(--size)/var(--leading) var(--hand,Georgia),Georgia,serif;color:#18232f;white-space:pre-wrap;overflow:hidden;overflow-wrap:normal;font-kerning:normal}.blank-face{background:#fffdf7}.open-sheet{position:relative;display:flex;flex-direction:row}.open-sheet.landscape{flex-direction:column}.open-sheet.landscape .front-imposed{transform:rotate(180deg)}.open-sheet.portrait .fold{position:absolute;left:50%;top:0;bottom:0;border-left:1px dashed #898476}.open-sheet.landscape .fold{position:absolute;top:50%;left:0;right:0;border-top:1px dashed #898476}.spread-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.true-size .view-grid{grid-template-columns:1fr}.true-size .stage{padding:2px 12px 14px;display:block;overflow:auto}.true-size .scaled{margin:0 auto}.secondary-row{margin-top:10px;gap:12px}.inline-check{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--ink)}input[type=checkbox]{accent-color:var(--ink);width:16px;height:16px}.hint{font-size:13px;line-height:1.4;color:var(--muted)}.alert{color:#784024;background:#fff0d8;padding:8px 10px;border-left:3px solid #ba7d48}.inspection{border-top:1px solid var(--border);margin-top:22px;padding-top:15px}.inspection-grid{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin:12px 0}.checks{display:grid;gap:6px;margin:10px 0}.output-actions{padding-top:12px;border-top:1px solid var(--border);justify-content:space-between}textarea{resize:vertical;min-height:75px}details{margin:12px 0}summary{color:var(--ink);cursor:pointer;font-weight:600}pre{font:14px/1.6 var(--sans);white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 12px;background:#eff1e8;border-radius:4px}.screen-only{display:block}.print-only{display:none}[hidden]{display:none!important}.storage-status{font-size:13px;color:var(--muted);min-height:1.45em}.persistent-warning{font-size:13px;color:#784024}.calibration{display:inline-block;width:1in;height:6px;border:1px solid #1d2c20;border-top:0;vertical-align:middle;margin-right:5px}.observations dt{font-weight:600}.observations dd{margin-bottom:8px}.ref-link{display:inline-block;color:var(--ink)}
+.dashboard{margin:12px 0;padding:12px 14px;background:#e5ecde;border-radius:6px;display:grid;gap:6px}.dashboard .row{gap:8px 12px}.dashboard strong{overflow-wrap:anywhere;font-weight:650;color:var(--ink)}.supplier-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.supplier-image .stage{padding:0 9px 10px}.supplier-image img{width:100%;height:auto;display:block;object-fit:contain;max-height:320px}.supplier-image .stage{min-height:125px}.local-figure{background:#eeebdf}.supplier-note{margin-top:5px}.source-explanation{margin:5px 0 0}.preview-only{font-size:12px}
+@media(max-width:750px){.controls{grid-template-columns:1fr 1fr}.view-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.inspection-grid{grid-template-columns:1fr;gap:10px}}
+@media(max-width:550px){.controls{grid-template-columns:1fr 1fr}.controls .field:last-child{grid-column:auto}.view-grid{grid-template-columns:1fr}.stage{padding-inline:22px}.toolbar{gap:10px}button,select,.action-link{min-height:41px}.inspection-grid{gap:5px}}
+@media print{html,body,main{margin:0;padding:0;background:#fff;max-width:none}main>.screen-only{display:none!important}.print-only{display:block}.print-page{break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}.print-page:last-child{break-after:auto;page-break-after:auto}.print-page h2{font:600 12pt var(--sans);margin:0 0 .05in}.print-page p{font:9pt/1.3 var(--sans);color:#222;margin:0 0 .07in}.actual-sheet{width:max-content;height:max-content;margin:.13in auto .09in;outline:.5pt solid #888;position:relative}.print-meta{font-size:9pt}.face,.open-sheet{-webkit-print-color-adjust:exact;print-color-adjust:exact}.paper-total{break-before:auto}.print-only .safe-guide:after{display:none}.print-only .face{flex-shrink:0}}
+</style>
+<style id="page-media">@page{size:letter portrait;margin:.3in}</style>
+</head>
+<body><main>
+<div class="screen-only"><header><strong class="brand">SendMyNotes</strong><span class="small muted">Production review · Folded A2</span></header>
+<h1>Card proof book</h1><p>Choose the sender, then compare handwriting in both folded orientations. Record each fit decision from the Handwrytten dashboard.</p>
+<div class="controls"><label class="field">Test suite<select id="profile"></select></label><label class="field">Orientation<select id="format"></select></label><label class="field">Handwriting<select id="style"></select></label><label class="field">Note specimen<select id="specimen"></select></label></div>
+<div class="row between"><span class="small" id="case-id"></span><div class="row"><button type="button" id="previous">← Previous</button><button type="button" id="next">Next case →</button></div></div>
+<p class="case-summary" id="purpose"></p>
+<section class="dashboard" aria-label="Handwrytten dashboard proof"><div class="row between"><div><span class="small muted">Saved Handwrytten design</span><br><strong id="design-reference"></strong></div><div class="row"><a class="action-link primary" id="supplier-link" rel="noopener noreferrer" target="_blank" hidden>Open Handwrytten</a><button type="button" id="copy">Copy exact note</button></div></div><p class="hint" id="dashboard-instructions"></p></section><p id="blocked" class="hint alert" hidden></p>
+<div class="row between toolbar"><div class="row" aria-label="Proof views" role="group"><button type="button" data-view="supplier" aria-pressed="false" hidden>Supplier images</button><button type="button" data-view="faces" aria-pressed="true">Local faces</button><button type="button" data-view="spreads" aria-pressed="false">Local spreads</button></div><div class="row"><label class="inline-check"><input type="checkbox" id="actual">100% CSS size</label><button id="print" type="button">Print local sheets</button></div></div>
+<p id="surface-source" class="hint source-explanation"></p><div id="surface-wrap"><div id="surfaces" class="view-grid"></div></div><div class="row between secondary-row"><span class="hint" id="format-caption"></span><label class="inline-check"><input type="checkbox" id="guides">Show ¼ in artwork safe guide</label></div>
+<p class="small" id="size-help" hidden>Screen inches depend on display zoom. Print at 100% or Actual size, turn off headers and footers, and measure the one-inch rule.</p><p class="small" id="font-state" role="status"></p><p class="hint" id="overflow" role="status"></p>
+<details id="note-details"><summary>Exact note and print settings</summary><p class="hint">The greeting, body and sign-off are separated by two newline characters. The downloaded PNGs show upright folded trim. To check the fold, print the two separate sheets at 100% and measure the rule on each.</p><pre id="exact-note"></pre><div class="row"><a id="download-front" class="action-link" download>Download front PNG</a><a id="download-back" class="action-link" download>Download back PNG</a></div></details>
+<section class="inspection"><div class="row between"><h2>Review this case</h2><span class="small muted" id="review-count"></span></div><p class="hint">The dashboard preview is the acceptance check. Record local layout observations separately.</p><div class="inspection-grid"><div><label class="field">Evidence being reviewed<select id="level"><option value="supplier">Handwrytten dashboard</option><option value="local">Local rendering</option></select></label><div class="checks" id="checks"></div></div><div><label class="field">Observation<textarea id="observation" rows="3" placeholder="Record a clipped line, a reversed face or a legibility issue."></textarea></label><label class="field" id="reference-label" hidden>Evidence reference<input type="text" id="reference" placeholder="Dashboard screenshot filename or supplier URL"></label><label class="field">Decision<select id="outcome"><option value="unreviewed">Unreviewed</option><option value="pass">Pass</option><option value="revise">Needs changes</option><option value="blocked">Blocked</option></select></label></div></div><div class="row output-actions"><span class="storage-status" id="saved" role="status"></span><button type="button" id="export">Export review JSON</button></div><p class="persistent-warning" id="store-warning" hidden></p></section>
+</div><section class="print-only" id="print-pages" aria-label="Full-size printed spreads"></section>
+</main><script id="proof-data" type="application/json">__PROOF_DATA__</script>
+<script>
+(() => {
+  'use strict';
+  const get = id => document.getElementById(id);
+  const data = JSON.parse(get('proof-data').textContent);
+  const {formats, styles, specimens, profiles} = data;
+  const layoutVersion = 'dashboard-profiles-v2';
+  const storageKey = ['sendmynotes-proof-review', layoutVersion, data.version].join(':');
+  const reviewLevels = ['supplier', 'local'];
+  const reviewChecks = [
+    ['fold', 'Front is upright when folded and opens at the intended edge.'],
+    ['art', 'Corner marks, edge labels and critical artwork survive the trim.'],
+    ['plate', 'The house and all imprint lines are upright, centered and legible.'],
+    ['panel', 'Handwriting occupies the correct panel and clears the fold.'],
+    ['text', 'Greeting, line breaks and sign-off fit. Every glyph is legible.']
+  ];
+  const familyNames = new Map();
+  const fontResults = new Map();
+  let view = 'supplier', records = Object.create(null), figures = [], proofEpoch = 0;
+  let localAvailable = true;
+  function fieldElement(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (typeof text === 'string') node.textContent = text;
+    return node;
+  }
+  function appendOptions(parent, items) {
+    for (const item of items) {
+      const option = fieldElement('option', '', item.displayName && item.displayName !== item.label ? `${item.displayName} (${item.label})` : item.label);
+      option.value = item.id;
+      parent.append(option);
+    }
+  }
+  function styleGroups(profile) {
+    const candidates = profile.styleIds.map(id => styles.find(style => style.id === id)).filter(Boolean);
+    return [candidates, styles.filter(style => !profile.styleIds.includes(style.id))];
+  }
+  const orderedFormats = [...formats].sort((a,b)=>Number(b.id === 'landscape') - Number(a.id === 'landscape'));
+  const orderedProfiles = [...profiles].sort((a,b)=>Number(b.id === 'corporate') - Number(a.id === 'corporate'));
+  appendOptions(get('format'), orderedFormats);appendOptions(get('profile'), orderedProfiles);
+  function fillSuite() {
+    const profile = profiles.find(item => item.id === get('profile').value);
+    get('style').replaceChildren();get('specimen').replaceChildren();
+    styleGroups(profile).forEach((items,index)=>{
+      if (!items.length) return;
+      const group=fieldElement('optgroup');group.label=index === 0 ? 'Suggested for this suite' : 'Other available handwriting';
+      appendOptions(group,items);get('style').append(group);
+    });
+    appendOptions(get('specimen'),specimens.filter(s=>s.profileId===profile.id));
+  }
+  fillSuite();
+  function current() {
+    const profile = profiles.find(v => v.id === get('profile').value);
+    const format = formats.find(v => v.id === get('format').value);
+    const style = styles.find(v => v.id === get('style').value);
+    const specimen = specimens.find(v => v.profileId === profile.id && v.id === get('specimen').value);
+    const caseId = [profile.id, format.id, style.id, specimen.id].join('/');
+    return {profile, format, style, specimen, caseId, text:[specimen.greeting,specimen.body,specimen.signoff].join('\n\n')};
+  }
+  const catalog = [];
+  for (const profile of orderedProfiles) for (const format of orderedFormats) {
+    for (const style of styleGroups(profile).flat()) for (const specimen of specimens.filter(s=>s.profileId===profile.id)) {
+      catalog.push([profile.id,format.id,style.id,specimen.id].join('/'));
+    }
+  }
+  const caseCount = catalog.length;
+  const caseIndex = () => catalog.indexOf(current().caseId);
+  function move(delta) {
+    const next = catalog[caseIndex()+delta];
+    if (!next) return;
+    const [suite,format,style,specimen] = next.split('/');
+    if (get('profile').value!==suite) {get('profile').value=suite;fillSuite();}
+    get('format').value=format;get('style').value=style;get('specimen').value=specimen;
+    renderCase();
+  }
+  function openFont(style) {
+    if (fontResults.has(style.id)) return fontResults.get(style.id);
+    const promise = (async () => {
+      if (!style.fontData || !/^data:font\//.test(style.fontData) || !window.FontFace) return false;
+      try {
+        const name = 'ProofHand' + styles.indexOf(style);
+        const font = await new FontFace(name, `url(${style.fontData})`).load();
+        document.fonts.add(font);familyNames.set(style.id, name);return true;
+      } catch { return false; }
+    })();
+    fontResults.set(style.id, promise);
+    return promise;
+  }
+  function createFace(kind, state, withGuides) {
+    const face = fieldElement('div', 'face');
+    if (kind === 'blank') {face.classList.add('blank-face');return face;}
+    if (kind === 'inside') {
+      const note = fieldElement('div', 'note-area', state.text);
+      face.append(note);
+    } else {
+      const img = fieldElement('img');img.src = state.format[kind];img.alt = `${state.format.label} ${kind === 'back' ? 'outside back with colophon' : 'asymmetric front at folded trim'}`;
+      face.append(img);
+      if (withGuides) face.classList.add('safe-guide');
+    }
+    return face;
+  }
+  function createSpread(side, state, withGuides, drawFold) {
+    const landscape = state.format.id === 'landscape';
+    const sheet = fieldElement('div', `open-sheet ${state.format.id}`);
+    const ordered = side === 'interior' ? ['blank','inside'] : (landscape ? ['front','back'] : ['back','front']);
+    for (const kind of ordered) {const panel = createFace(kind, state, withGuides);if (kind === 'front') panel.classList.add('front-imposed');sheet.append(panel);}
+    if (drawFold) sheet.append(fieldElement('i', 'fold'));
+    return sheet;
+  }
+  function pngLink(kind, state) {
+    const link = fieldElement('a', '', 'PNG');
+    link.href = state.format[kind];link.download = `${state.format.id}-${kind}-upright-trim.png`;
+    link.setAttribute('aria-label', `Download ${state.format.label} ${kind} PNG`);
+    return link;
+  }
+  function addFigure(kind, label, state, spread=false) {
+    const figure = fieldElement('figure','proof'), caption = fieldElement('figcaption');
+    caption.append(fieldElement('strong','',label));if (['front','back'].includes(kind)) caption.append(pngLink(kind,state));
+    const stage = fieldElement('div','stage'), scaled = fieldElement('div','scaled'), surface = fieldElement('div','surface');
+    const guide = get('guides').checked;
+    surface.append(spread ? createSpread(kind,state,guide,true) : createFace(kind,state,guide));
+    scaled.append(surface);stage.append(scaled);figure.append(caption,stage);get('surfaces').append(figure);
+    const {widthIn,heightIn,id} = state.format;
+    figures.push({stage,scaled,surface,width:widthIn*96*(spread && id==='portrait'?2:1),height:heightIn*96*(spread && id==='landscape'?2:1)});
+  }
+  function resize() {
+    const actual = get('actual').checked;
+    for (const {stage,scaled,surface,width,height} of figures) {
+      const style = getComputedStyle(stage);
+      const available = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const factor = actual ? 1 : Math.min(1, Math.max(0,available)/width);
+      scaled.style.width = (width*factor)+'px';scaled.style.height = (height*factor)+'px';
+      surface.style.width = width+'px';surface.style.height = height+'px';surface.style.transform = 'scale('+factor+')';
+    }
+  }
+  function makePrintPages(state) {
+    const pages = get('print-pages');pages.replaceChildren();
+    for (const side of ['exterior','interior']) {
+      const page = fieldElement('section','print-page');
+      page.append(fieldElement('h2','',`${state.format.label} · ${side === 'exterior' ? 'Outside spread' : 'Inside spread'}`));
+      page.append(fieldElement('p','',`${state.style.label} · ${state.specimen.label} · ${state.caseId}`));
+      const mounted = fieldElement('div','actual-sheet');mounted.append(createSpread(side,state,false,true));page.append(mounted);
+      const calibration = fieldElement('p','print-meta');calibration.append(fieldElement('i','calibration'),document.createTextNode(' 1 inch · Print at 100% · Trim and fold study'));
+      page.append(calibration);page.append(fieldElement('p','',`Local layout proof · ${String(data.version)}`));
+      if (side === 'interior') page.append(fieldElement('p','',state.specimen.expected === 'block' ? 'Blocking specimen · Local preview only.' : 'Compare the note with the Handwrytten dashboard preview.'));
+      pages.append(page);
+    }
+    get('page-media').textContent = `@page{size:letter ${state.format.id==='portrait'?'landscape':'portrait'};margin:.3in}`;
+  }
+  function renderViews() {
+    const state = current(), grid = get('surfaces');
+    grid.replaceChildren();figures=[];
+    const supplied=Object.entries(state.format.supplierImages || {}).filter(([key,src])=>['front','back','inside'].includes(key) && /^data:image\//.test(src));
+    document.querySelector('[data-view="supplier"]').hidden=!supplied.length;
+    if (view==='supplier' && !supplied.length) view='faces';
+    grid.classList.toggle('supplier-grid',view==='supplier');
+    get('surface-source').textContent=view==='supplier' ? 'Captured from the saved supplier design. Its inside image shows the base design. The selected note appears in the local study and can be pasted into the dashboard.' : 'Local preview from the trim artwork and embedded handwriting file. Use the dashboard preview to decide supplier fit.';
+    grid.classList.toggle('spread-grid',view==='spreads');
+    get('surface-wrap').classList.toggle('true-size',get('actual').checked);
+    get('size-help').hidden = !get('actual').checked;get('guides').disabled=view==='supplier';
+    if (view === 'supplier') {
+      for (const [kind,src] of supplied) {
+        const figure=fieldElement('figure','proof supplier-image');
+        const label={front:'Supplier front',back:'Supplier back',inside:'Supplier inside base'}[kind];
+        const img=fieldElement('img');img.src=src;img.alt=`${state.format.label} ${label}`;
+        const stage=fieldElement('div','stage');stage.append(img);
+        const caption=fieldElement('figcaption');caption.append(fieldElement('strong','',label));
+        figure.append(caption,stage);grid.append(figure);
+      }
+      addFigure('inside','Local note study',state);grid.lastElementChild.classList.add('local-figure');
+    } else if (view === 'faces') {addFigure('front','Front',state);addFigure('back','Outside back',state);addFigure('inside','Local writing panel',state);}
+    else {addFigure('exterior','Outside at the fold',state,true);addFigure('interior','Inside when opened',state,true);}
+    for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed',String(b.dataset.view===view));
+    for (const face of ['front','back']) {const a=get('download-'+face);const link=pngLink(face,state);a.href=link.href;a.download=link.download;}
+    makePrintPages(state);resize();
+    requestAnimationFrame(checkFit);
+  }
+  function checkFit() {
+    const area = get('surfaces').querySelector('.note-area');
+    if (!area) return;
+    const overflow = area.scrollHeight > area.clientHeight + 1 || area.scrollWidth > area.clientWidth + 1;
+    const line = get('overflow');line.classList.toggle('alert',overflow);
+    line.textContent = overflow ? 'Local preview overflows the writing box. Compare line endings and the sign-off against the supplier proof.' : 'The note stays within the local writing box. Check the dashboard preview for line endings and signature clearance.';
+  }
+  function setSupplierLink(state) {
+    const receipt = data.supplier || {}, card = (receipt.cards || []).find(c=>c.id===state.format.id);
+    const link=get('supplier-link');link.hidden=true;link.removeAttribute('href');
+    get('design-reference').textContent=card ? `${card.name} · ID ${card.cardId}` : 'No saved design receipt for this orientation.';
+    const suggested=state.profile.styleIds.includes(state.style.id) ? 'Suggested style' : 'Additional style';
+    get('dashboard-instructions').textContent=state.specimen.expected==='block' ? 'Validation control. Inspect this note locally.' : `Find the saved design in My Custom Cards, paste this note and choose ${state.style.label}. ${suggested} for ${state.profile.label.toLowerCase()}. Stop at the dashboard preview.`;
+    if (!card || !receipt.library) return;
+    try {const url = new URL(receipt.library);if(url.protocol==='https:' && (url.hostname==='handwrytten.com' || url.hostname.endsWith('.handwrytten.com'))) {link.href=url.href;link.hidden=false;}} catch {}
+  }
+  function renderCase() {
+    const state = current(), index = caseIndex(), epoch = ++proofEpoch;
+    get('case-id').textContent = `Case ${index+1} of ${caseCount} · ${state.caseId}`;
+    get('previous').disabled=index===0;get('next').disabled=index===caseCount-1;
+    get('purpose').textContent=state.specimen.purpose;get('blocked').hidden=state.specimen.expected!=='block';
+    get('blocked').textContent='Expected to block at validation. Keep this fixture in local review.';
+    get('exact-note').textContent=state.text;setSupplierLink(state);get('copy').textContent='Copy exact note';
+    const format = state.format, landscape = format.id==='landscape';
+    get('format-caption').textContent = `${format.widthIn} × ${format.heightIn} in folded · Dimension ${format.dimensionId} · ${landscape?'Top fold, writing below':'Left fold, writing on the right'}`;
+    document.documentElement.style.setProperty('--w',format.widthIn+'in');document.documentElement.style.setProperty('--h',format.heightIn+'in');
+    // Keep physical type size and margins stable while reducing the entire panel for screen review.
+    document.documentElement.style.setProperty('--inset','.35in');document.documentElement.style.setProperty('--size','15pt');document.documentElement.style.setProperty('--leading','1.22');
+    document.documentElement.style.setProperty('--hand',familyNames.get(state.style.id)||'Georgia');
+    get('font-state').textContent='Preparing local font…';get('print').disabled=true;
+    renderViews();loadReview();
+    openFont(state.style).then(loaded=>{if(epoch!==proofEpoch)return;
+      document.documentElement.style.setProperty('--hand',familyNames.get(state.style.id)||'Georgia');
+      get('font-state').textContent=(loaded ? `${state.style.label} · Embedded handwriting file.` : `${state.style.label} · Font unavailable; preview uses Georgia fallback.`)+' Local study uses 15 pt type, 1.22 line spacing and a 0.35 in writing inset.';
+      get('print').disabled=false;requestAnimationFrame(checkFit);
+    });
+  }
+  function showStorageError() {
+    localAvailable=false;get('store-warning').hidden=false;
+    get('store-warning').textContent='Browser storage is unavailable. Export this review before closing the file.';
+  }
+  try {
+    const raw=localStorage.getItem(storageKey);
+    if (raw) {const saved=JSON.parse(raw);if(saved && saved.version===data.version && typeof saved.records==='object' && saved.records) records=saved.records;}
+  } catch {showStorageError();}
+  function blankReview() {return {checks:{},observation:'',reference:'',outcome:'unreviewed'};}
+  for (const [id,label] of reviewChecks) {
+    const item=fieldElement('label','inline-check'), box=fieldElement('input');box.type='checkbox';box.dataset.check=id;
+    box.addEventListener('change',saveReview);item.append(box,document.createTextNode(label));get('checks').append(item);
+  }
+  function updateReviewCount() {
+    const level=get('level').value;
+    const n=Object.values(records).filter(entry=>entry && entry[level] && entry[level].outcome!=='unreviewed').length;
+    get('review-count').textContent=`${n} of ${caseCount} cases decided at this evidence level`;
+  }
+  function loadReview() {
+    const state=current(), level=get('level').value;
+    const record=(records[state.caseId]||{})[level]||blankReview();
+    for (const box of get('checks').querySelectorAll('input')) box.checked=!!record.checks?.[box.dataset.check];
+    get('observation').value=record.observation||'';get('reference').value=record.reference||'';get('outcome').value=record.outcome||'unreviewed';
+    get('reference-label').hidden=level==='local';get('saved').textContent=record.updatedAt?'Last edited '+new Date(record.updatedAt).toLocaleString():'No review recorded at this level.';updateReviewCount();
+  }
+  function saveReview() {
+    const {caseId}=current(), level=get('level').value;
+    if(!reviewLevels.includes(level))return;
+    const record={checks:{},observation:get('observation').value,reference:get('reference').value,outcome:get('outcome').value,updatedAt:new Date().toISOString()};
+    for (const box of get('checks').querySelectorAll('input'))record.checks[box.dataset.check]=box.checked;
+    if (!records[caseId]) records[caseId]={};records[caseId][level]=record;
+    if (localAvailable) {try{localStorage.setItem(storageKey,JSON.stringify({version:data.version,records}));}catch{showStorageError();}}
+    get('saved').textContent=localAvailable?'Saved in this browser.':'Saved for this open session.';updateReviewCount();
+  }
+  function exportReview() {
+    const exported={schema:'group-card-proof-review-v2',layoutVersion,version:data.version,exportedAt:new Date().toISOString(),caseCount,records};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(exported,null,2)+'\n'],{type:'application/json'}));
+    const a=fieldElement('a');a.href=url;a.download='card-proof-review-'+String(data.version).replace(/[^\w.-]+/g,'-').slice(0,60)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  get('copy').onclick=async()=>{
+    const value=current().text;
+    try{await navigator.clipboard.writeText(value);get('copy').textContent='Copied';}catch{
+      get('note-details').open=true;const range=document.createRange();range.selectNodeContents(get('exact-note'));const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+      get('copy').textContent='Note selected · copy with keyboard';
+    }
+  };
+  for(const id of ['format','style','specimen'])get(id).onchange=()=>{get('copy').textContent='Copy exact note';renderCase();};
+  get('profile').onchange=()=>{fillSuite();renderCase();};
+  get('previous').onclick=()=>move(-1);get('next').onclick=()=>move(1);
+  get('actual').onchange=renderViews;get('guides').onchange=renderViews;
+  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;renderViews();});
+  get('level').onchange=loadReview;get('outcome').onchange=saveReview;get('observation').oninput=saveReview;get('reference').oninput=saveReview;
+  get('export').onclick=exportReview;get('print').onclick=()=>window.print();window.addEventListener('resize',resize);
+  renderCase();
+})();
+</script></body></html>

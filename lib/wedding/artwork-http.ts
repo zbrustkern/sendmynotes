@@ -1,4 +1,4 @@
-import {ARTWORK_LIMITS, WeddingArtworkError, artworkId} from './artwork-policy';
+import {ARTWORK_LIMITS, WeddingArtworkError, artworkId, artworkComposition, weddingArtworkPreset} from './artwork-policy';
 import {composeWeddingArtwork, intakeWeddingArtwork, readWeddingArtwork, WeddingArtworkSelection} from './artwork';
 import {adoptWeddingStudioArtwork} from './artwork-studio';
 import type {NextRequest} from 'next/server';
@@ -76,13 +76,21 @@ export function createWeddingArtworkHandlers(authorize:Authorize, api={intake:in
         let result:WeddingArtworkSelection;
         if(type.toLowerCase().startsWith('multipart/form-data')) {
           // The service reserves project and deployment concurrency before receiving bytes.
-          result=await api.intake(actor.projectId,async()=>parseArtworkMultipart(await readArtworkRequest(req,ARTWORK_LIMITS.requestBytes),type),{},ctx);
+          const params=new URL(req.url).searchParams;
+          const settings=artworkComposition({orientation:params.get('orientation')??undefined,fit:params.get('fit')??undefined});
+          result=await api.intake(actor.projectId,async()=>parseArtworkMultipart(await readArtworkRequest(req,ARTWORK_LIMITS.requestBytes),type),settings,ctx);
         } else if(/^application\/json(?:;|$)/i.test(type)) {
           let body:Record<string,unknown>;
           try {body=JSON.parse((await readArtworkRequest(req,8192)).toString('utf8'));}catch(error){if(error instanceof WeddingArtworkError)throw error;throw new WeddingArtworkError('invalid_json','The artwork request is invalid.');}
           if(!body||typeof body!=='object'||Array.isArray(body))throw new WeddingArtworkError('invalid_request','The artwork request is invalid.');
-          if(body.action==='compose'){artworkId(body.assetId);result=await api.compose(actor.projectId,body.assetId,body,ctx);}
-          else if(body.action==='adoptStudio'){if(!actor.verified)throw new WeddingArtworkError('sign_in_required','Sign in with your verified account to use Studio artwork.',401);artworkId(body.designId);result=await api.adopt(req,actor.projectId,body.designId,ctx);}
+          if(body.action==='compose'){
+            if ((body.assetId === undefined) === (body.presetId === undefined)) throw new WeddingArtworkError('invalid_source','Choose one card front.');
+            const source = body.presetId ?? body.assetId;
+            artworkId(source);
+            if ((body.presetId !== undefined) !== Boolean(weddingArtworkPreset(source))) throw new WeddingArtworkError('not_found','Card front not found.',404);
+            result=await api.compose(actor.projectId,source,body,ctx);
+          }
+          else if(body.action==='adoptStudio'){if(!actor.verified)throw new WeddingArtworkError('sign_in_required','Sign in with your verified account to use Studio artwork.',401);artworkId(body.designId);result=await api.adopt(req,actor.projectId,body.designId,{...ctx,orientation:artworkComposition({orientation:body.orientation}).orientation});}
           else throw new WeddingArtworkError('invalid_action','Choose upload, crop or an accepted Studio front.');
         } else throw new WeddingArtworkError('unsupported_type','Send an image file or crop settings.',415);
         await ctx.authorize();

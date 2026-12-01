@@ -11,10 +11,17 @@ export const ARTWORK_LIMITS = {
 export class WeddingArtworkError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); this.name = 'WeddingArtworkError'; }
 }
-export type ArtworkComposition = {fit: 'cover'|'contain'; zoom: number; x: number; y: number; lettering: {text: string; treatment: 'classic-serif'|'gentle-arch'|'playful-stack'}};
+export type ArtworkOrientation = 'portrait' | 'landscape';
+export function artworkDimensions(orientation: ArtworkOrientation = 'portrait') {
+  return orientation === 'landscape'
+    ? {width: ARTWORK_LIMITS.height, height: ARTWORK_LIMITS.width}
+    : {width: ARTWORK_LIMITS.width, height: ARTWORK_LIMITS.height};
+}
+export type ArtworkComposition = {orientation: ArtworkOrientation; fit: 'cover'|'contain'; zoom: number; x: number; y: number; lettering: {text: string; treatment: 'classic-serif'|'gentle-arch'|'playful-stack'}};
 export function artworkComposition(value: unknown): ArtworkComposition {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new WeddingArtworkError('invalid_composition', 'Choose crop and lettering settings.');
   const v = value as Record<string, unknown>;
+  if (v.orientation !== undefined && v.orientation !== 'portrait' && v.orientation !== 'landscape') throw new WeddingArtworkError('invalid_orientation', 'Choose portrait or landscape.');
   if (v.fit !== undefined && v.fit !== 'cover' && v.fit !== 'contain') throw new WeddingArtworkError('invalid_fit', 'Choose crop or fit.');
   const number = (name: string, fallback: number, min: number, max: number) => {
     const n = v[name] ?? fallback;
@@ -31,7 +38,7 @@ export function artworkComposition(value: unknown): ArtworkComposition {
   }
   if (text.length > 200 || /[\u0000-\u0009\u000b-\u001f\u007f]/.test(text)) throw new WeddingArtworkError('invalid_lettering', 'Use plain words on at most three lines.');
   if (Array.from(new Intl.Segmenter(undefined, {granularity: 'grapheme'}).segment(text)).length > 40 || text.split('\n').length > 3) throw new WeddingArtworkError('text_too_long', 'Use up to 40 characters on at most three lines.');
-  return {fit: v.fit === 'contain' ? 'contain' : 'cover', zoom: number('zoom', 1, 1, 3), x: number('x', 0, -1, 1), y: number('y', 0, -1, 1), lettering: {text, treatment}};
+  return {orientation: v.orientation === 'landscape' ? 'landscape' : 'portrait', fit: v.fit === 'contain' ? 'contain' : 'cover', zoom: number('zoom', 1, 1, 3), x: number('x', 0, -1, 1), y: number('y', 0, -1, 1), lettering: {text, treatment}};
 }
 export function artworkId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) throw new WeddingArtworkError('not_found', 'Card front not found.', 404);
@@ -59,18 +66,23 @@ export function assertStillArtwork(bytes: Buffer, mime: string): void {
 }
 /** For already authorized, hash-verified private masters only. This does not
  * decode, resize, strip metadata, or accept a new user upload. */
-export function assertNormalizedWeddingFront(bytes:Buffer):void {
+export function assertNormalizedWeddingFront(bytes:Buffer):ArtworkOrientation {
   if(!bytes.length||bytes.length>ARTWORK_LIMITS.inputBytes)throw new WeddingArtworkError('normalized_front_required','Choose an approved normalized card front.',409);
   assertStillArtwork(bytes,'image/png');
-  if(bytes.length<33||bytes.readUInt32BE(8)!==13||bytes.toString('ascii',12,16)!=='IHDR'||bytes.readUInt32BE(16)!==ARTWORK_LIMITS.width||bytes.readUInt32BE(20)!==ARTWORK_LIMITS.height||bytes[24]!==8||![2,6].includes(bytes[25])||bytes[26]!==0||bytes[27]!==0||bytes[28]!==0)throw new WeddingArtworkError('normalized_front_required','Choose an approved A2 PNG front.',409);
+  const width = bytes.length >= 24 ? bytes.readUInt32BE(16) : 0;
+  const height = bytes.length >= 24 ? bytes.readUInt32BE(20) : 0;
+  const orientation = width > height ? 'landscape' : 'portrait';
+  const expected = artworkDimensions(orientation);
+  if(bytes.length<33||bytes.readUInt32BE(8)!==13||bytes.toString('ascii',12,16)!=='IHDR'||width!==expected.width||height!==expected.height||bytes[24]!==8||![2,6].includes(bytes[25])||bytes[26]!==0||bytes[27]!==0||bytes[28]!==0)throw new WeddingArtworkError('normalized_front_required','Choose an approved A2 PNG front.',409);
   let offset=8,hasPixels=false;
   const permitted=new Set(['IHDR','IDAT','IEND','pHYs','sRGB','gAMA','cHRM']);
   while(offset+12<=bytes.length){const length=bytes.readUInt32BE(offset),type=bytes.toString('ascii',offset+4,offset+8);
     if(!permitted.has(type))throw new WeddingArtworkError('normalized_front_required','This front needs authenticated re-selection before transfer.',409);
     if(type==='IDAT')hasPixels=true;
     offset+=length+12;
-    if(type==='IEND'){if(!hasPixels||length!==0||offset!==bytes.length)throw new WeddingArtworkError('normalized_front_required','Choose an approved normalized card front.',409);return;}
+    if(type==='IEND'){if(!hasPixels||length!==0||offset!==bytes.length)throw new WeddingArtworkError('normalized_front_required','Choose an approved normalized card front.',409);return orientation;}
   }
+  throw new WeddingArtworkError('normalized_front_required','Choose an approved normalized card front.',409);
 }
 export const WEDDING_ARTWORK_PRESETS = Object.freeze({
   'preset-thankyou-botanical': '/presets/thank-you-botanical.jpg',
