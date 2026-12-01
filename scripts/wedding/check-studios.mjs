@@ -1,10 +1,11 @@
 // Hosted smoke for a fresh, anonymous browser. It never creates a reservation, payment or order.
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
+import https from 'node:https';
 
 const origins = {
   production: 'https://sendmynotes.com',
-  staging: 'https://sendmynotes-staging--sendmynotes-staging.us-central1.hosted.app',
+  staging: 'https://staging.sendmynotes.com',
 };
 const environment = process.argv[2];
 const origin = origins[environment];
@@ -33,7 +34,25 @@ async function call(studio,path,{body,headers={},profile=true,method=body?'POST'
   assert.equal(url.origin,origin);
   const requestHeaders = {Origin:origin,Referer:origin+studio.path,Cookie:[...jar].map(([k,v])=>k+'='+v).join('; '),...headers};
   if (profile) requestHeaders['x-smn-studio']=studio.id;
-  const response=await fetch(url,{method,headers:requestHeaders,body,redirect:'error',signal:AbortSignal.timeout(65000)});
+  // Preserve a browser's exact Origin header. Some Node fetch versions replace
+  // it with "null" when redirect handling is disabled.
+  const request=new Request(url,{method,headers:requestHeaders,body});
+  const payload=request.body ? Buffer.from(await request.arrayBuffer()) : undefined;
+  const response=await new Promise((resolve,reject)=>{
+    const outgoing=https.request(url,{method,headers:Object.fromEntries(request.headers),signal:AbortSignal.timeout(65000)},incoming=>{
+      const headers=new Headers();
+      for(let i=0;i<incoming.rawHeaders.length;i+=2) headers.append(incoming.rawHeaders[i],incoming.rawHeaders[i+1]);
+      const status=incoming.statusCode;
+      if(status>=300 && status<400){incoming.resume();reject(new Error('Unexpected hosted redirect'));return;}
+      const parts=[];
+      let size=0;
+      incoming.on('data',part=>{size+=part.length;if(size>24*1024*1024){incoming.destroy(new Error('Hosted response exceeded fixture limit'));return;}parts.push(part);});
+      incoming.on('error',reject);
+      incoming.on('end',()=>resolve(new Response([204,205,304].includes(status)?null:Buffer.concat(parts),{status,headers})));
+    });
+    outgoing.on('error',reject);
+    outgoing.end(payload);
+  });
   remember(response);
   return response;
 }
