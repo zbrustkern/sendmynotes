@@ -13,7 +13,7 @@ import {
 } from "@/lib/wedding/attribution-client";
 import { CardPanel } from "./CardPanel";
 import { weddingAddressReady } from "@/lib/wedding/domain";
-import { PeoplePanel } from "./PeoplePanel";
+import { PeoplePanel, PrivateLink } from "./PeoplePanel";
 import { WritingPanel } from "./WritingPanel";
 import { Rates, ReviewPanel } from "./ReviewPanel";
 import { SharingPanel } from "./SharingPanel";
@@ -59,6 +59,9 @@ export function WeddingWorkspace({
     [editId, setEditId] = useState<string | null>(null),
     [reviewNoteId, setReviewNoteId] = useState<string | null>(null),
     [newStart, setNewStart] = useState(false),
+    [returnLink, setReturnLink] = useState(""),
+    [returnInviteId, setReturnInviteId] = useState(""),
+    [returnLinkSaved, setReturnLinkSaved] = useState(false),
     [estimate, setEstimate] = useState(String(studio.sampleSize)),
     [intl, setIntl] = useState("0");
   const { loading: authLoading } = useAuth();
@@ -194,13 +197,39 @@ export function WeddingWorkspace({
     });
   }, [showingLanding, state, stagingReviewOnly]);
 
-  async function start(sample: boolean, forceNew = false) {
+  async function saveReturnLink() {
     setBusy(true);
     setError("");
     try {
+      for (const flush of flushers.current) if (!(await flush())) return;
+      const result = await mutate("invite", {kind: "device"});
+      if (typeof result.link !== "string" || !result.link) throw new Error("Could not create a return link.");
+      setReturnLink(result.link);
+      setReturnInviteId(String(result.inviteId || ""));
+      setReturnLinkSaved(false);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function start(sample: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      if (state && !synthetic) {
+        if (!returnLink || !returnLinkSaved || !returnInviteId) throw new Error("Save a return link before starting a new project.");
+        const current = await weddingRequest<Snapshot>("project");
+        if (current.project.id !== state.project.id || !current.invites?.some(i => i.inviteId === returnInviteId && i.expiresAt > Date.now())) {
+          setReturnLink(""); setReturnInviteId(""); setReturnLinkSaved(false);
+          throw new Error("This return link is no longer active. Get a new link before switching.");
+        }
+      }
+      for (const flush of flushers.current) if (!(await flush())) return;
       const d = await mutate("create", {
         sample,
-        new: forceNew || newStart || Boolean(state),
+        new: Boolean(state),
         attribution: readWeddingAttributionPayload(),
       });
       if (fragment.current) {
@@ -209,6 +238,9 @@ export function WeddingWorkspace({
       }
       setStep(sample ? 1 : 0);
       setNewStart(false);
+      setReturnLink("");
+      setReturnInviteId("");
+      setReturnLinkSaved(false);
       setNotice(
         sample
           ? `Exploring ${studio.sampleSize} fictional recipients.`
@@ -261,43 +293,6 @@ export function WeddingWorkspace({
         <Link href="/">SendMyNotes</Link>
         <div className="wed-top-right">
           <span>{studio.label}</span>
-          {state && !newStart && (
-            <nav className="wed-top-nav" aria-label="Workspace navigation">
-              <button
-                type="button"
-                className="wed-link-btn"
-                onClick={() => setNewStart(true)}
-              >
-                Overview
-              </button>
-              {!synthetic && (
-                <button
-                  type="button"
-                  className="wed-link-btn"
-                  disabled={busy}
-                  onClick={() => void start(true, true)}
-                >
-                  Sample project
-                </button>
-              )}
-              <button
-                type="button"
-                className="wed-link-btn"
-                disabled={busy}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Start a blank card project? Your current project stays saved via its backup link.",
-                    )
-                  ) {
-                    void start(false, true);
-                  }
-                }}
-              >
-                Start fresh
-              </button>
-            </nav>
-          )}
         </div>
       </header>
       {loading ? (
@@ -545,6 +540,7 @@ export function WeddingWorkspace({
             {step === 2 && (
               <WritingPanel
                 {...props}
+                onAddRecipients={() => void navigate(1)}
                 reviewNoteId={reviewNoteId}
                 registerFlush={registerFlush}
                 onContinueToReview={() => void navigate(3)}
@@ -553,6 +549,7 @@ export function WeddingWorkspace({
             {step === 3 && (
               <ReviewPanel
                 {...props}
+                onAddRecipients={() => void navigate(1)}
                 fixRow={row=>{
                   if (!weddingAddressReady(row)) {setEditId(row.id); void navigate(1);return;}
                   setReviewNoteId(row.id);
@@ -562,7 +559,7 @@ export function WeddingWorkspace({
                 stagingReviewOnly={stagingReviewOnly}
               />
             )}
-            {step < 3 && (
+            {step < 3 && (step !== 2 || state.households.length > 0) && (
               <div className="wed-actions">
                 <button
                   className="wed-primary"
@@ -580,6 +577,20 @@ export function WeddingWorkspace({
               </p>
             )}
             <SharingPanel {...props} />
+            {!synthetic && !state.project.activeBatchId && state.actor.role === "owner" && (
+              <details className="wed-panel">
+                <summary>Start another project</summary>
+                {returnLink ? <>
+                    <PrivateLink link={returnLink}/>
+                    <label><input type="checkbox" checked={returnLinkSaved} onChange={e => setReturnLinkSaved(e.target.checked)} /> I saved my private return link.</label>
+                  </> : <>
+                    <p>Save a private link to reopen this project. The link can be used once within seven days.</p>
+                    <button type="button" disabled={busy} onClick={() => void saveReturnLink()}>Get my return link</button>
+                  </>}
+                <button type="button" disabled={busy || !(returnLink && returnLinkSaved)}
+                  onClick={() => void start(false)}>Start a new blank project</button>
+              </details>
+            )}
           </>
         )
       )}

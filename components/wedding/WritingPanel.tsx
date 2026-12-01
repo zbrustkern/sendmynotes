@@ -102,6 +102,7 @@ type WritingProps = PanelProps & {
   reviewNoteId?:string|null;
   registerFlush: (cb: () => Promise<boolean>) => () => void;
   onContinueToReview?: () => void;
+  onAddRecipients: () => void;
 };
 
 export function WritingPanel(props: WritingProps) {
@@ -111,6 +112,7 @@ export function WritingPanel(props: WritingProps) {
     notify,
     registerFlush,
     onContinueToReview,
+    onAddRecipients,
   } = props;
   const studio = studioProfile(p.profile);
   const starters = !p.profile || p.profile==='wedding' ? BRIDAL_STARTERS : [
@@ -329,8 +331,16 @@ export function WritingPanel(props: WritingProps) {
       setLastAssignment((left) => left.filter((a) => !ids.includes(a.id)));
     }
   }
+  const addRecipients = !households.length && (
+    <section className="wed-panel">
+      <h2>Add your first recipients</h2>
+      <p>Upload your {studio.list} or add one person to preview their greeting and personalize their card.</p>
+      <button type="button" className="wed-primary" onClick={onAddRecipients}>Add recipients</button>
+    </section>
+  );
   return (
     <>
+      {addRecipients}
       <div className="wed-progress-wrap">
         <div className="wed-progress-head">
           <strong>{progressSummary}</strong>
@@ -563,7 +573,7 @@ export function WritingPanel(props: WritingProps) {
               ))}
             </select>
           </label>
-          <div className="wed-actions">
+          {visible.length > 0 && <div className="wed-actions">
             <button
               onClick={() => {
                 setSelected(new Set(visible.map((r) => r.id)));
@@ -580,7 +590,7 @@ export function WritingPanel(props: WritingProps) {
             >
               Clear selection
             </button>
-          </div>
+          </div>}
           <ul className="wed-list wed-scroll">
             {visible.map((r) => (
               <li key={r.id}>

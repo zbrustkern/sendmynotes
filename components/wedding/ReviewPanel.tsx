@@ -217,7 +217,8 @@ export function ReviewPanel({
   purchasingOpen,
   stagingReviewOnly = false,
   fixRow,
-}: PanelProps & { purchasingOpen: boolean; stagingReviewOnly?: boolean; fixRow: (row: Person) => void }) {
+  onAddRecipients,
+}: PanelProps & { purchasingOpen: boolean; stagingReviewOnly?: boolean; fixRow: (row: Person) => void; onAddRecipients: () => void }) {
   const { user } = useAuth();
   const ready = households.filter((r) => isReady(p, r));
   const waitingCount = households.filter(
@@ -492,6 +493,13 @@ export function ReviewPanel({
   const settledCount =
     batch?.quote?.count ?? batch?.count ?? selected.length;
 
+  if (!households.length && !active && !batch?.batchId) return (
+    <section className="wed-panel">
+      <h2>Your envelope list is empty</h2>
+      <p>Add recipients to review their cards, see who’s ready, and price your mailing.</p>
+      <button type="button" className="wed-primary" onClick={onAddRecipients}>Add recipients</button>
+    </section>
+  );
   return (
     <>
       <div className="wed-columns">
@@ -508,7 +516,7 @@ export function ReviewPanel({
           {waitingCount > 0 && <p>Cards waiting for a note or address stay in your project. Pay when you choose them.</p>}
           {ready.length > 100 && <p>Choose up to 100 envelopes in each checkout.</p>}
           {priceBasis === "mixed" && <p role="alert">Select saved-price cards separately from extra recipients, or have your project plan extended.</p>}
-          <div className="wed-actions">
+          {ready.length > 0 && <div className="wed-actions">
             <button
               disabled={frozen || busy}
               onClick={() => {
@@ -527,7 +535,7 @@ export function ReviewPanel({
             >
               Clear selection
             </button>
-          </div>
+          </div>}
           <label>Show envelopes
             <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>
               <option value="all">All envelopes ({households.length})</option>
