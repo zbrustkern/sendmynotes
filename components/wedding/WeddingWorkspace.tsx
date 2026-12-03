@@ -65,6 +65,20 @@ export function WeddingWorkspace({
     [returnLink, setReturnLink] = useState(""),
     [returnInviteId, setReturnInviteId] = useState(""),
     [returnLinkSaved, setReturnLinkSaved] = useState(false),
+    [recoveryLink, setRecoveryLink] = useState<{
+      kind: "device" | "partner";
+      link: string;
+      inviteId: string;
+    } | null>(null),
+    [recoveryBusy, setRecoveryBusy] = useState(false),
+    [recoveryEmailOpen, setRecoveryEmailOpen] = useState(false),
+    [recoveryEmail, setRecoveryEmail] = useState(""),
+    [recoveryEmailReview, setRecoveryEmailReview] = useState<string | null>(null),
+    [recoveryEmailStatus, setRecoveryEmailStatus] = useState<{
+      sent: boolean;
+      sentTo?: string;
+      warning?: string;
+    } | null>(null),
     [estimate, setEstimate] = useState(String(studio.sampleSize)),
     [intl, setIntl] = useState("0");
   const { loading: authLoading } = useAuth();
@@ -81,6 +95,12 @@ export function WeddingWorkspace({
     return () => {
       flushers.current.delete(cb);
     };
+  }, []);
+  const flushAll = useCallback(async () => {
+    for (const flush of Array.from(flushers.current)) {
+      if (!(await flush())) return false;
+    }
+    return true;
   }, []);
   const apply = useCallback((data: APIResult) => {
     if (data.project && data.households && data.actor && mounted.current) {
@@ -139,9 +159,7 @@ export function WeddingWorkspace({
   );
   const navigate = useCallback(
     async (n: number, alreadySaved = false) => {
-      if (!alreadySaved) {
-        for (const flush of Array.from(flushers.current)) if (!(await flush())) return;
-      }
+      if (!alreadySaved && !(await flushAll())) return;
       if (n !== 2) setReviewNoteId(null);
       setStep(n);
       try {
@@ -150,7 +168,7 @@ export function WeddingWorkspace({
       } catch {}
       requestAnimationFrame(() => heading.current?.focus());
     },
-    [state],
+    [flushAll, state],
   );
   useEffect(() => {
     mounted.current = true;
@@ -238,7 +256,7 @@ export function WeddingWorkspace({
     setBusy(true);
     setError("");
     try {
-      for (const flush of Array.from(flushers.current)) if (!(await flush())) return;
+      if (!(await flushAll())) return;
       const result = await mutate("invite", {kind: "device"});
       if (typeof result.link !== "string" || !result.link) throw new Error("Could not create a return link.");
       setReturnLink(result.link);
@@ -248,6 +266,95 @@ export function WeddingWorkspace({
       setError(errorMessage(e));
     } finally {
       setBusy(false);
+    }
+  }
+
+  function resetRecoveryEmailUi() {
+    setRecoveryEmailOpen(false);
+    setRecoveryEmailReview(null);
+    setRecoveryEmailStatus(null);
+  }
+
+  async function issueQuickLink(kind: "device" | "partner") {
+    if (!state || synthetic || state.actor.role !== "owner") return;
+    setRecoveryBusy(true);
+    setError("");
+    resetRecoveryEmailUi();
+    try {
+      if (!(await flushAll())) return;
+      const result = await mutate("invite", { kind });
+      if (typeof result.link !== "string" || !result.link) {
+        throw new Error("Could not create a private link.");
+      }
+      setRecoveryLink({
+        kind,
+        link: result.link,
+        inviteId: String(result.inviteId || ""),
+      });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setRecoveryBusy(false);
+    }
+  }
+
+  function reviewRecoveryEmail() {
+    const trimmed = recoveryEmail.trim().toLowerCase();
+    if (!trimmed || !/^[^\s@<>()[\]\\,;:"']+@[^\s@<>()[\]\\,;:"']+\.[^\s@<>()[\]\\,;:"']{2,}$/.test(trimmed)) {
+      setRecoveryEmailStatus({
+        sent: false,
+        warning: "Enter a valid email address before sending.",
+      });
+      return;
+    }
+    setRecoveryEmail(trimmed);
+    setRecoveryEmailReview(trimmed);
+    setRecoveryEmailStatus(null);
+  }
+
+  async function sendRecoveryEmail(targetEmail: string) {
+    if (!state || synthetic || state.actor.role !== "owner") return;
+    setRecoveryBusy(true);
+    setError("");
+    setRecoveryEmailStatus(null);
+    try {
+      if (!(await flushAll())) return;
+      const result = await mutate("emailDeviceLink", {
+        email: targetEmail,
+        confirmed: true,
+      });
+      if (typeof result.link === "string" && result.link) {
+        setRecoveryLink({
+          kind: "device",
+          link: result.link,
+          inviteId: String(result.inviteId || ""),
+        });
+      }
+      if (result.emailSent === true) {
+        const sentTo =
+          typeof result.sentTo === "string" && result.sentTo
+            ? result.sentTo
+            : targetEmail;
+        setRecoveryEmailStatus({ sent: true, sentTo });
+        setRecoveryEmailReview(null);
+        setRecoveryEmailOpen(false);
+      } else {
+        setRecoveryEmailStatus({
+          sent: false,
+          warning:
+            typeof result.emailWarning === "string" && result.emailWarning
+              ? result.emailWarning
+              : "We could not send the email just now. Copy your private link below instead.",
+        });
+        setRecoveryEmailReview(null);
+      }
+    } catch (e) {
+      setRecoveryEmailStatus({
+        sent: false,
+        warning: errorMessage(e),
+      });
+    } finally {
+      setRecoveryBusy(false);
     }
   }
 
@@ -263,7 +370,7 @@ export function WeddingWorkspace({
           throw new Error("This return link is no longer active. Get a new link before switching.");
         }
       }
-      for (const flush of Array.from(flushers.current)) if (!(await flush())) return;
+      if (!(await flushAll())) return;
       const d = await mutate("create", {
         sample,
         new: Boolean(state),
@@ -278,6 +385,9 @@ export function WeddingWorkspace({
       setReturnLink("");
       setReturnInviteId("");
       setReturnLinkSaved(false);
+      setRecoveryLink(null);
+      resetRecoveryEmailUi();
+      setRecoveryEmail("");
       setNotice(
         sample
           ? `Exploring ${studio.sampleSize} fictional recipients.`
@@ -331,7 +441,26 @@ export function WeddingWorkspace({
   return (
     <main className="wed">
       <header className="wed-top">
-        <Link href="/">SendMyNotes</Link>
+        <Link href="/" className="wed-brand" aria-label="SendMyNotes Home">
+          <span className="wed-brand-mark" aria-hidden="true">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z" />
+              <path d="m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18" />
+              <path d="m2.3 2.3 7.286 7.286" />
+              <circle cx="11" cy="11" r="2" />
+            </svg>
+          </span>
+          <span>SendMyNotes</span>
+        </Link>
         <div className="wed-top-right">
           <span>{studio.label}</span>
         </div>
@@ -406,14 +535,34 @@ export function WeddingWorkspace({
                   Real ballpoint ink from a SendMyNotes card
                 </figcaption>
               </figure>
-              <div className="wed-hero-card-wrap">
-                <img
-                  src={profile === "kids" ? "/presets/birthday-balloons.jpg" : profile === "corporate" ? "/presets/thinking-of-you-misty-pines.jpg" : "/presets/thank-you-laurel-wreath.jpg"}
-                  alt="Example illustrated card front"
-                  className="wed-hero-card"
-                  width={340}
-                  height={440}
-                />
+              <div className="wed-hero-card-wrap" data-hero-slot="card-front">
+                {profile === "wedding" ? (
+                  <picture>
+                    <source
+                      srcSet="/wedding/hero-wedding-photo.webp"
+                      type="image/webp"
+                    />
+                    <img
+                      src="/wedding/hero-wedding-photo.jpg"
+                      alt="Example wedding photo card front"
+                      className="wed-hero-card"
+                      width={680}
+                      height={880}
+                    />
+                  </picture>
+                ) : (
+                  <img
+                    src={
+                      profile === "kids"
+                        ? "/presets/birthday-balloons.jpg"
+                        : "/presets/thinking-of-you-misty-pines.jpg"
+                    }
+                    alt="Example illustrated card front"
+                    className="wed-hero-card"
+                    width={340}
+                    height={440}
+                  />
+                )}
                 <span className="wed-hero-badge">
                   Your {studio.artwork}
                 </span>
@@ -424,30 +573,12 @@ export function WeddingWorkspace({
             className="wed-trust-strip"
             aria-label="What makes every card feel personal"
           >
-            <li className="wed-trust-item">
-              <strong>Real pen &amp; ink</strong>
-              <p>
-                Your greeting and signature reach the page in real ballpoint ink.
-              </p>
-            </li>
-            <li className="wed-trust-item">
-              <strong>Truly from you</strong>
-              <p>
-                Your name and return address appear on each envelope.
-              </p>
-            </li>
-            <li className="wed-trust-item">
-              <strong>Your exact words</strong>
-              <p>
-                Write one shared note or give each recipient their own wording.
-              </p>
-            </li>
-            <li className="wed-trust-item">
-              <strong>Mail in batches</strong>
-              <p>
-                Mail the ready cards now and keep any unfinished rows in your project.
-              </p>
-            </li>
+            {studio.trustItems.map((item) => (
+              <li key={item.title} className="wed-trust-item">
+                <strong>{item.title}</strong>
+                <p>{item.body}</p>
+              </li>
+            ))}
           </ul>
           <section className="wed-how-it-works" aria-label="How it works">
             <h2>How it works</h2>
@@ -494,8 +625,10 @@ export function WeddingWorkspace({
                   Real-ink envelope addressing with your personal return address
                 </strong>
                 <p className="wed-meta">
-                  Writing machines use real ballpoint pens on folded 120 lb vellum cards.
-                  White envelopes carry a First-Class stamp and a Phoenix, Arizona postmark.
+                  Precision pen-holding equipment writes your words with real
+                  ballpoint pens on folded 120 lb vellum cards — never printed
+                  fonts. White envelopes carry your personal return address, a
+                  First-Class stamp, and a Phoenix, Arizona postmark.
                 </p>
               </div>
             </div>
@@ -533,6 +666,53 @@ export function WeddingWorkspace({
               </p>
             )}
           </section>
+          {profile === "wedding" && (
+            <section
+              className="wed-first-card-callout"
+              aria-label="Try one card first"
+            >
+              <h2>Want to hold one in your hands first?</h2>
+              <p>
+                Start your project, add your own address, and mail 1 card to
+                yourself for <span className="wed-price">$9</span> before
+                mailing your full list. Each checkout is priced by the cards
+                selected in that order — for example, 100 domestic cards
+                together cost <span className="wed-price">$650</span> (
+                <span className="wed-price">$6.50</span> each), while mailing 1
+                card first (<span className="wed-price">$9</span>) and 99 later
+                (<span className="wed-price">$693</span>) totals{" "}
+                <span className="wed-price">$702</span>.
+              </p>
+              <p className="wed-meta">
+                Planning 26+ or 100+ cards across batches? Email{" "}
+                <a href="mailto:weddings@sendmynotes.com">
+                  weddings@sendmynotes.com
+                </a>{" "}
+                to ask about a rate-lock code for your guest count.
+              </p>
+              <div className="wed-actions">
+                <button
+                  type="button"
+                  className="wed-primary"
+                  onClick={() => void start(false)}
+                  disabled={busy}
+                >
+                  Start my thank-you cards
+                </button>
+              </div>
+            </section>
+          )}
+          <section className="wed-faq" aria-label="Frequently asked questions">
+            <h2>Frequently asked questions</h2>
+            <div className="wed-faq-list">
+              {studio.faqItems.map((item) => (
+                <details key={item.question} className="wed-faq-item">
+                  <summary>{item.question}</summary>
+                  <p>{item.answer}</p>
+                </details>
+              ))}
+            </div>
+          </section>
         </>
       ) : (
         props && (
@@ -554,6 +734,212 @@ export function WeddingWorkspace({
                 </button>
               ))}
             </nav>
+            {!synthetic && state.actor.role === "owner" && (
+              <section
+                className="wed-recovery-bar"
+                aria-label="Save progress or share editing"
+              >
+                <div className="wed-recovery-bar-row">
+                  <span className="wed-recovery-bar-label">
+                    Switch devices or edit together anytime:
+                  </span>
+                  <div className="wed-recovery-bar-actions">
+                    <button
+                      type="button"
+                      className="wed-recovery-btn"
+                      disabled={recoveryBusy || busy}
+                      onClick={() => void issueQuickLink("device")}
+                    >
+                      {recoveryBusy
+                        ? "Saving…"
+                        : "Continue on laptop / another device"}
+                    </button>
+                    {(profile === "wedding" || profile === "corporate") && (
+                      <button
+                        type="button"
+                        className="wed-recovery-btn"
+                        disabled={recoveryBusy || busy}
+                        onClick={() => void issueQuickLink("partner")}
+                      >
+                        {profile === "wedding"
+                          ? "Invite partner to help"
+                          : "Invite co-editor"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {recoveryLink && (
+                  <div className="wed-recovery-result">
+                    <p className="wed-meta">
+                      {recoveryLink.kind === "device"
+                        ? "Saved! Open this private link in Safari, Chrome, or on your laptop within 7 days (works once)."
+                        : profile === "wedding"
+                          ? "Saved! Share this private link with your partner to edit together within 7 days (works once)."
+                          : "Saved! Share this private link with your co-editor within 7 days (works once)."}
+                    </p>
+                    {recoveryLink.kind === "device" && recoveryEmailStatus?.sent && (
+                      <p className="wed-notice" role="status">
+                        Sent a private link to {recoveryEmailStatus.sentTo} — open
+                        it on your laptop or in Safari within 7 days (works
+                        once). Your copyable link is also below as a backup.
+                      </p>
+                    )}
+                    {recoveryLink.kind === "device" &&
+                      recoveryEmailStatus &&
+                      !recoveryEmailStatus.sent && (
+                        <div className="wed-notice" role="alert">
+                          <p>{recoveryEmailStatus.warning}</p>
+                          <div className="wed-actions">
+                            <button
+                              type="button"
+                              className="wed-recovery-btn"
+                              disabled={recoveryBusy || busy}
+                              onClick={() => {
+                                setRecoveryEmailOpen(true);
+                                setRecoveryEmailReview(null);
+                                setRecoveryEmailStatus(null);
+                              }}
+                            >
+                              Retry email
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    <PrivateLink link={recoveryLink.link} />
+                    {recoveryLink.kind === "device" && (
+                      <div className="wed-recovery-email-box">
+                        {!recoveryEmailOpen ? (
+                          <div className="wed-actions">
+                            <button
+                              type="button"
+                              className="wed-recovery-btn"
+                              disabled={recoveryBusy || busy}
+                              onClick={() => {
+                                setRecoveryEmailOpen(true);
+                                setRecoveryEmailReview(null);
+                                if (recoveryEmailStatus && !recoveryEmailStatus.sent) {
+                                  setRecoveryEmailStatus(null);
+                                }
+                              }}
+                            >
+                              Email myself this private link
+                            </button>
+                          </div>
+                        ) : !recoveryEmailReview ? (
+                          <div className="wed-notice">
+                            <label>
+                              Your email address
+                              <input
+                                type="email"
+                                autoComplete="email"
+                                placeholder="you@example.com"
+                                value={recoveryEmail}
+                                disabled={recoveryBusy || busy}
+                                onChange={(e) => setRecoveryEmail(e.target.value)}
+                              />
+                            </label>
+                            <p className="wed-meta">
+                              One-time transactional link only — no marketing
+                              emails, and no guest names or addresses are
+                              included.
+                            </p>
+                            <div className="wed-actions">
+                              <button
+                                type="button"
+                                className="wed-primary"
+                                disabled={recoveryBusy || busy || !recoveryEmail.trim()}
+                                onClick={() => reviewRecoveryEmail()}
+                              >
+                                Review email
+                              </button>
+                              <button
+                                type="button"
+                                className="wed-link-btn"
+                                disabled={recoveryBusy}
+                                onClick={() => {
+                                  setRecoveryEmailOpen(false);
+                                  setRecoveryEmailReview(null);
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="wed-notice">
+                            <p>
+                              Send a one-time private link to{" "}
+                              <strong>{recoveryEmailReview}</strong>? Anyone who
+                              opens it can access your project.
+                            </p>
+                            <div className="wed-actions">
+                              <button
+                                type="button"
+                                className="wed-primary"
+                                disabled={recoveryBusy || busy}
+                                onClick={() =>
+                                  void sendRecoveryEmail(recoveryEmailReview)
+                                }
+                              >
+                                {recoveryBusy
+                                  ? "Sending…"
+                                  : `Confirm & send to ${recoveryEmailReview}`}
+                              </button>
+                              <button
+                                type="button"
+                                className="wed-link-btn"
+                                disabled={recoveryBusy}
+                                onClick={() => setRecoveryEmailReview(null)}
+                              >
+                                Edit email
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <div className="wed-actions">
+                      <button
+                        type="button"
+                        className="wed-link-btn"
+                        disabled={recoveryBusy}
+                        onClick={() => {
+                          setRecoveryLink(null);
+                          resetRecoveryEmailUi();
+                        }}
+                      >
+                        Hide link
+                      </button>
+                      {recoveryLink.inviteId && (
+                        <button
+                          type="button"
+                          className="wed-link-btn"
+                          disabled={recoveryBusy}
+                          onClick={async () => {
+                            setRecoveryBusy(true);
+                            setError("");
+                            try {
+                              await mutate("revokeInvite", {
+                                inviteId: recoveryLink.inviteId,
+                              });
+                              setRecoveryLink(null);
+                              resetRecoveryEmailUi();
+                              setNotice("Private link revoked.");
+                            } catch (e) {
+                              setError(errorMessage(e));
+                            } finally {
+                              setRecoveryBusy(false);
+                            }
+                          }}
+                        >
+                          Revoke this link
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
             {hasSampleRows && !synthetic && (
               <p className="wed-notice">This list includes fictional sample recipients. Only your own recipients can be purchased.</p>
             )}
@@ -627,7 +1013,7 @@ export function WeddingWorkspace({
                   : "Writing and review are open. Checkout is currently paused."}
               </p>
             )}
-            <SharingPanel {...props} />
+            <SharingPanel {...props} beforeInvite={flushAll} />
             {!synthetic && !state.project.activeBatchId && state.actor.role === "owner" && (
               <details className="wed-panel">
                 <summary>Start another project</summary>
@@ -664,6 +1050,18 @@ export function WeddingWorkspace({
           {notice}
         </p>
       )}
+      <footer className="wed-footer" aria-label="Site links and support">
+        <nav className="wed-footer-links" aria-label="Footer links">
+          <Link href="/send">Send a single card</Link>
+          <Link href="/privacy">Privacy</Link>
+          <Link href="/terms">Terms</Link>
+          <Link href="/return-policy">Return policy</Link>
+        </nav>
+        <p className="wed-footer-contact">
+          Questions? Email{" "}
+          <a href={`mailto:${studio.supportEmail}`}>{studio.supportEmail}</a>
+        </p>
+      </footer>
       {auth && (
         <AuthModal
           isOpen={auth}

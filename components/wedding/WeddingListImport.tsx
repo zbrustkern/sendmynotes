@@ -324,13 +324,15 @@ export default function WeddingListImport({
       <p className="wed-meta">
         {profile === "wedding" ? "Use an export from Zola, The Knot, Joy or Minted, or choose a spreadsheet." : "Choose a spreadsheet with names, addresses and optional personal notes."} CSV, TSV, XLSX, VCF and text files up to 5 MB.
       </p>
-      <p>
-        <a href="/templates/recipient-list-template.csv" download>
+      <div className="wed-actions">
+        <a className="wed-button" href="/templates/recipient-list-template.csv" download>
           Download a fictional CSV template
         </a>
-        {" "}Replace every example with your recipients. Keep each Row ID unique
-        and unchanged when importing the same person again, and format postal
-        codes as text to keep leading zeroes.
+      </div>
+      <p className="wed-meta">
+        Replace every example with your recipients. Keep each Row ID unique and
+        unchanged when importing the same person again, and format postal codes
+        as text to keep leading zeroes.
       </p>
       <p className="wed-meta">
         Leave Finished message blank to use your shared note. For a finished
@@ -491,10 +493,8 @@ export default function WeddingListImport({
                     <details>
                       <summary>Suggest column matches</summary>
                       <p>
-                        Send only these column headings to{" "}
-                        {meta.provider || "the writing assistant"}
-                        {meta.model ? ` (${meta.model})` : ""} for suggested
-                        field names.
+                        Send only these column headings to SendMyNotes&apos;
+                        writing assistant for suggested field names.
                       </p>
                       <p>{sheet.headers.join(" · ")}</p>
                       {!verified && onSignIn ? (
@@ -623,9 +623,8 @@ export default function WeddingListImport({
                         </label>
                         <p>
                           Copy an excerpt from this passage. Review the exact
-                          text going to {meta.provider || "the writing assistant"}
-                          {meta.model ? ` (${meta.model})` : ""} for name and
-                          detail suggestions.
+                          text going to SendMyNotes&apos; writing assistant for
+                          name and detail suggestions.
                         </p>
                         <pre style={{ whiteSpace: "pre-wrap" }}>{prepared}</pre>
                         <label>

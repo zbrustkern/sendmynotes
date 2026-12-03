@@ -86,19 +86,29 @@ export function Rates({
   plannedUnitCents?: number;
 }) {
   const estimate = quoteWeddingBatch(selected, purchased, plannedUnitCents);
-  const nextBand = plannedUnitCents === undefined && selected > 0 ? WEDDING_PRICE_BANDS.find(b => b.first > selected && b.first - selected <= 2) : null;
+  const nextBand =
+    plannedUnitCents === undefined && selected > 0
+      ? WEDDING_PRICE_BANDS.find(
+          (b) =>
+            b.first > selected &&
+            (b.first === 100 ? b.first - selected <= 10 : b.first - selected <= 5),
+        )
+      : null;
+  const nextBandTotalCents = nextBand ? nextBand.first * nextBand.unitCents : 0;
+  const nextBandDeltaCents = nextBand ? nextBandTotalCents - estimate.subtotalCents : 0;
+  const nextBandNeeded = nextBand ? nextBand.first - selected : 0;
   return (
     <>
       <div className="wed-table-wrap">
         <table>
           <caption style={{ textAlign: "left", fontWeight: 600 }}>
-            Price per envelope, tax included
+            Price per card, tax included
           </caption>
           <thead>
             <tr>
-              <th>Envelopes in selection or plan</th>
-              <th>Each</th>
-              <th>This selection</th>
+              <th>Quantity</th>
+              <th>Per card</th>
+              <th>Your batch</th>
             </tr>
           </thead>
           <tbody>
@@ -118,17 +128,25 @@ export function Rates({
         </table>
       </div>
       <p>
-        Domestic mailing included. International mailing adds $5.00 per
-        envelope. One base rate applies to every card in this selection.
+        Domestic mailing included. International mailing adds $5.00 per card.
+        Each checkout is priced by the cards selected in that order.
       </p>
-      {nextBand && <p>{nextBand.first} envelopes cost {dollars(nextBand.first * nextBand.unitCents)} at {dollars(nextBand.unitCents)} each before international mailing.</p>}
+      {nextBand && (
+        <p className="wed-notice">
+          {nextBandDeltaCents < 0
+            ? `Save ${dollars(-nextBandDeltaCents)}: adding ${pluralize(nextBandNeeded, "more card")} (${nextBand.first} total) drops your rate to ${dollars(nextBand.unitCents)} each — ${dollars(nextBandTotalCents)} base total.`
+            : nextBandDeltaCents === 0
+              ? `Adding ${pluralize(nextBandNeeded, "more card")} (${nextBand.first} total) drops your rate to ${dollars(nextBand.unitCents)} each for the same ${dollars(nextBandTotalCents)} base total.`
+              : `Just ${pluralize(nextBandNeeded, "more card")} (${nextBand.first} total) unlocks the ${dollars(nextBand.unitCents)} per-card rate — ${dollars(nextBandTotalCents)} base total (+${dollars(nextBandDeltaCents)}).`}
+        </p>
+      )}
       {selected > 0 && (
         <p>
           <strong className="wed-price">
             Estimated {dollars(estimate.subtotalCents + international * 500)}
           </strong>{" "}
-          for {pluralize(selected, "envelope")}, including {international}{" "}
-          international.
+          for {pluralize(selected, "card")}
+          {international > 0 ? `, including ${international} international` : ""}.
         </p>
       )}
     </>
@@ -220,7 +238,10 @@ function envelopeBadge(
   }
   if (r.excluded) return {label:"Skipped",tone:"wed-pill wed-pill-neutral"};
   if (isWeddingSampleHousehold(r.id)) {
-    return { label: "Fictional sample", tone: "wed-pill wed-pill-neutral" };
+    return {
+      label: isReady(p, r) ? "Sample approved" : "Fictional sample",
+      tone: "wed-pill wed-pill-neutral",
+    };
   }
   if (isReady(p, r)) {
     return { label: "Ready", tone: "wed-pill wed-pill-ready" };
@@ -246,14 +267,29 @@ export function ReviewPanel({
   const { user } = useAuth();
   const isPurchasable = (row: Person) => !isWeddingSampleHousehold(row.id) && isReady(p, row);
   const ready = households.filter(isPurchasable);
+  const paidCount = households.filter(
+    (r) => Boolean(r.paidBatchId) && r.refundStatus !== "refunded",
+  ).length;
+  const refundedCount = households.filter(
+    (r) => Boolean(r.paidBatchId) && r.refundStatus === "refunded",
+  ).length;
+  const skippedCount = households.filter(
+    (r) => !r.paidBatchId && r.excluded,
+  ).length;
+  const sampleRows = households.filter(
+    (r) => !r.paidBatchId && !r.excluded && isWeddingSampleHousehold(r.id),
+  );
+  const sampleApprovedCount = sampleRows.filter((r) => isReady(p, r)).length;
+  const sampleWaitingCount = sampleRows.length - sampleApprovedCount;
   const waitingCount = households.filter(
-    (r) => !r.paidBatchId && !r.excluded && !isReady(p, r),
+    (r) => !r.paidBatchId && !r.excluded && !isWeddingSampleHousehold(r.id) && !isReady(p, r),
   ).length;
   const [statusFilter, setStatusFilter] = useState("all");
   const filteredRows = households.filter(r=>{
     if(statusFilter==="ready") return isPurchasable(r);
     if(statusFilter==="mailed") return Boolean(r.paidBatchId) && r.dispatchStatus === "mailed" && !r.refundStatus;
-    if(statusFilter==="held") return !r.paidBatchId && !r.excluded && !isReady(p,r);
+    if(statusFilter==="held") return !r.paidBatchId && !r.excluded && !isWeddingSampleHousehold(r.id) && !isReady(p,r);
+    if(statusFilter==="sample") return !r.paidBatchId && !r.excluded && isWeddingSampleHousehold(r.id);
     if(statusFilter==="paid") return Boolean(r.paidBatchId) && r.refundStatus!=="refunded";
     if(statusFilter==="refunded") return r.refundStatus==="refunded";
     if(statusFilter==="skipped") return r.excluded && !r.paidBatchId;
@@ -556,16 +592,33 @@ export function ReviewPanel({
 
   if (!households.length && !active && !batch?.batchId) return (
     <section className="wed-panel">
-      <h2>Your envelope list is empty</h2>
+      <h2>Your recipient list is empty</h2>
       <p>Add recipients to review their cards, see who’s ready, and price your mailing.</p>
       <button type="button" className="wed-primary" onClick={onAddRecipients}>Add recipients</button>
     </section>
   );
+  const hasRealCards = ready.length > 0 || waitingCount > 0 || paidCount > 0 || refundedCount > 0;
+  const summaryParts = hasRealCards
+    ? [
+        `${ready.length} ready`,
+        `${waitingCount} waiting for a note or address`,
+        `${paidCount} paid`,
+        ...(sampleRows.length > 0
+          ? [`${sampleApprovedCount} sample approved`, `${sampleWaitingCount} sample waiting`]
+          : []),
+        ...(skippedCount > 0 ? [`${skippedCount} skipped`] : []),
+        ...(refundedCount > 0 ? [`${refundedCount} refunded`] : []),
+      ]
+    : [
+        `${sampleApprovedCount} sample approved`,
+        `${sampleWaitingCount} sample waiting`,
+        ...(skippedCount > 0 ? [`${skippedCount} skipped`] : []),
+      ];
   return (
     <>
       <div className="wed-columns">
         <section className="wed-panel">
-          <h2>Choose your envelopes</h2>
+          <h2>Choose your cards</h2>
           {!batch?.batchId && <p className="wed-meta">
             Choose even one ready card to mail first.
             {" "}<button type="button" className="wed-link" onClick={onEditReturnAddress}>
@@ -573,15 +626,17 @@ export function ReviewPanel({
             </button>
           </p>}
           <p>
-            {ready.length} ready · {waitingCount} held for a note or address · {households.filter(r=>r.paidBatchId && r.refundStatus !== "refunded").length} paid.
+            {summaryParts.join(" · ")}
+            {sampleRows.length > 0 && !hasRealCards
+              ? " (fictional sample — add real recipients to check out)."
+              : "."}
           </p>
-          <details><summary>Project reference</summary><p>{p.id}</p></details>
           {activePlan && <div className="wed-notice">
-            <strong>Your price for {Object.keys(activePlan.recipients).length} planned envelopes · {dollars(activePlan.unitCents)} each</strong>
+            <strong>Your price for {Object.keys(activePlan.recipients).length} planned cards · {dollars(activePlan.unitCents)} each</strong>
             <p>{activePlan.spentIds.length} purchased · {reserved} reserved · {Object.keys(activePlan.recipients).length - activePlan.spentIds.length - reserved} available through {new Date(activePlan.expiresAt).toLocaleDateString()}.</p>
           </div>}
           {waitingCount > 0 && <p>Cards waiting for a note or address stay in your project. Pay when you choose them.</p>}
-          {ready.length > 100 && <p>Choose up to 100 envelopes in each checkout.</p>}
+          {ready.length > 100 && <p>Choose up to 100 cards in each checkout.</p>}
           {priceBasis === "mixed" && <p role="alert">Select saved-price cards separately from extra recipients, or have your project plan extended.</p>}
           {ready.length > 0 && <div className="wed-actions">
             <button
@@ -603,18 +658,19 @@ export function ReviewPanel({
               Clear selection
             </button>
           </div>}
-          <label>Show envelopes
+          <label>Show cards
             <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>
-              <option value="all">All envelopes ({households.length})</option>
+              <option value="all">All cards ({households.length})</option>
               <option value="ready">Ready ({ready.length})</option>
-              <option value="held">Held ({waitingCount})</option>
-              <option value="paid">Paid ({households.filter(r=>r.paidBatchId && r.refundStatus !== "refunded").length})</option>
+              <option value="held">Waiting ({waitingCount})</option>
+              {sampleRows.length > 0 && <option value="sample">Fictional sample ({sampleRows.length})</option>}
+              <option value="paid">Paid ({paidCount})</option>
               {households.some(r=>r.dispatchStatus==="mailed" && !r.refundStatus) && <option value="mailed">Mailed</option>}
-              {households.some(r=>r.refundStatus==="refunded") && <option value="refunded">Refunded</option>}
-              {households.some(r=>r.excluded && !r.paidBatchId) && <option value="skipped">Skipped</option>}
+              {refundedCount > 0 && <option value="refunded">Refunded ({refundedCount})</option>}
+              {skippedCount > 0 && <option value="skipped">Skipped ({skippedCount})</option>}
             </select>
           </label>
-          {!filteredRows.length && <p>No envelopes in this view.</p>}
+          {!filteredRows.length && <p>No cards in this view.</p>}
           <ul className="wed-list wed-scroll">
             {filteredRows.map((r) => {
               const badge = envelopeBadge(r, p, stagingReviewOnly);
@@ -657,6 +713,10 @@ export function ReviewPanel({
             })}
           </ul>
           {shown && <CardInspection key={shown.id} row={shown} project={p} />}
+          <details>
+            <summary>Project reference</summary>
+            <p>{p.id}</p>
+          </details>
         </section>
         <section id="wed-review-total" className="wed-note">
           <h2>Your total</h2>
@@ -861,7 +921,7 @@ export function ReviewPanel({
                   <p>To save a private recovery link, choose “Open on another phone or laptop” in the sharing panel.</p>
                 )}
                 <p>
-                  Your remaining envelopes stay in this project. Review their price when you are ready to send.
+                  Your remaining cards stay in this project. Review their price when you are ready to send.
                 </p>
               </div>
             )}

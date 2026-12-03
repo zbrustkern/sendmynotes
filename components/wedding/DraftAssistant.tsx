@@ -224,9 +224,8 @@ export function DraftAssistant({
         </label>
       </fieldset>
       {model.provider && (
-        <small>
-          {model.provider}
-          {model.model ? " · " + model.model : ""}
+        <small className="wed-meta">
+          Powered by SendMyNotes writing assistant
         </small>
       )}
       <div className="wed-actions">

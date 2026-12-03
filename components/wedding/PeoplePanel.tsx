@@ -186,6 +186,8 @@ export function PeoplePanel(
   };
   async function newRow() {
     if (!(await formSave.current())) return false;
+    setImporting(false);
+    setFocusPaste(false);
     setNewId("wh_" + crypto.randomUUID());
     onEdit(null);
     setPrefill(null);

@@ -90,7 +90,55 @@ export const WEDDING_ARTWORK_PRESETS = Object.freeze({
   'preset-bday-balloons-arch': '/presets/birthday-balloons.jpg',
   'preset-thinking-misty-pines': '/presets/thinking-of-you-misty-pines.jpg',
   'preset-love-roses': '/presets/love-roses.jpg',
+  'preset-wedding-olive-crest': '/presets/wedding-olive-crest.jpg',
+  'preset-wedding-champagne-florals': '/presets/wedding-champagne-florals.jpg',
+  'preset-wedding-botanical-arch': '/presets/wedding-botanical-arch.jpg',
 });
+export type WeddingArtworkPresetId = keyof typeof WEDDING_ARTWORK_PRESETS;
+export interface WeddingArtworkPresetOption {
+  id: WeddingArtworkPresetId;
+  title: string;
+  url: string;
+}
+export const WEDDING_ARTWORK_PRESET_TITLES: Readonly<Record<WeddingArtworkPresetId, string>> = Object.freeze({
+  'preset-wedding-olive-crest': 'Olive & eucalyptus',
+  'preset-wedding-champagne-florals': 'Ivory garden florals',
+  'preset-wedding-botanical-arch': 'Botanical arch',
+  'preset-thankyou-laurel': 'Laurel wreath',
+  'preset-thankyou-botanical': 'Botanical',
+  'preset-love-roses': 'Garden roses',
+  'preset-thinking-misty-pines': 'Misty pines',
+  'preset-bday-balloons-arch': 'Birthday balloons',
+});
+export const STUDIO_ARTWORK_PRESET_IDS: Readonly<Record<'wedding' | 'corporate' | 'kids', readonly WeddingArtworkPresetId[]>> = Object.freeze({
+  wedding: [
+    'preset-wedding-olive-crest',
+    'preset-wedding-champagne-florals',
+    'preset-wedding-botanical-arch',
+    'preset-thankyou-laurel',
+    'preset-thankyou-botanical',
+    'preset-love-roses',
+  ],
+  corporate: [
+    'preset-thinking-misty-pines',
+    'preset-thankyou-botanical',
+    'preset-thankyou-laurel',
+    'preset-love-roses',
+  ],
+  kids: [
+    'preset-bday-balloons-arch',
+    'preset-thankyou-botanical',
+    'preset-thankyou-laurel',
+  ],
+});
+export function studioArtworkPresets(profile?: string): WeddingArtworkPresetOption[] {
+  const key = profile === 'corporate' || profile === 'kids' ? profile : 'wedding';
+  return STUDIO_ARTWORK_PRESET_IDS[key].map((id) => ({
+    id,
+    title: WEDDING_ARTWORK_PRESET_TITLES[id],
+    url: WEDDING_ARTWORK_PRESETS[id],
+  }));
+}
 export function weddingArtworkPreset(id: string): string | null {
   return Object.prototype.hasOwnProperty.call(WEDDING_ARTWORK_PRESETS, id) ? WEDDING_ARTWORK_PRESETS[id as keyof typeof WEDDING_ARTWORK_PRESETS] : null;
 }

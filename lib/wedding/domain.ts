@@ -1,6 +1,7 @@
 import { normalizeBodyText, normalizeGreetingText, normalizeSignOffText } from '../multi-send/contracts';
-import { analyzeHandwryttenFit, type HandwryttenFitResult } from '../handwrytten-text-policy';
+import { analyzeHandwryttenFit, resolveHandwryttenFontMetric, type HandwryttenFitResult } from '../handwrytten-text-policy';
 import { getSupplierCountry, validateMailingAddress } from '../mailing-destinations';
+import { weddingFontDisplayName } from './fonts';
 import { canonicalWeddingJSON, weddingHash } from './hash';
 
 export const WEDDING_MAX_HOUSEHOLDS = 250;
@@ -64,12 +65,16 @@ export function resolveWeddingNote(project: WeddingProject,row: WeddingHousehold
 export function weddingApprovalFingerprint(project: WeddingProject,row: WeddingHousehold): string {
   return weddingHash(canonicalWeddingJSON({version:1,id:row.id,identity:[row.envelopeName,row.firstName,row.lastName,row.insideName,row.insideNameConfirmed,row.identityConfirmed],...weddingResolvedFields(project,row)}));
 }
+function studioFontDisplayName(handwriting?: string): string {
+  if (!handwriting) return weddingFontDisplayName(undefined);
+  return weddingFontDisplayName(resolveHandwryttenFontMetric(handwriting).id);
+}
 export function weddingNoteFit(project: WeddingProject, row: WeddingHousehold): HandwryttenFitResult {
-  return analyzeHandwryttenFit(resolveWeddingNote(project, row), project.handwriting, project.cover.orientation);
+  return analyzeHandwryttenFit(resolveWeddingNote(project, row), project.handwriting, project.cover.orientation, studioFontDisplayName(project.handwriting));
 }
 export function weddingWordingIssues(project: WeddingProject,row: WeddingHousehold): string[] {
   const issues: string[] = [], {body,greeting} = weddingResolvedFields(project,row), text = resolveWeddingNote(project,row);
-  const fit = analyzeHandwryttenFit(text, project.handwriting, project.cover.orientation);
+  const fit = analyzeHandwryttenFit(text, project.handwriting, project.cover.orientation, studioFontDisplayName(project.handwriting));
   if (!row.identityConfirmed || !row.firstName.trim() || !row.envelopeName.trim()) issues.push('Confirm the envelope name.');
   if (row.greeting === null && (!row.insideName.trim() || !row.insideNameConfirmed) || row.greetingNeedsReview) issues.push('Confirm the inside greeting.');
   if (!body) issues.push('Write a note.');

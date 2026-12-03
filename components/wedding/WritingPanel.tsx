@@ -123,21 +123,37 @@ function match(filter: Filter, p: Project, r: Person) {
 function fitMessage(status: string): { label: string; tone: string } {
   if (status === "ok") {
     return {
-      label: "Fits comfortably on the card",
+      label: "Fits comfortably",
       tone: "wed-pill wed-pill-ready",
     };
   }
   if (status === "cozy") {
     return {
-      label: "Getting cozy — trimming a few words leaves cleaner pen margins",
+      label: "Getting snug — trim a few words",
+      tone: "wed-pill wed-pill-warn",
+    };
+  }
+  if (status === "unsupported_chars") {
+    return {
+      label: "Remove emojis or special symbols",
       tone: "wed-pill wed-pill-warn",
     };
   }
   return {
-    label:
-      "A little long for this A2 card — trim slightly so the pen has clean margins",
+    label: "Too long for this card — trim slightly",
     tone: "wed-pill wed-pill-warn",
   };
+}
+
+function signOffNeedsName(signOff: string): boolean {
+  const trimmed = signOff.trim();
+  return trimmed.length > 0 && /,$/.test(trimmed);
+}
+
+function signOffExampleName(profile?: string): string {
+  if (profile === "kids") return "Robin";
+  if (profile === "corporate") return "Morgan";
+  return "Alex & Jordan";
 }
 
 type WritingProps = PanelProps & {
@@ -283,6 +299,27 @@ export function WritingPanel(props: WritingProps) {
       r.signOffOverride === null &&
       weddingWordingIssues(p, r).length === 0;
   const reviewable = visible.filter(r => matchesShared(r) && !isApproved(p,r));
+  const sharedCandidates = visible.filter(
+    (r) =>
+      r.templateId === (template || null) &&
+      r.bodyOverride === null &&
+      r.signOffOverride === null,
+  );
+  const sharedUnapproved = sharedCandidates.filter((r) => !isApproved(p, r));
+  const sharedBlockingIssues = Array.from(
+    new Set(sharedUnapproved.flatMap((r) => weddingWordingIssues(p, r))),
+  );
+  const sharedDisabledReason = !households.some(
+    (r) => !r.excluded && !r.paidBatchId && !p.paidHouseholds?.[r.id],
+  )
+    ? "Add at least one recipient to review and approve shared notes."
+    : sharedBlockingIssues.length > 0
+      ? `To approve shared notes: ${sharedBlockingIssues.join(" ")}`
+      : sharedCandidates.length > 0 && sharedUnapproved.length === 0
+        ? "All matching shared notes in this view are already approved."
+        : visible.length > 0
+          ? "No unapproved recipients in this view use this shared wording."
+          : "No recipients match the current filter.";
   const over = weddingOverflow(
     {
       ...p,
@@ -530,6 +567,12 @@ export function WritingPanel(props: WritingProps) {
                   }}
                 />
               </label>
+              {signOffNeedsName(shared.value.signOff) && (
+                <p className="wed-meta">
+                  Add your names to the sign-off (e.g., {shared.value.signOff.trim()}{" "}
+                  {signOffExampleName(p.profile)}) so recipients know who the card is from.
+                </p>
+              )}
               {over.length > 0 && shared.dirty && (
                 <div className="wed-notice">
                   <strong>
@@ -561,6 +604,11 @@ export function WritingPanel(props: WritingProps) {
                   </pre>
                 }
               />
+              {!busy && !shared.dirty && !reviewable.length && (
+                <p className={sharedBlockingIssues.length > 0 ? "wed-notice" : "wed-meta"} role="status">
+                  {sharedDisabledReason}
+                </p>
+              )}
               <button className="wed-primary" disabled={busy || (!shared.dirty && !reviewable.length)} onClick={() => void work(async () => {
                 if (!(await shared.flush()) || !(await rowFlush.current())) return;
                 const snapshot = latest.current;
@@ -598,6 +646,11 @@ export function WritingPanel(props: WritingProps) {
                     </li>)}</ul>
                   </>}
                   {previewChanged && <p role="alert">A saved note or recipient changed. Review the updated notes before approving.</p>}
+                  {!preview.recipients.length && !previewChanged && (
+                    <p className="wed-meta" role="status">
+                      Resolve the items listed above or review personal notes individually before approving.
+                    </p>
+                  )}
                   <div className="wed-actions">
                     <button
                       type="button"
@@ -977,12 +1030,24 @@ function RowWriter({
       <h3 id="wed-current-writer" tabIndex={-1}>
         {row.envelopeName}
       </h3>
-      <p>
-        {row.gift ? studioProfile(p.profile).detail + " · " + row.gift : "No detail listed."}{" "}
-        {weddingAddressReady(row)
-          ? "Address ready."
-          : "You can write while waiting for their address."}
-      </p>
+      <div className="wed-pills" style={{ marginBottom: "0.5rem" }}>
+        <span className="wed-pill wed-pill-neutral">
+          {row.gift
+            ? `${studioProfile(p.profile).detail}: ${row.gift}`
+            : "No detail listed"}
+        </span>
+        <span
+          className={
+            weddingAddressReady(row)
+              ? "wed-pill wed-pill-ready"
+              : "wed-pill wed-pill-warn"
+          }
+        >
+          {weddingAddressReady(row)
+            ? "Address ready"
+            : "Waiting for address — you can write now"}
+        </span>
+      </div>
       <div className="wed-pills">
         <span className="wed-pill wed-pill-neutral">{fontName}</span>
         <span className={fitBadge.tone}>{fitBadge.label}</span>
@@ -1144,9 +1209,15 @@ function RowWriter({
           </pre>
         }
       />
+      {signOffNeedsName(fields.signOff) && (
+        <p className="wed-meta">
+          Tip: add your names to the sign-off (e.g., {fields.signOff.trim()}{" "}
+          {signOffExampleName(p.profile)}) before approving.
+        </p>
+      )}
       {issues.length > 0 && (
         <p className="wed-notice" role="status">
-          {issues.join(" ")}
+          To approve this card: {issues.join(" ")}
         </p>
       )}
       <button

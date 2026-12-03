@@ -87,7 +87,7 @@ export async function createWeddingProject(deviceId:string,sample=false,options:
     tx.set(globalRef,{used:total+weight,expiresAt:(hour+1)*3_600_000});
     tx.set(rateRef,{count:used+1,expiresAt:fresh?at+WEDDING_DAY:rate!.expiresAt});tx.create(weddingProjectRef(id),project);tx.create(weddingProjectRef(id).collection('members').doc(actorId),member);tx.create(weddingSessionRef(session.id),newWeddingSession(id,actorId));
     if (sample) {
-      const gifts = profile==='corporate' ? ['An afternoon by the lake','A family update','A conversation worth continuing'] : profile==='kids' ? ['The watercolor paints','The puzzle','The birthday book'] : ['The blue serving bowl', 'The linen napkins', 'The picnic blanket', 'The recipe book', 'A wedding check', 'The tea set', 'The garden trowel', 'The cake stand'];
+      const gifts = profile==='corporate' ? ['An afternoon by the lake','A family update','A conversation worth continuing'] : profile==='kids' ? ['The watercolor paints','The puzzle','The birthday book'] : ['The linen napkins', 'The blue serving bowl', 'The picnic blanket', 'The recipe book', 'A wedding check', 'The tea set', 'The garden trowel', 'The cake stand'];
       const missingStreet = new Set(profile==='corporate'?[7,40]:profile==='kids'?[7]:[7,40,68,96]);
       const households = weddingProjectRef(id).collection('households');
       for (let n = 1; n <= studio.sampleSize; n++) {

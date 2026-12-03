@@ -443,6 +443,17 @@
       "implementation_status": "draft_review",
       "acceptance_status": "local_acceptance_passed_external_gates_open",
       "evidence": "docs/proposals/2026-11-30-group-sender/EXECUTION.md"
+    },
+    {
+      "id": "SPRINT-0038",
+      "title": "Multi-card studio polish, bridal conversion overhaul, safe owner recovery, and capped rate-lock codes",
+      "path": "docs/sprints/SPRINT-0038.md",
+      "status": "implemented",
+      "release_target": "staging",
+      "execution_base": "a8d09418",
+      "updated_at": "2026-12-02",
+      "implementation_status": "local_checks_passed",
+      "acceptance_status": "staging_and_mobile_payment_gate_pending"
     }
   ]
 }

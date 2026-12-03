@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { firestoreDb } from '../firebase-admin';
 import { WeddingError } from './server';
 
-export type WeddingRateLimitBucket = 'start' | 'artwork' | 'import';
+export type WeddingRateLimitBucket = 'start' | 'artwork' | 'import' | 'recovery_email';
 
 interface BucketConfig {
   prefix: string;
@@ -30,6 +30,12 @@ const BUCKET_CONFIG: Record<WeddingRateLimitBucket, BucketConfig> = {
     limit: 30,
     windowMs: 60_000,
     message: 'Too many list import requests from this network. Wait a minute and try again.',
+  },
+  recovery_email: {
+    prefix: 'wedding_recovery_email',
+    limit: 5,
+    windowMs: 15 * 60_000,
+    message: 'Too many private link email requests from this network. Copy your private link below or try again in 15 minutes.',
   },
 };
 

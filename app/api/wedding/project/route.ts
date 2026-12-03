@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
-import {studioProfileId} from '@/lib/wedding/profiles';
-import { studioCookieName, requestStudio, studioSessionCookie, WEDDING_DEVICE_COOKIE, WEDDING_PRIVATE_HEADERS, isWeddingFounderCohortRequest, assertWeddingOrigin, assertWeddingRuntime, newWeddingSecret, readWeddingBody, requireWeddingActor, setWeddingCookie, weddingCookie, weddingErrorResponse, weddingIdentity, weddingJson, WeddingError } from '@/lib/wedding/server';
+import { firestoreDb } from '@/lib/firebase-admin';
+import { WEDDING_DAY } from '@/lib/wedding/domain';
+import { normalizeWeddingRecoveryEmail, sendWeddingDeviceRecoveryEmail } from '@/lib/wedding/email';
+import {studioProfile, studioProfileId} from '@/lib/wedding/profiles';
+import { studioCookieName, requestStudio, studioSessionCookie, WEDDING_DEVICE_COOKIE, WEDDING_PRIVATE_HEADERS, isWeddingFounderCohortRequest, assertWeddingActorInTransaction, assertWeddingOrigin, assertWeddingRuntime, newWeddingSecret, readWeddingBody, requireWeddingActor, setWeddingCookie, weddingCookie, weddingErrorResponse, weddingIdentity, weddingJson, weddingProjectRef, WeddingError } from '@/lib/wedding/server';
 import { acceptWeddingAddress, approveWeddingHouseholds, changeWeddingGrant, claimWeddingMembership, createWeddingProject, exportWeddingTracker, extendWeddingProject, importWeddingHouseholds, inviteWeddingMember, redeemWeddingInvite, revokeWeddingInvite, revokeWeddingSession, saveWeddingHousehold, saveWeddingProject, weddingState } from '@/lib/wedding/project';
 import { issueWeddingPilot } from '@/lib/wedding/pilot';
 import {editWeddingSelection} from '@/lib/wedding/project-commands';
@@ -48,6 +51,45 @@ export async function POST(req:Request) {
       case 'invite':
         if(body.kind==='pilot'){if(actor.role!=='owner')throw new WeddingError('owner_required','Only the owner can invite a pilot tester.',403);extra=await issueWeddingPilot((await weddingIdentity(req,true))!,actor.projectId);}
         else extra=await inviteWeddingMember(actor,body);break;
+      case 'emailDeviceLink':{
+        if(actor.role!=='owner')throw new WeddingError('owner_required','Only the project owner can email a private recovery link.',403);
+        if(body.confirmed!==true)throw new WeddingError('email_confirmation_required','Confirm your email address before sending your private link.',400);
+        const email=normalizeWeddingRecoveryEmail(body.email);
+        await enforceWeddingNetworkRateLimit(req,'recovery_email');
+        const at=Date.now();
+        let studioLabel=studioProfile('wedding').label;
+        await firestoreDb.runTransaction(async tx=>{
+          const {project}=await assertWeddingActorInTransaction(tx,actor,'owner');
+          if(project.expiresAt<=at)throw new WeddingError('project_expired','Extend this project before sharing.',410);
+          studioLabel=studioProfile(project.profile).label;
+          const limitRef=weddingProjectRef(project.id).collection('limits').doc('recoveryEmails');
+          const limit=(await tx.get(limitRef)).data();
+          const fresh=!limit||Number(limit.expiresAt)<=at;
+          const count=fresh?0:Number(limit.count||0);
+          if(count>=5)throw new WeddingError('recovery_email_limit','You have emailed several private links today. Copy your private link below instead.',429);
+          tx.set(limitRef,{count:count+1,expiresAt:fresh?at+WEDDING_DAY:Number(limit.expiresAt)});
+        });
+        const issued=await inviteWeddingMember(actor,{kind:'device'});
+        const appOrigin=new URL(process.env.NEXT_PUBLIC_APP_URL||'https://sendmynotes.com').origin;
+        const recoveryUrl=`${appOrigin}${issued.link}`;
+        let emailSent=false;
+        let emailWarning:string|undefined;
+        try{
+          const delivery=await sendWeddingDeviceRecoveryEmail({
+            to:email,
+            studioLabel,
+            recoveryUrl,
+            projectId:actor.projectId,
+            inviteId:issued.inviteId,
+          });
+          if(delivery.sent){emailSent=true;}
+          else{emailWarning=delivery.reason||'We could not send the email just now. Copy your private link below instead.';}
+        }catch{
+          emailWarning='We could not send the email just now. Copy your private link below instead.';
+        }
+        extra={...issued,emailSent,...(emailSent?{sentTo:email}:{emailWarning})};
+        break;
+      }
       case 'revokeInvite':await revokeWeddingInvite(actor,body.inviteId);break;
       case 'revokeSession':{const revoked=await revokeWeddingSession(actor,body.sessionId);if(revoked.revokedCurrent){const response=weddingJson(revoked);response.cookies.set(studioSessionCookie(req),'',{path:'/',maxAge:0});return response;}break;}
       case 'grant':await changeWeddingGrant(actor,body);break;

@@ -10,7 +10,13 @@ import {
   type Member,
 } from "./client";
 import { PrivateLink } from "./PeoplePanel";
-export function SharingPanel({ state, mutate, signIn, notify }: PanelProps) {
+export function SharingPanel({
+  state,
+  mutate,
+  signIn,
+  notify,
+  beforeInvite,
+}: PanelProps & { beforeInvite?: () => Promise<boolean> }) {
   const studio=studioProfile(state.project.profile);
   const [link, setLink] = useState(""),
     [issued, setIssued] = useState(""),
@@ -44,6 +50,7 @@ export function SharingPanel({ state, mutate, signIn, notify }: PanelProps) {
     notify("Verified account linked to this project.");
   }
   async function invite(kind: string) {
+    if (beforeInvite && !(await beforeInvite())) return;
     const result = await mutate("invite", { kind });
     setLink(String(result.link));
     setIssued(String(result.inviteId));

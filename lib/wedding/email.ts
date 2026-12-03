@@ -2,6 +2,7 @@ import { resolveWeddingBatchStudio } from "./measurement";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { firestoreDb } from "../firebase-admin";
 import { getResendClient } from "../email/resend";
+import { getSenderKey } from "../post-purchase/preferences";
 import { WEDDING_DAY } from "./domain";
 import type { StudioProfileId } from "./profiles";
 import {
@@ -13,6 +14,7 @@ import {
   type WeddingReceiptSummary,
 } from "./receipt";
 import { weddingReceiptPaymentStatus } from "./receipt-status";
+import { WeddingError } from "./server";
 
 interface WeddingEmailPayload {
   from: string;
@@ -254,4 +256,196 @@ export async function sendWeddingBatchConfirmationEmail(
     });
   });
   return id ? { sent: true, id } : { sent: false, error: "receipt_send_failed" };
+}
+
+const SUPPRESSED_EMAIL_STATES = new Set(["unsubscribed", "bounced", "complained"]);
+
+export interface WeddingDeviceRecoveryEmailInput {
+  to: string;
+  studioLabel: string;
+  recoveryUrl: string;
+  projectId: string;
+  inviteId: string;
+}
+
+export interface WeddingDeviceRecoveryEmailDeps {
+  db?: FirebaseFirestore.Firestore;
+  sendEmail?: WeddingEmailSender;
+}
+
+export interface WeddingDeviceRecoveryEmailResult {
+  sent: boolean;
+  suppressed?: boolean;
+  reason?: string;
+  id?: string;
+  error?: string;
+  to?: string;
+}
+
+let testDeviceRecoveryEmailSender: WeddingEmailSender | null = null;
+
+/** Test-only override for end-to-end route tests in isolated test storage. */
+export function setWeddingDeviceRecoveryEmailSenderForTests(sender: WeddingEmailSender | null): void {
+  if (process.env.NODE_ENV !== "test" || !process.env.SMN_TEST_DATA_DIR) {
+    testDeviceRecoveryEmailSender = null;
+    return;
+  }
+  testDeviceRecoveryEmailSender = sender;
+}
+
+export function normalizeWeddingRecoveryEmail(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new WeddingError("invalid_email", "Enter a valid email address.", 400);
+  }
+  const email = raw.trim().toLowerCase();
+  if (
+    !email ||
+    email.length > 254 ||
+    /[\r\n\u0000-\u001f\u007f]/.test(email) ||
+    !/^[^\s@<>()[\]\\,;:"']+@[^\s@<>()[\]\\,;:"']+\.[^\s@<>()[\]\\,;:"']{2,}$/.test(email)
+  ) {
+    throw new WeddingError("invalid_email", "Enter a valid email address.", 400);
+  }
+  const [local, domain] = email.split("@");
+  if (
+    !local ||
+    local.length > 64 ||
+    !domain ||
+    domain.startsWith(".") ||
+    domain.endsWith(".") ||
+    domain.includes("..")
+  ) {
+    throw new WeddingError("invalid_email", "Enter a valid email address.", 400);
+  }
+  return email;
+}
+
+export function buildWeddingDeviceRecoveryEmailContent(
+  studioLabel: string,
+  recoveryUrl: string,
+): { subject: string; text: string; html: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(recoveryUrl);
+  } catch {
+    throw new WeddingError("invalid_recovery_url", "Could not prepare your private link.", 400);
+  }
+  if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hash.startsWith("#wedding=")) {
+    throw new WeddingError("invalid_recovery_url", "Could not prepare your private link.", 400);
+  }
+  const cleanLabel = studioLabel.trim() || "SendMyNotes";
+  const subject = `SendMyNotes · Your private ${cleanLabel} link`;
+  const text = [
+    `Your private ${cleanLabel} link`,
+    "",
+    "Open this private link on your laptop, or in Safari or Chrome, to pick up right where you left off:",
+    parsed.href,
+    "",
+    "This private link works once within 7 days. Keep it private — anyone who opens it can access your project.",
+    "",
+    "You received this one-time transactional email because you requested your private project link on SendMyNotes.",
+  ].join("\n");
+
+  const e = escapeWeddingEmailHtml;
+  const html = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="background:#faf8f5;color:#292524;font-family:Arial,sans-serif;padding:16px">
+  <div style="background:white;max-width:520px;margin:auto;padding:24px;border:1px solid #e6e0d6;border-radius:12px">
+    <p style="margin:0 0 8px;color:#4a5b50;font-size:14px">SendMyNotes</p>
+    <h1 style="font-family:Georgia,serif;font-size:24px;margin:0 0 12px">Your private ${e(cleanLabel)} link</h1>
+    <p style="line-height:1.55">Open this private link on your laptop, or in Safari or Chrome, to pick up right where you left off.</p>
+    <p style="margin:20px 0"><a href="${e(parsed.href)}" style="display:inline-block;background:#1e4d3b;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:600">Continue your project</a></p>
+    <p style="font-size:13px;color:#57534e;line-height:1.5">Or copy and paste this private link into Safari, Chrome, or your laptop browser:</p>
+    <p style="font-family:monospace;font-size:12px;overflow-wrap:anywhere;background:#f5f4f0;padding:10px 12px;border-radius:8px"><a href="${e(parsed.href)}" style="color:#1e4d3b;text-decoration:none">${e(parsed.href)}</a></p>
+    <p style="font-size:13px;color:#57534e;line-height:1.5">This link works once within 7 days. Keep it private — anyone who opens it can access your project.</p>
+    <p style="font-size:12px;color:#78716c;margin-top:20px">You received this one-time transactional email because you requested your private project link on SendMyNotes.</p>
+  </div>
+</body>
+</html>`;
+
+  return { subject, text, html };
+}
+
+async function isWeddingRecoveryEmailSuppressed(
+  normalizedEmail: string,
+  db: FirebaseFirestore.Firestore,
+): Promise<boolean> {
+  let senderKey: string;
+  try {
+    senderKey = getSenderKey(normalizedEmail);
+  } catch {
+    return false;
+  }
+  const snap = await db.collection("email_preferences").doc(senderKey).get();
+  if (!snap.exists) return false;
+  const state = (snap.data() as { state?: unknown } | undefined)?.state;
+  return typeof state === "string" && SUPPRESSED_EMAIL_STATES.has(state);
+}
+
+export async function sendWeddingDeviceRecoveryEmail(
+  input: WeddingDeviceRecoveryEmailInput,
+  deps: WeddingDeviceRecoveryEmailDeps = {},
+): Promise<WeddingDeviceRecoveryEmailResult> {
+  const normalizedEmail = normalizeWeddingRecoveryEmail(input.to);
+  const content = buildWeddingDeviceRecoveryEmailContent(input.studioLabel, input.recoveryUrl);
+  const db = deps.db || firestoreDb;
+
+  if (await isWeddingRecoveryEmailSuppressed(normalizedEmail, db)) {
+    return {
+      sent: false,
+      suppressed: true,
+      reason: "This email address has opted out of emails. Copy your private link below instead.",
+    };
+  }
+
+  const activeTestSender =
+    process.env.NODE_ENV === "test" && process.env.SMN_TEST_DATA_DIR
+      ? testDeviceRecoveryEmailSender
+      : null;
+  const injectedSender = deps.sendEmail || activeTestSender;
+
+  if (!injectedSender) {
+    if (process.env.STAGING_REVIEW_ONLY === "true") {
+      return {
+        sent: false,
+        error: "staging_review_only",
+        reason: "Email delivery is paused in staging preview. Copy your private link below instead.",
+      };
+    }
+    const key = process.env.RESEND_API_KEY || process.env["resend-key"] || process.env["resend-api-key"];
+    if (process.env.NODE_ENV === "test" || (key && /^(re_mock|mock_)/.test(key))) {
+      return {
+        sent: false,
+        error: "resend_unavailable",
+        reason: "We could not send the email just now. Copy your private link below instead.",
+      };
+    }
+  }
+
+  const fromEmail =
+    process.env.POST_PURCHASE_SENDER_EMAIL?.trim() ||
+    process.env.RESEND_FROM_EMAIL?.trim() ||
+    "orders@sendmynotes.com";
+  const from = `SendMyNotes <${fromEmail}>`;
+  const sender = injectedSender || defaultSendEmail;
+  const idempotencyKey = `wedding-device-recovery:${input.projectId}:${input.inviteId}`;
+
+  try {
+    const response = await sender(
+      { from, to: [normalizedEmail], ...content },
+      { idempotencyKey },
+    );
+    if (!response?.error && response?.data?.id) {
+      return { sent: true, id: response.data.id, to: normalizedEmail };
+    }
+  } catch {
+    // Provider errors must not leak private recovery tokens or block link delivery.
+  }
+
+  return {
+    sent: false,
+    error: "recovery_email_send_failed",
+    reason: "We could not send the email just now. Copy your private link below instead.",
+  };
 }

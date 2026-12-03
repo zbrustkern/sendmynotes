@@ -312,8 +312,14 @@ function writingMetric(fontId: string | undefined, orientation: FoldedOrientatio
   };
 }
 
-export function analyzeHandwryttenFit(text: string, fontId?: string, orientation: FoldedOrientation = 'portrait'): HandwryttenFitResult {
+export function analyzeHandwryttenFit(
+  text: string,
+  fontId?: string,
+  orientation: FoldedOrientation = 'portrait',
+  displayLabel?: string,
+): HandwryttenFitResult {
   const metric = writingMetric(fontId, orientation);
+  const shownLabel = displayLabel?.trim() || metric.label;
   const sanitized = sanitizeHandwryttenText(text);
   const normalizedText = sanitized.text;
   const charCount = normalizedText.length;
@@ -331,7 +337,7 @@ export function analyzeHandwryttenFit(text: string, fontId?: string, orientation
   }
   if (wrappedLines > metric.maxLines) {
     issues.push(
-      `This note wraps to ${wrappedLines} lines (max ${metric.maxLines} for ${metric.label}). Shorten it or reduce line breaks so it fits comfortably inside the card.`,
+      `This note wraps to ${wrappedLines} lines (max ${metric.maxLines} for ${shownLabel}). Shorten it or reduce line breaks so it fits comfortably inside the card.`,
     );
   }
   if (explicitBreaks > metric.maxExplicitBreaks) {

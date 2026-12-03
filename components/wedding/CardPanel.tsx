@@ -1,7 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { loadCoverLettering, layoutTreatment, renderLetteringSvg } from "@/lib/wedding/cover-lettering-client";
-import type {ArtworkComposition} from "@/lib/wedding/artwork-policy";
+import {
+  studioArtworkPresets,
+  weddingArtworkPreset,
+  type ArtworkComposition,
+  type WeddingArtworkPresetOption,
+} from "@/lib/wedding/artwork-policy";
 import type {FoldedOrientation} from "@/lib/handwrytten-text-policy";
 import {CardFaces,cardFormats} from "./CardFaces";
 import {studioProfile} from '@/lib/wedding/profiles';
@@ -32,26 +37,6 @@ import {
   type Project,
   type Sender,
 } from "./client";
-
-const presets = [
-  { id: "preset-bday-balloons-arch", title: "Birthday balloons", url: "/presets/birthday-balloons.jpg" },
-  { id: "preset-thinking-misty-pines", title: "Misty pines", url: "/presets/thinking-of-you-misty-pines.jpg" },
-  {
-    id: "preset-thankyou-laurel",
-    title: "Laurel wreath",
-    url: "/presets/thank-you-laurel-wreath.jpg",
-  },
-  {
-    id: "preset-thankyou-botanical",
-    title: "Botanical",
-    url: "/presets/thank-you-botanical.jpg",
-  },
-  {
-    id: "preset-love-roses",
-    title: "Garden roses",
-    url: "/presets/love-roses.jpg",
-  },
-];
 
 export const handFont = weddingFontCssFamily;
 
@@ -86,6 +71,7 @@ export function CardPanel({
   useEffect(()=>setOrientation(savedFormat),[savedFormat]);
   const sampleNote = state.households[0] ? noteFor(p,state.households[0]) : [p.sharedBody,p.signOff].filter(Boolean).join("\n\n");
   const profile = studioProfile(p.profile);
+  const galleryPresets = studioArtworkPresets(p.profile);
   const { user, loading: authLoading } = useAuth();
   const studio = useUploadStudioAccess(user, authLoading);
   const [asset, setAsset] = useState<Asset | null>(null),
@@ -159,13 +145,13 @@ export function CardPanel({
   async function changeFormat(format:FoldedOrientation){
     if(format===orientation) return;
     if (!asset) {
-      const card=presets.find(item=>item.id===p.cover.id);
-      const source = card ? {assetId:card.id,url:card.url} : {assetId:p.cover.id,url:p.cover.url};
+      const presetUrl = weddingArtworkPreset(p.cover.id);
+      const source = presetUrl ? {assetId:p.cover.id,url:presetUrl} : {assetId:p.cover.id,url:p.cover.url};
       setAsset(source); setOriginal(source); resetControls(savedCrop);
     }
     setOrientation(format); setModified(true);
   }
-  async function preparePreset(card:typeof presets[number], format:FoldedOrientation){
+  async function preparePreset(card:WeddingArtworkPresetOption, format:FoldedOrientation){
     const a={assetId:card.id,url:card.url,orientation:format};
     setAsset(a);setOriginal(a);resetControls();setModified(true);
   }
@@ -324,7 +310,7 @@ export function CardPanel({
   return (
     <div className="wed-columns">
       <section className="wed-panel">
-        <h2>Your card front</h2>
+        <h2>Your card preview</h2>
         <div id="wed-artwork-proof" tabIndex={-1}>
           <CardFaces orientation={asset ? orientation : savedFormat} front={safePreview(asset?.url || p.cover.url)} note={sampleNote} font={p.handwriting} caption={asset ? "Live preview · final proof prepared when you continue" : "Saved card front"}
             frontOverlay={asset && previewSource ? <div className="wed-live-front">
@@ -332,7 +318,7 @@ export function CardPanel({
               {letteringSvg && <span className="wed-live-lettering" aria-label={lettering} dangerouslySetInnerHTML={{__html:letteringSvg}} />}
             </div> : undefined} />
           {asset?.warning && <p className="wed-notice" role="status">{asset.warning}</p>}
-          {!asset && <button type="button" disabled={busy} onClick={()=>{const card=presets.find(item=>item.id===p.cover.id);const current={assetId:p.cover.id,url:card?.url || p.cover.url,orientation:savedFormat};setAsset(current);setOriginal(current);resetControls(savedCrop);}}>Edit saved front</button>}
+          {!asset && <button type="button" disabled={busy} onClick={()=>{const presetUrl=weddingArtworkPreset(p.cover.id);const current={assetId:p.cover.id,url:presetUrl || p.cover.url,orientation:savedFormat};setAsset(current);setOriginal(current);resetControls(savedCrop);}}>Edit saved front</button>}
         </div>
         <fieldset disabled={busy}><legend>Choose the folded card format</legend>
           <div className="wed-format-picker" role="group" aria-label="Card orientation">
@@ -463,7 +449,7 @@ export function CardPanel({
         </div>
         <details><summary>Choose a stationery design</summary>
         <div className="wed-thumbs">
-          {presets.map((card) => (
+          {galleryPresets.map((card) => (
             <button
               key={card.id}
               aria-pressed={p.cover?.id === card.id}
@@ -506,14 +492,10 @@ export function CardPanel({
             </label>
             {meta.provider && (
               <p className="wed-meta">
-                AI cover helper
-                {meta.imageModel || meta.model
-                  ? ` · ${meta.imageModel || meta.model}`
-                  : ""}
-                .{" "}
+                AI cover helper.{" "}
                 {asset
-                  ? "Your selected photo and description will be shared."
-                  : "Only the design description will be shared."}
+                  ? "Your selected photo and description will be shared to generate a cover."
+                  : "Only your design description will be shared to generate a cover."}
               </p>
             )}
             <label>
