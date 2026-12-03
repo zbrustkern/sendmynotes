@@ -24,6 +24,7 @@ export interface PromotionCampaign {
   hasPrivateIssues?: boolean;
   operatorManaged?: boolean;
   maxUses?: number;
+  maxUnits?: number;
   budgetCents?: number;
   createdAt: number;
   updatedAt: number;
@@ -34,6 +35,7 @@ export interface PromotionCode {
   distribution: "public" | "private";
   label?: string;
   maxUses?: number;
+  maxUnits?: number;
   budgetCents?: number;
   countryCodes?: string[];
   ownerUid?: string;
@@ -173,8 +175,8 @@ export async function readPromotionUsage(resolved: ResolvedPromotion, basket: Pr
 }> {
   const { campaign, code, policy } = resolved;
   const definitions: Omit<PromotionUsageBalance, "data">[] = [
-    { kind: "campaign", ref: promotionUsageRef("campaign", campaign.id), maxUses: campaign.maxUses, maxCents: campaign.budgetCents },
-    { kind: "code", ref: promotionUsageRef("code", code.id), maxUses: code.maxUses, maxCents: code.budgetCents },
+    { kind: "campaign", ref: promotionUsageRef("campaign", campaign.id), maxUses: campaign.maxUses, maxCents: campaign.budgetCents, maxUnits: campaign.maxUnits },
+    { kind: "code", ref: promotionUsageRef("code", code.id), maxUses: code.maxUses, maxCents: code.budgetCents, maxUnits: code.maxUnits },
   ];
   if (basket.ownerUid) definitions.push({
     kind: "sender", ref: promotionUsageRef("sender", campaign.id, basket.ownerUid), maxUses: policy.perSenderLimit,

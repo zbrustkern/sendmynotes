@@ -8,7 +8,7 @@ type Terms = {
   name: string; code: string; distribution: "public" | "private"; workflow: Workflow;
   countries: string; match: "all" | "matching"; audience: "any" | "verified" | "project";
   projectId: string; startsAt: string; endsAt: string; minQuantity: string; minSpendCents: string;
-  chargeTypes: string; benefit: "percentage" | "fixed_unit" | "fixed_order"; value: string;
+  chargeTypes: string; benefit: "percentage" | "fixed_unit" | "fixed_order" | "locked_unit_rate"; value: string;
   maxUnits: string; maxCents: string; maxProjectUnits: string; maxProjectCents: string;
   perSenderLimit: string; maxUses: string; budgetCents: string;
   allowFreeDomesticSingle: boolean; payableFloor: "reject" | "cap";
@@ -25,6 +25,7 @@ const templates: Array<{ label: string; terms: Terms; scenario: Scenario }> = [
   { label: "Multisend · 5+ cards · 20% base, $9 cap", terms: { ...blank, name: "Multisend 5+", workflow: "multisend" }, scenario: { country: "US", missingDestination: false, count: "5", verified: true, wrongProject: false, priorPurchases: "0", usedUnits: "0", usedCents: "0" } },
   { label: "Single Canada · $3 mailing surcharge", terms: { ...blank, name: "Canada mailing credit", workflow: "single", countries: "CA", minQuantity: "1", chargeTypes: "destination_surcharge", benefit: "fixed_order", value: "300", maxCents: "", }, scenario: { country: "CA", missingDestination: false, count: "1", verified: true, wrongProject: false, priorPurchases: "0", usedUnits: "0", usedCents: "0" } },
   { label: "Wedding · first 25 project cards · $1 base", terms: { ...blank, name: "Wedding first 25", workflow: "wedding", countries: "US,CA", distribution: "private", audience: "project", minQuantity: "1", chargeTypes: "card_base", benefit: "fixed_unit", value: "100", maxCents: "", maxProjectUnits: "25", budgetCents: "2500" }, scenario: { country: "US", missingDestination: false, count: "1", verified: true, wrongProject: false, priorPurchases: "0", usedUnits: "0", usedCents: "0" } },
+  { label: "Wedding · lock $6.50/card up to 100 cards", terms: { ...blank, name: "Wedding $6.50 rate lock (100 cards)", workflow: "wedding", countries: "US,CA", distribution: "private", audience: "project", minQuantity: "1", chargeTypes: "card_base", benefit: "locked_unit_rate", value: "650", maxCents: "", maxProjectUnits: "100", budgetCents: "25000" }, scenario: { country: "US", missingDestination: false, count: "1", verified: true, wrongProject: false, priorPurchases: "0", usedUnits: "0", usedCents: "0" } },
 ];
 const money = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? `$${(value / 100).toFixed(2)}` : "—";
 const optionalNumber = (value: string) => value.trim() === "" ? undefined : Number(value);
@@ -38,7 +39,11 @@ function policyFromTerms(t: Terms) {
     match: t.match, minimumQuantity: optionalNumber(t.minQuantity), minimumSpendCents: optionalNumber(t.minSpendCents),
     audience: t.audience, projectId: t.audience === "project" ? t.projectId || undefined : undefined,
     startsAt: dateValue(t.startsAt), endsAt: dateValue(t.endsAt), chargeTypes: t.chargeTypes.split(","),
-    benefit: t.benefit === "percentage" ? { type: "percentage", basisPoints: Number(t.value) * 100 } : { type: t.benefit, amountCents: Number(t.value) },
+    benefit: t.benefit === "percentage"
+      ? { type: "percentage", basisPoints: Number(t.value) * 100 }
+      : t.benefit === "locked_unit_rate"
+        ? { type: "locked_unit_rate", unitCents: Number(t.value) }
+        : { type: t.benefit, amountCents: Number(t.value) },
     maxUnitsPerOrder: optionalNumber(t.maxUnits), maxDiscountCentsPerOrder: optionalNumber(t.maxCents),
     maxUnitsPerProject: optionalNumber(t.maxProjectUnits), maxDiscountCentsPerProject: optionalNumber(t.maxProjectCents),
     perSenderLimit: optionalNumber(t.perSenderLimit), allowFreeDomesticSingle: t.allowFreeDomesticSingle, payableFloor: t.payableFloor,
@@ -55,7 +60,13 @@ function termsFromItem(item: CampaignItem): Terms {
     audience: p.audience ?? "any", projectId: p.projectId ?? "", startsAt: localDate(p.startsAt), endsAt: localDate(p.endsAt),
     minQuantity: p.minimumQuantity == null ? "" : String(p.minimumQuantity), minSpendCents: p.minimumSpendCents == null ? "" : String(p.minimumSpendCents),
     chargeTypes: (p.chargeTypes ?? ["card_base"]).join(","), benefit: p.benefit?.type ?? "fixed_order",
-    value: String(p.benefit?.type === "percentage" ? p.benefit.basisPoints / 100 : p.benefit?.amountCents ?? 0),
+    value: String(
+      p.benefit?.type === "percentage"
+        ? p.benefit.basisPoints / 100
+        : p.benefit?.type === "locked_unit_rate"
+          ? p.benefit.unitCents ?? 0
+          : p.benefit?.amountCents ?? 0
+    ),
     maxUnits: p.maxUnitsPerOrder == null ? "" : String(p.maxUnitsPerOrder), maxCents: p.maxDiscountCentsPerOrder == null ? "" : String(p.maxDiscountCentsPerOrder),
     maxProjectUnits: p.maxUnitsPerProject == null ? "" : String(p.maxUnitsPerProject), maxProjectCents: p.maxDiscountCentsPerProject == null ? "" : String(p.maxDiscountCentsPerProject),
     perSenderLimit: p.perSenderLimit == null ? "" : String(p.perSenderLimit), maxUses: d.maxUses == null ? "" : String(d.maxUses),
@@ -68,8 +79,8 @@ function scenarioBody(s: Scenario) {
     wrongProject: s.wrongProject, previouslyPurchased: Number(s.priorPurchases), previouslyUsedUnits: Number(s.usedUnits), previouslyUsedCents: Number(s.usedCents) };
 }
 
-function Field({ label, value, onChange, type = "text", hint, min }: { label: string; value: string; onChange: (value: string) => void; type?: string; hint?: string; min?: number }) {
-  return <label className="block text-xs font-medium text-stone-700">{label}<input aria-label={label} type={type} min={min} step={type === "number" ? 1 : undefined} value={value} onChange={e => onChange(e.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" />{hint && <span className="mt-1 block text-[11px] text-stone-500">{hint}</span>}</label>;
+function Field({ label, value, onChange, type = "text", hint, min, max }: { label: string; value: string; onChange: (value: string) => void; type?: string; hint?: string; min?: number; max?: number }) {
+  return <label className="block text-xs font-medium text-stone-700">{label}<input aria-label={label} type={type} min={min} max={max} step={type === "number" ? 1 : undefined} value={value} onChange={e => onChange(e.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm" />{hint && <span className="mt-1 block text-[11px] text-stone-500">{hint}</span>}</label>;
 }
 function Choice({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: Array<[string, string]> }) {
   return <label className="block text-xs font-medium text-stone-700">{label}<select aria-label={label} value={value} onChange={e => onChange(e.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm">{options.map(([key, name]) => <option value={key} key={key}>{name}</option>)}</select></label>;
@@ -78,10 +89,18 @@ function Check({ label, checked, onChange }: { label: string; checked: boolean; 
   return <label className="flex items-center gap-2 text-xs font-medium text-stone-700"><input aria-label={label} type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} />{label}</label>;
 }
 function PreviewCard({ title, value }: { title: string; value: PromotionEvaluation }) {
+  const lineCount = value.lines?.length ?? 0;
+  const distinctNetTotals = [...new Set((value.lines ?? []).map(line => line.netCents))];
+  const netPerCardLabel = distinctNetTotals.length === 1
+    ? `${money(distinctNetTotals[0])}/card`
+    : lineCount > 0
+      ? `${money(Math.round(value.netCents / lineCount))} avg/card (${distinctNetTotals.map(money).join(" / ")})`
+      : null;
   return <div className="rounded-xl border border-stone-200 bg-white p-3 text-xs">
     <div className="flex justify-between gap-2 font-semibold"><span>{title}</span><span>{value.eligible ? "Eligible" : value.reason}</span></div>
     <p className="mt-2">Base {money(value.cardBaseCents)} · Surcharge {money(value.surchargeCents)} · Eligible {value.eligibleUnits} · Selected {value.selectedUnits}</p>
-    <p>Gross {money(value.grossCents)} · Savings {money(value.discountCents)} · Final {money(value.netCents)}</p>
+    <p>Gross {money(value.grossCents)} · Savings {money(value.discountCents)} · Final {money(value.netCents)}{netPerCardLabel ? ` · Net ${netPerCardLabel}` : ""}</p>
+    {value.remainingProjectUnits !== undefined && <p className="mt-1 text-stone-600">Remaining capped cards: {value.remainingProjectUnits} · Pay-as-you-go (no prepay or cash credit)</p>}
     {value.lines?.length > 0 && <details className="mt-2"><summary>Line allocations ({value.lines.length})</summary><ol className="mt-1 max-h-40 space-y-1 overflow-auto">{value.lines.map(line => <li key={line.id}>{line.id} ({line.countryCode ?? "no destination"}): {money(line.grossCents)} − {money(line.discountCents)} = {money(line.netCents)}<ul className="ml-3">{line.components.map(part => <li key={part.id}>{part.chargeType}: {money(part.grossCents)} − {money(part.discountCents)}</li>)}</ul></li>)}</ol></details>}
   </div>;
 }
@@ -253,11 +272,53 @@ export function BespokeOfferEditor({ environment, onCampaignChange }: { environm
       <fieldset className="grid gap-3 rounded-2xl border p-4 sm:grid-cols-2"><legend className="px-1 text-sm font-bold">Savings and limits</legend>
         <Choice label="Matching rule" value={terms.match} onChange={v => edit("match", v)} options={[["matching", "Discount matching lines"], ["all", "All cards must qualify"]]} />
         <Choice label="Charge to reduce" value={terms.chargeTypes} onChange={v => edit("chargeTypes", v)} options={[["card_base", "Card base"], ["destination_surcharge", "Mailing surcharge"], ["card_base,destination_surcharge", "Card base and surcharge"]]} />
-        <Choice label="Benefit" value={terms.benefit} onChange={v => edit("benefit", v)} options={[["percentage", "Percentage"], ["fixed_order", "Fixed amount per order"], ["fixed_unit", "Fixed amount per eligible card"]]} />
-        <Field label={terms.benefit === "percentage" ? "Discount percent" : "Discount amount (cents)"} type="number" min={1} value={terms.value} onChange={v => edit("value", v)} />
+        <Choice
+          label="Benefit"
+          value={terms.benefit}
+          onChange={v => {
+            const nextBenefit = v as Terms["benefit"];
+            if (nextBenefit === "locked_unit_rate") {
+              sequence.current++;
+              changeTerms({
+                ...termsRef.current,
+                benefit: nextBenefit,
+                workflow: "wedding",
+                audience: "project",
+                chargeTypes: "card_base",
+                minQuantity: termsRef.current.minQuantity || "1",
+              });
+            } else {
+              edit("benefit", v);
+            }
+          }}
+          options={[["percentage", "Percentage"], ["fixed_order", "Fixed amount per order"], ["fixed_unit", "Fixed amount per eligible card"], ["locked_unit_rate", "Locked rate per card (cents)"]]}
+        />
+        <Field
+          label={terms.benefit === "percentage" ? "Discount percent" : terms.benefit === "locked_unit_rate" ? "Locked rate per card (cents)" : "Discount amount (cents)"}
+          type="number"
+          min={terms.benefit === "locked_unit_rate" ? 50 : 1}
+          max={terms.benefit === "locked_unit_rate" ? 899 : undefined}
+          hint={terms.benefit === "locked_unit_rate" ? "Whole cents between 50 and 899 (e.g. 650 = $6.50). Applies to card_base only; international mailing surcharge stays full price. Zero prepay or cash credit." : undefined}
+          value={terms.value}
+          onChange={v => edit("value", v)}
+        />
+        {terms.benefit === "locked_unit_rate" && (terms.workflow !== "wedding" || terms.chargeTypes !== "card_base") && (
+          <p className="col-span-full text-xs text-amber-800">Locked rate per card requires the Wedding / multi-card studio workflow and card_base charge only.</p>
+        )}
         <Field label="Maximum discounted cards per order" type="number" min={1} value={terms.maxUnits} onChange={v => edit("maxUnits", v)} />
         <Field label="Maximum savings per order (cents)" type="number" min={1} value={terms.maxCents} onChange={v => edit("maxCents", v)} />
-        {terms.workflow === "wedding" && <><Field label="Maximum discounted cards per project" type="number" min={1} value={terms.maxProjectUnits} onChange={v => edit("maxProjectUnits", v)} /><Field label="Maximum savings per project (cents)" type="number" min={1} value={terms.maxProjectCents} onChange={v => edit("maxProjectCents", v)} /></>}
+        {terms.workflow === "wedding" && <>
+          <Field
+            label="Maximum discounted cards per project"
+            type="number"
+            min={1}
+            max={terms.benefit === "locked_unit_rate" ? 250 : undefined}
+            hint={terms.benefit === "locked_unit_rate" ? "Required finite card cap (1–250) unless bounded by max cards per order + campaign use limit." : undefined}
+            value={terms.maxProjectUnits}
+            onChange={v => edit("maxProjectUnits", v)}
+          />
+          <Field label="Maximum savings per project (cents)" type="number" min={1} value={terms.maxProjectCents} onChange={v => edit("maxProjectCents", v)} />
+        </>}
         <Choice label="Below $0.50 checkout handling" value={terms.payableFloor} onChange={v => edit("payableFloor", v)} options={[["reject", "Reject offer"], ["cap", "Cap discount"]]} />
         {terms.workflow === "single" && <Check label="Allow a free domestic single card" checked={terms.allowFreeDomesticSingle} onChange={v => edit("allowFreeDomesticSingle", v)} />}
       </fieldset>

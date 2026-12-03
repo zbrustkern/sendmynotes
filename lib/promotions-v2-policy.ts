@@ -47,7 +47,12 @@ export function parsePromotionCountries(value: unknown): string[] {
   return [...new Set(value)].sort();
 }
 
-export function parsePromotionPolicy(value: unknown, campaignId: string, id: string): PromotionPolicy {
+export function parsePromotionPolicy(
+  value: unknown,
+  campaignId: string,
+  id: string,
+  options: { maxUses?: number; maxUnits?: number } = {},
+): PromotionPolicy {
   const input = adminObject(value, "promotion rules");
   const allowed = new Set([
     "workflow", "scheduleVersion", "countryCodes", "match", "minimumQuantity", "minimumSpendCents", "audience", "projectId", "startsAt", "endsAt",
@@ -83,8 +88,10 @@ export function parsePromotionPolicy(value: unknown, campaignId: string, id: str
     type: rawBenefit.type, basisPoints: adminInteger(rawBenefit.basisPoints, "percentage in basis points", 1, 10_000),
   } as const : rawBenefit.type === "fixed_order" || rawBenefit.type === "fixed_unit" ? {
     type: rawBenefit.type, amountCents: adminInteger(rawBenefit.amountCents, "discount cents"),
+  } as const : rawBenefit.type === "locked_unit_rate" ? {
+    type: rawBenefit.type, unitCents: adminInteger(rawBenefit.unitCents, "locked card rate cents", 50, 899),
   } as const : undefined;
-  if (!benefit) throw new PromotionAdminError("Choose a fixed-order, per-card, or percentage discount.");
+  if (!benefit) throw new PromotionAdminError("Choose a fixed-order, per-card, locked-rate, or percentage discount.");
   const startsAt = optionalAdminInteger(input.startsAt, "start time", 0, 8_640_000_000_000_000);
   const endsAt = optionalAdminInteger(input.endsAt, "end time", 1, 8_640_000_000_000_000);
   if (startsAt !== undefined && endsAt !== undefined && startsAt >= endsAt) throw new PromotionAdminError("Set the end time after the start time.");
@@ -96,6 +103,27 @@ export function parsePromotionPolicy(value: unknown, campaignId: string, id: str
   const maxUnitsPerProject = optionalAdminInteger(input.maxUnitsPerProject, "maximum cards per project");
   const maxDiscountCentsPerProject = optionalAdminInteger(input.maxDiscountCentsPerProject, "maximum savings per project");
   if ((maxUnitsPerProject !== undefined || maxDiscountCentsPerProject !== undefined) && workflow !== "wedding") throw new PromotionAdminError("Project allowances apply to wedding offers.");
+  if (benefit.type === "locked_unit_rate") {
+    if (workflow !== "wedding") {
+      throw new PromotionAdminError("Locked per-card rates apply to multi-card studio projects.");
+    }
+    if (chargeTypes.length !== 1 || chargeTypes[0] !== "card_base") {
+      throw new PromotionAdminError("Locked per-card rates apply only to card_base, never destination surcharges.");
+    }
+    if (maxUnitsPerProject !== undefined && (maxUnitsPerProject < 1 || maxUnitsPerProject > 250)) {
+      throw new PromotionAdminError("Enter maximum cards per project as a whole number between 1 and 250 for a locked per-card rate.");
+    }
+    if (options.maxUnits !== undefined && (options.maxUnits < 1 || options.maxUnits > 250)) {
+      throw new PromotionAdminError("Enter campaign card limit as a whole number between 1 and 250 for a locked per-card rate.");
+    }
+    const hasFiniteUnitCap =
+      maxUnitsPerProject !== undefined ||
+      options.maxUnits !== undefined ||
+      (maxUnitsPerOrder !== undefined && options.maxUses !== undefined);
+    if (!hasFiniteUnitCap) {
+      throw new PromotionAdminError("Locked per-card rates require a finite card cap (maximum cards per project between 1 and 250, or maximum cards per order with a campaign use limit).");
+    }
+  }
   const perSenderLimit = optionalAdminInteger(input.perSenderLimit, "limit per verified sender");
   if (input.allowFreeDomesticSingle !== undefined && typeof input.allowFreeDomesticSingle !== "boolean") throw new PromotionAdminError("Choose whether a domestic single can be free.");
   if (input.allowFreeDomesticSingle === true && (workflow !== "single" || !countryCodes.includes("US"))) {
@@ -111,7 +139,11 @@ export function parsePromotionPolicy(value: unknown, campaignId: string, id: str
 }
 
 export function policyNeedsBudget(policy: PromotionPolicy, distribution: "public" | "private"): boolean {
-  return policy.benefit.type === "fixed_unit" || policy.allowFreeDomesticSingle === true || distribution === "private" || policy.audience === "project";
+  return policy.benefit.type === "fixed_unit"
+    || policy.benefit.type === "locked_unit_rate"
+    || policy.allowFreeDomesticSingle === true
+    || distribution === "private"
+    || policy.audience === "project";
 }
 
 export function policySampleTime(policy: PromotionPolicy) {
@@ -154,7 +186,8 @@ export function verifyPromotionPayableDomain(policy: PromotionPolicy): void {
         const eligible = (policy.chargeTypes.includes("card_base") ? 650 : 0) + (policy.chargeTypes.includes("destination_surcharge") ? surcharge : 0);
         if (!eligible) continue;
         const perUnit = benefit.type === "percentage" ? Math.round(eligible * benefit.basisPoints / 10_000)
-          : Math.min(eligible, benefit.amountCents);
+          : benefit.type === "locked_unit_rate" ? Math.max(0, eligible - benefit.unitCents)
+            : Math.min(eligible, benefit.amountCents);
         const perUnitNet = 650 + surcharge - perUnit;
         if (perUnitNet < 50 && minimumGross - maximumOrder < 50) {
           throw new PromotionAdminError("Mixed wedding destinations and graduated rates cannot be proven payable under these rules. Set a lower benefit or choose a payable-total cap.");
@@ -168,14 +201,16 @@ export function verifyPromotionPayableDomain(policy: PromotionPolicy): void {
 export function maximumPromotionOrderSubsidy(policy: PromotionPolicy): number {
   if (policy.workflow === "wedding") {
     const at = policySampleTime(policy);
-    const max = PROMOTION_COUNTS.wedding[1];
+    const [min, max] = PROMOTION_COUNTS.wedding;
     const international = policy.countryCodes.find((country) => country !== "US");
     const countryCode = international ?? "US";
-    const largest = evaluatePromotion(policy, buildSyntheticPromotionBasket(policy, { countryCode, count: max }), at);
-    if (international || policy.match === "all" || policy.payableFloor !== "cap") return largest.discountCents;
+    const sampleCounts = [...new Set([min, policy.minimumQuantity ?? min, 10, 25, 99, max].filter((count) => count >= min && count <= max))];
+    let maximum = Math.max(0, ...sampleCounts.map((count) =>
+      evaluatePromotion(policy, buildSyntheticPromotionBasket(policy, { countryCode, count }), at).discountCents,
+    ));
+    if (international || policy.match === "all" || policy.payableFloor !== "cap") return maximum;
     // Extra international envelopes can preserve a higher payable total without
     // raising the eligible bases. Keep domestic eligible ordinals earliest.
-    let maximum = largest.discountCents;
     for (let count = policy.minimumQuantity ?? 1; count < max; count++) {
       const countryCodes = Array.from({ length: max }, (_, index) => index < count ? "US" : "CA");
       maximum = Math.max(maximum, evaluatePromotion(policy, buildSyntheticPromotionBasket(policy, { countryCode, count: max, countryCodes }), at).discountCents);

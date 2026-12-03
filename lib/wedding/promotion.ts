@@ -6,6 +6,7 @@ import {
   applyOfferCounterDeltas, offerAllowanceFits, promotionCounterDeltas, readOfferCounterDeltas,
   type OfferCounterDelta,
 } from "../offer-balances";
+import { flatCardRate, WEDDING_PRICE_VERSION } from "../wedding-pricing";
 import type { WeddingActor } from "./domain";
 import { digest, type WeddingQuote } from "./finance";
 import { WeddingError } from "./server";
@@ -28,8 +29,14 @@ export function weddingPromotionBasket(actor: WeddingActor, quote: WeddingQuote)
 export async function prepareWeddingPromotion(tx: Transaction, actor: WeddingActor, base: WeddingQuote, code: string | { issuedId: string }) {
   if (base.tax.calculation !== "unassessed" || base.tax.mode !== "inclusive")
     throw new WeddingError("promotion_tax", "This price schedule cannot accept an offer.", 409);
-  const resolved = typeof code === "string" ? await readPromotionForCode(code, tx) : await readPromotionById(code.issuedId, tx);
   const unavailable = () => new WeddingError("offer_unavailable", "This offer is unavailable for these envelopes. Remove it to review regular pricing.", 409);
+  // Fail closed: promotion codes never stack on top of an active saved pricePlan or an existing promotion.
+  if (base.savedPlan || base.promotion || base.appliedPromotions?.length) throw unavailable();
+  if (base.pricingVersion === WEDDING_PRICE_VERSION) {
+    const ordinaryUnitCents = flatCardRate(base.count);
+    if (base.lines.some(line => line.baseCents !== ordinaryUnitCents)) throw unavailable();
+  }
+  const resolved = typeof code === "string" ? await readPromotionForCode(code, tx) : await readPromotionById(code.issuedId, tx);
   if (!resolved || process.env.PROMOTION_WEDDING_CHECKOUT_READY !== "true") throw unavailable();
   const basket = weddingPromotionBasket(actor, base);
   const { usage, balances } = await readPromotionUsage(resolved, basket, tx);

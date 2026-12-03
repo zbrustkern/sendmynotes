@@ -26,6 +26,7 @@ interface PromotionDraft {
   sealedCode?: string;
   policy: PromotionPolicy;
   maxUses?: number;
+  maxUnits?: number;
   budgetCents?: number;
 }
 interface IssuedPromotionCode { id: string; code: string; url: string }
@@ -108,8 +109,17 @@ function validatePublicationTerms(draft: PromotionDraft, campaign: PromotionCamp
   if (draft.policy.endsAt !== undefined && draft.policy.endsAt <= at) {
     throw new PromotionAdminError("Set the end time in the future before publishing.");
   }
+  if (draft.policy.benefit.type === "locked_unit_rate") {
+    const bounded =
+      (draft.policy.maxUnitsPerProject !== undefined && draft.policy.maxUnitsPerProject >= 1 && draft.policy.maxUnitsPerProject <= 250) ||
+      (draft.maxUnits !== undefined && draft.maxUnits >= 1 && draft.maxUnits <= 250) ||
+      (draft.policy.maxUnitsPerOrder !== undefined && draft.maxUses !== undefined);
+    if (!bounded) {
+      throw new PromotionAdminError("Locked per-card rates require a finite card cap before publishing.");
+    }
+  }
   if ((policyNeedsBudget(draft.policy, draft.distribution) || campaign?.hasPrivateIssues) && draft.budgetCents === undefined) {
-    throw new PromotionAdminError("Set a finite campaign budget for per-card, private, or free offers.");
+    throw new PromotionAdminError("Set a finite campaign budget for per-card, locked-rate, private, or free offers.");
   }
 }
 
@@ -122,8 +132,9 @@ async function saveDraft(body: Record<string, unknown>, actor: string) {
   const entered = body.code === undefined || body.code === "" ? undefined : normalizePromotionCode(body.code);
   if (entered === null) throw new PromotionAdminError("Use 2–64 letters, numbers, underscores or hyphens for the code.");
   const revision = priorRevision + 1;
-  const policy = parsePromotionPolicy(body.policy, id, `${id}_r${revision}`);
   const maxUses = optionalAdminInteger(body.maxUses, "campaign use limit");
+  const maxUnits = optionalAdminInteger(body.maxUnits, "campaign card limit");
+  const policy = parsePromotionPolicy(body.policy, id, `${id}_r${revision}`, { maxUses, maxUnits });
   const budgetCents = optionalAdminInteger(body.budgetCents, "campaign budget cents");
   const at = Date.now();
   const result = await firestoreDb.runTransaction(async (tx) => {
@@ -142,7 +153,7 @@ async function saveDraft(body: Record<string, unknown>, actor: string) {
       }
     }
     const draft: PromotionDraft = withoutUndefined({
-      campaignId: id, name, revision, distribution, policy: { ...policy, version: revision }, maxUses, budgetCents,
+      campaignId: id, name, revision, distribution, policy: { ...policy, version: revision }, maxUses, maxUnits, budgetCents,
       code: distribution === "public" ? entered ?? previous?.code : undefined,
       sealedCode: distribution === "private" ? entered ? sealPromotionCode(entered, id) : previous?.sealedCode : undefined,
     } satisfies PromotionDraft);
@@ -264,7 +275,11 @@ async function publishDraft(body: Record<string, unknown>, actor: string) {
     await canPublish(draft.policy, tx);
     if (existing.hasPrivateIssues && draft.budgetCents === undefined) throw new PromotionAdminError("Keep a finite campaign budget for issued private codes.");
     const usage = readPromotionBalance(usageSnap);
-    if ((draft.budgetCents ?? Infinity) < usage.heldCents + usage.spentCents || (draft.maxUses ?? Infinity) < usage.heldUses + usage.spentUses) {
+    if (
+      (draft.budgetCents ?? Infinity) < usage.heldCents + usage.spentCents ||
+      (draft.maxUses ?? Infinity) < usage.heldUses + usage.spentUses ||
+      (draft.maxUnits ?? Infinity) < usage.heldUnits + usage.spentUnits
+    ) {
       throw new PromotionAdminError("Campaign limits must cover the current held and spent balance.", 409);
     }
     let stored: StoredIssue;
@@ -286,7 +301,7 @@ async function publishDraft(body: Record<string, unknown>, actor: string) {
     }
     const campaign: PromotionCampaign = withoutUndefined({
       ...existing, name: draft.name, status: "active", policyVersionId: draft.policy.id, primaryCodeId: stored.id,
-      budgetCents: draft.budgetCents, maxUses: draft.maxUses, updatedAt: at,
+      budgetCents: draft.budgetCents, maxUses: draft.maxUses, maxUnits: draft.maxUnits, updatedAt: at,
       hasPrivateIssues: existing.hasPrivateIssues || draft.distribution === "private",
     } satisfies PromotionCampaign);
     const publication = { campaign, policy: draft.policy, issued: stored, review };
@@ -327,6 +342,7 @@ async function issuePrivateCodes(body: Record<string, unknown>, actor: string) {
     ownerUid: restrictions.ownerUid === undefined ? undefined : adminId(restrictions.ownerUid, "verified sender ID"),
     projectId: restrictions.projectId === undefined ? undefined : adminId(restrictions.projectId, "project ID"),
     maxUses: optionalAdminInteger(restrictions.maxUses, "code use limit"),
+    maxUnits: optionalAdminInteger(restrictions.maxUnits, "code card limit"),
     budgetCents: optionalAdminInteger(restrictions.budgetCents, "code budget cents"),
     endsAt: optionalAdminInteger(restrictions.endsAt, "code end time", 1, 8_640_000_000_000_000),
   });
@@ -383,7 +399,7 @@ async function cloneCampaign(body: Record<string, unknown>, actor: string) {
   const campaign: PromotionCampaign = { id, name, revision, status: "draft", operatorManaged: true, createdAt: at, updatedAt: at };
   const draft: PromotionDraft = withoutUndefined({
     campaignId: id, revision, name, distribution: previous.distribution,
-    policy: { ...previous.policy, campaignId: id, id: `${id}_r${revision}`, version: revision }, maxUses: previous.maxUses, budgetCents: previous.budgetCents,
+    policy: { ...previous.policy, campaignId: id, id: `${id}_r${revision}`, version: revision }, maxUses: previous.maxUses, maxUnits: previous.maxUnits, budgetCents: previous.budgetCents,
   });
   await firestoreDb.runTransaction(async (tx) => {
     tx.create(campaignRef(id), campaign);
@@ -434,7 +450,11 @@ async function loadCampaign(campaign: PromotionCampaign) {
   const usage = readPromotionBalance(usageSnap);
   return {
     campaign, draft: draft ? draftView(draft) : null, policy: policySnap ? read<PromotionPolicy>(policySnap) ?? null : null,
-    balance: { ...usage, remainingCents: campaign.budgetCents === undefined ? null : Math.max(0, campaign.budgetCents - usage.heldCents - usage.spentCents) },
+    balance: {
+      ...usage,
+      remainingCents: campaign.budgetCents === undefined ? null : Math.max(0, campaign.budgetCents - usage.heldCents - usage.spentCents),
+      remainingUnits: campaign.maxUnits === undefined ? null : Math.max(0, campaign.maxUnits - usage.heldUnits - usage.spentUnits),
+    },
     codes: codesSnap.docs.map((doc) => {
       const { id, distribution, label } = doc.data() as PromotionCode;
       return { id, distribution, label, ...(label ? { url: promotionLink(label, distribution, policySnap ? read<PromotionPolicy>(policySnap)?.workflow : undefined) } : {}) };
@@ -469,6 +489,7 @@ export async function getPromotionCampaignTotals(now = Date.now()) {
       const balance = readPromotionBalance(await promotionUsageRef("campaign", campaign.id).get());
       const mayRedeem = migrationActive && campaign.status === "active" && campaign.policyVersionId &&
         (campaign.maxUses === undefined || balance.heldUses + balance.spentUses < campaign.maxUses) &&
+        (campaign.maxUnits === undefined || balance.heldUnits + balance.spentUnits < campaign.maxUnits) &&
         (campaign.budgetCents === undefined || balance.heldCents + balance.spentCents < campaign.budgetCents);
       const policy = mayRedeem ? read<PromotionPolicy>(await policyRef(campaign.policyVersionId!).get()) : undefined;
       return { campaign, balance, policy };
@@ -490,9 +511,10 @@ export async function getPromotionCampaignTotals(now = Date.now()) {
   });
   for (let index = 0; index < activeCodes.length; index += 25) {
     const batch = await Promise.all(activeCodes.slice(index, index + 25).map(async (code) => {
-      if (code.maxUses === undefined && code.budgetCents === undefined) return true;
+      if (code.maxUses === undefined && code.maxUnits === undefined && code.budgetCents === undefined) return true;
       const balance = readPromotionBalance(await promotionUsageRef("code", code.id).get());
       return (code.maxUses === undefined || balance.heldUses + balance.spentUses < code.maxUses) &&
+        (code.maxUnits === undefined || balance.heldUnits + balance.spentUnits < code.maxUnits) &&
         (code.budgetCents === undefined || balance.heldCents + balance.spentCents < code.budgetCents);
     }));
     totals.activeCodes += batch.filter(Boolean).length;

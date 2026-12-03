@@ -12,6 +12,7 @@ export type PromotionCharge = (typeof PROMOTION_CHARGES)[number];
 export type PromotionBenefit =
   | { type: "fixed_order"; amountCents: number }
   | { type: "fixed_unit"; amountCents: number }
+  | { type: "locked_unit_rate"; unitCents: number }
   | { type: "percentage"; basisPoints: number };
 
 export interface PromotionPolicy {
@@ -191,6 +192,16 @@ export function evaluatePromotion(policy: PromotionPolicy, basket: PromotionBask
   };
 
   if (usage.unavailable || usage.lifecycle && usage.lifecycle !== "active") return finish("unavailable");
+  if (policy.benefit.type === "locked_unit_rate" && (
+    policy.workflow !== "wedding" ||
+    policy.chargeTypes.length !== 1 ||
+    policy.chargeTypes[0] !== "card_base" ||
+    !Number.isSafeInteger(policy.benefit.unitCents) ||
+    policy.benefit.unitCents < 50 ||
+    policy.benefit.unitCents >= BASE_PRICE_CENTS
+  )) {
+    return finish("unavailable");
+  }
   if (policy.startsAt !== undefined && now < policy.startsAt) return finish("not_started");
   if (policy.endsAt !== undefined && now >= policy.endsAt) return finish("expired");
   const legacyFollowupBatch = policy.compatibility === "post_purchase_v1" && basket.workflow === "multisend";
@@ -235,28 +246,47 @@ export function evaluatePromotion(policy: PromotionPolicy, basket: PromotionBask
     remainingProjectCents = Math.max(0, policy.maxDiscountCentsPerProject - project.heldCents - project.spentCents);
     if (!remainingProjectCents) return finish("project_limit");
   }
+  const remainingBalanceUnits = (balance?: PromotionLimitBalance) =>
+    balance?.maxUnits === undefined ? undefined : Math.max(0, balance.maxUnits - balance.heldUnits - balance.spentUnits);
+  const remainingCampaignUnits = remainingBalanceUnits(usage.campaign);
+  const remainingCodeUnits = remainingBalanceUnits(usage.code);
+  if (remainingCampaignUnits === 0 || remainingCodeUnits === 0) return finish("use_limit");
   if (basket.workflow === "wedding") eligible.sort((a, b) => a.ordinal - b.ordinal || byIdentifier(a.id, b.id));
-  const selected = eligible.slice(0, Math.min(policy.maxUnitsPerOrder ?? Infinity, remainingProjectUnits ?? Infinity));
+  const selected = eligible.slice(0, Math.min(
+    policy.maxUnitsPerOrder ?? Infinity,
+    remainingProjectUnits ?? Infinity,
+    remainingCampaignUnits ?? Infinity,
+    remainingCodeUnits ?? Infinity,
+  ));
   const selectedComponents = selected.flatMap(({ components }) => components);
   const selectedGross = sum(selectedComponents.map(({ grossCents }) => grossCents));
   const { benefit } = policy;
-  const unitDiscount = (line: typeof selected[number]) => benefit.type === "fixed_unit"
-    ? Math.min(benefit.amountCents, sum(line.components.map(({ grossCents }) => grossCents))) : 0;
-  const benefitDiscount = benefit.type === "percentage" ? Number((BigInt(selectedGross) * BigInt(benefit.basisPoints) + BigInt(5_000)) / BigInt(10_000))
-    : benefit.type === "fixed_unit" ? sum(selected.map(unitDiscount)) : benefit.amountCents;
+  const isPerUnitBenefit = benefit.type === "fixed_unit" || benefit.type === "locked_unit_rate";
+  const unitDiscount = (line: typeof selected[number]) => {
+    const lineGross = sum(line.components.map(({ grossCents }) => grossCents));
+    if (benefit.type === "fixed_unit") return Math.min(benefit.amountCents, lineGross);
+    if (benefit.type === "locked_unit_rate") return Math.max(0, lineGross - benefit.unitCents);
+    return 0;
+  };
+  const benefitDiscount = benefit.type === "percentage"
+    ? Number((BigInt(selectedGross) * BigInt(benefit.basisPoints) + BigInt(5_000)) / BigInt(10_000))
+    : isPerUnitBenefit
+      ? sum(selected.map(unitDiscount))
+      : benefit.amountCents;
   let discount = Math.min(selectedGross, policy.maxDiscountCentsPerOrder ?? Infinity, remainingProjectCents ?? Infinity, benefitDiscount);
   const allowedZero = permittedZero(policy, basket);
   if (!isSupportedPromotionPayable(grossCents - discount, allowedZero) && policy.payableFloor === "cap") discount = Math.max(0, grossCents - 50);
   if (!isSupportedPromotionPayable(grossCents - discount, allowedZero)) return finish("unsupported_amount");
   if (!discount) return finish("no_savings");
 
-  for (const balance of [usage.campaign, usage.code]) {
-    if (!balance) continue;
-    if (balance.maxUses !== undefined && balance.heldUses + balance.spentUses >= balance.maxUses) return finish("use_limit");
-    if (balance.maxCents !== undefined && balance.heldCents + balance.spentCents + discount > balance.maxCents) return finish("budget_exhausted");
-  }
-  if (remainingProjectCents !== undefined) remainingProjectCents -= discount;
   if (legacyFollowupBatch) {
+    const legacyUnits = Math.min(discount, basket.lines.length);
+    for (const balance of [usage.campaign, usage.code]) {
+      if (!balance) continue;
+      if (balance.maxUses !== undefined && balance.heldUses + balance.spentUses >= balance.maxUses) return finish("use_limit");
+      if (balance.maxCents !== undefined && balance.heldCents + balance.spentCents + discount > balance.maxCents) return finish("budget_exhausted");
+      if (balance.maxUnits !== undefined && balance.heldUnits + balance.spentUnits + legacyUnits > balance.maxUnits) return finish("use_limit");
+    }
     const totals = allocateTotalCents(grossCents - discount, basket.lines.length);
     const allocations = new Map<string, number>();
     for (const [index, line] of basket.lines.entries()) {
@@ -264,23 +294,39 @@ export function evaluatePromotion(policy: PromotionPolicy, basket: PromotionBask
       if (line.countryCode !== "US" || line.components.length !== 1 || base.chargeType !== "card_base" || base.grossCents !== BASE_PRICE_CENTS) return finish("invalid_basket");
       allocations.set(JSON.stringify([line.id, base.id]), BASE_PRICE_CENTS - totals[index]);
     }
-    return finish("applied", allocations, Math.min(discount, basket.lines.length));
+    if (remainingProjectCents !== undefined) remainingProjectCents -= discount;
+    return finish("applied", allocations, legacyUnits);
   }
-  const allocations = benefit.type === "fixed_unit"
-    ? distribute(selected.map((line) => ({ ...line.components[0], id: line.id, lineId: line.id, grossCents: unitDiscount(line) })), discount)
-    : distribute(selectedComponents, discount);
-  if (benefit.type === "fixed_unit") {
+
+  let finalAllocations: Map<string, number>;
+  let discountedUnits: number;
+  if (isPerUnitBenefit) {
+    const positiveSelected = selected.filter((line) => unitDiscount(line) > 0);
+    const lineAllocations = distribute(
+      positiveSelected.map((line) => ({ ...line.components[0], id: line.id, lineId: line.id, grossCents: unitDiscount(line) })),
+      discount,
+    );
     const unitAllocations = new Map<string, number>();
-    for (const line of selected) {
-      const amount = allocations.get(JSON.stringify([line.id, line.id])) ?? 0;
+    for (const line of positiveSelected) {
+      const amount = lineAllocations.get(JSON.stringify([line.id, line.id])) ?? 0;
       for (const [key, cents] of distribute(line.components, amount)) unitAllocations.set(key, cents);
     }
-    if (remainingProjectUnits !== undefined) remainingProjectUnits -= selected.filter(({ id }) => (allocations.get(JSON.stringify([id, id])) ?? 0) > 0).length;
-    return finish("applied", unitAllocations, selected.filter(({ id }) => (allocations.get(JSON.stringify([id, id])) ?? 0) > 0).length);
+    finalAllocations = unitAllocations;
+    discountedUnits = positiveSelected.filter(({ id }) => (lineAllocations.get(JSON.stringify([id, id])) ?? 0) > 0).length;
+  } else {
+    finalAllocations = distribute(selectedComponents, discount);
+    discountedUnits = selected.filter((line) => line.components.some(({ id }) => (finalAllocations.get(JSON.stringify([line.id, id])) ?? 0) > 0)).length;
   }
-  const discountedUnits = selected.filter((line) => line.components.some(({ id }) => (allocations.get(JSON.stringify([line.id, id])) ?? 0) > 0)).length;
+
+  for (const balance of [usage.campaign, usage.code]) {
+    if (!balance) continue;
+    if (balance.maxUses !== undefined && balance.heldUses + balance.spentUses >= balance.maxUses) return finish("use_limit");
+    if (balance.maxCents !== undefined && balance.heldCents + balance.spentCents + discount > balance.maxCents) return finish("budget_exhausted");
+    if (balance.maxUnits !== undefined && balance.heldUnits + balance.spentUnits + discountedUnits > balance.maxUnits) return finish("use_limit");
+  }
+  if (remainingProjectCents !== undefined) remainingProjectCents -= discount;
   if (remainingProjectUnits !== undefined) remainingProjectUnits -= discountedUnits;
-  return finish("applied", allocations, discountedUnits);
+  return finish("applied", finalAllocations, discountedUnits);
 }
 
 export function buildSyntheticPromotionBasket(policy: PromotionPolicy, input: {
