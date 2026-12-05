@@ -52,7 +52,9 @@ function validSessionCookie(req: NextRequest, now: number): string | null {
 async function canShowInvitation(tx: FirebaseFirestore.Transaction, session: SecondCardSession) {
   const config = (await tx.get(historyControl(session.scope))).data();
   if (config?.reader === "indexed") {
-    if (!config.complete || (await tx.get(paidRepeats(session.scope).doc(session.sourceOrderId))).exists) return false;
+    // Existing grants no longer depend on first-buyer coverage. Their completed-repeat marker
+    // is maintained with purchase measurement, independently of both identity keys.
+    if ((await tx.get(paidRepeats(session.scope).doc(session.sourceOrderId))).exists) return false;
   } else {
     const repeats = await tx.get(getOrdersCollection().where("secondCardSourceOrderId", "==", session.sourceOrderId)
       .select("purchaseMeasurement").limit(historyLimit));

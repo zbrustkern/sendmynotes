@@ -134,7 +134,8 @@ async function main() {
   assert.ok(issued);
   assert.equal(reads,2);
   assert.equal(queries,0);
-  assert.ok(await issueSecondCardSession(req,paid.id,viewToken));
+  await historyControl(scope).set({complete:false},{merge:true});
+  assert.ok(await issueSecondCardSession(req,paid.id,viewToken), "already-issued grant survives an identity-coverage fence");
   assert.equal(queries,0);
   orders.where = originalWhere;
   index.doc = originalDoc;
