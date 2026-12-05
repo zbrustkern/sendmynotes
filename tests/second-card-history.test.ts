@@ -140,7 +140,9 @@ async function main() {
   orders.where = originalWhere;
   index.doc = originalDoc;
   await runHistoryMigration("rollback");
-  assert.equal((await issueSecondCardSession(req,paid.id,viewToken))?.sourceOrderId,paid.id);
+  const resumed = await issueSecondCardSession(req,paid.id,viewToken);
+  assert.ok(resumed && resumed !== "settling");
+  assert.equal(resumed.sourceOrderId, paid.id);
   console.log("Paid history migration, bounded reads, capture, rollback, privacy and correction checks passed.");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
