@@ -8,6 +8,8 @@ import { evaluatePromotion, MULTISEND_PROMOTION_SCHEDULE, type PromotionBasket, 
 import { readPromotionForCode, readPromotionFromRequestReference, readPromotionUsage, readPromotionV2Ready, promotionReservationsEnabled } from './promotions-v2-store';
 import { allocateTotalCents } from './multi-send/contracts';
 
+import { SECOND_CARD_DISCOUNT_CENTS, type SecondCardSession } from './second-card/policy';
+import { resolveSecondCardPromotion } from './second-card/session';
 import { takePromotionAttempt } from './checkout-promotion-limiter';
 
 export const MULTI_SEND_PRICE_VERSION = MULTISEND_PROMOTION_SCHEDULE;
@@ -87,6 +89,8 @@ export function promotionReasonMessage(reason: string, scope?: { countries?: str
 export async function checkoutPromotionDecision(input: {
   req: NextRequest; code?: unknown; reference?: unknown; basket: PromotionBasket; now?: number; durable?: boolean;
   sessionId?: string; journeyId?: string;
+  secondCard?: SecondCardSession | null;
+  useSecondCardOffer?: boolean;
 }) {
   const { req, basket, sessionId, journeyId } = input;
   const now = input.now ?? Date.now();
@@ -97,22 +101,34 @@ export async function checkoutPromotionDecision(input: {
     valid: false as const, reason, error, price: plain, ...details,
   });
   if (input.durable && (code || reference) && !(await takePromotionAttempt(req)).allowed) return decline('rate_limit');
-  const resolved = reference ? await readPromotionFromRequestReference(req, reference) : code ? await readPromotionForCode(code) : null;
+  const applyingThankYou = input.useSecondCardOffer === true && !code && !reference;
+  if (applyingThankYou && (!input.secondCard || input.secondCard.mode !== 'offer' || input.secondCard.expiresAt <= now)) {
+    return decline('second_card_unavailable', 'Your two-hour thank-you is no longer available.');
+  }
+  if (applyingThankYou && basket.lines.some(line => line.countryCode !== 'US')) {
+    return decline('second_card_destination', 'Your $2 thank-you applies to orders mailed within the U.S.');
+  }
+  const resolved = applyingThankYou && input.secondCard ? await resolveSecondCardPromotion(input.secondCard, basket.workflow)
+    : reference ? await readPromotionFromRequestReference(req, reference) : code ? await readPromotionForCode(code) : null;
+  if (applyingThankYou && !resolved) return decline('second_card_unavailable', 'Your two-hour thank-you is unavailable.');
   if (resolved) {
     if (!promotionReservationsEnabled(basket.workflow, basket.lines.map((line) => line.countryCode)) || !await readPromotionV2Ready()) return decline('unavailable');
-    if (resolved.code.distribution === 'private' && !reference) return decline('private_link_required', UNAVAILABLE_PROMOTION, { requiresExchange: true });
+    if (resolved.code.distribution === 'private' && !reference && !applyingThankYou) return decline('private_link_required', UNAVAILABLE_PROMOTION, { requiresExchange: true });
     const { usage } = await readPromotionUsage(resolved, basket);
     const evaluation = evaluatePromotion(resolved.policy, basket, now, usage);
     if (!evaluation.eligible) {
       const scope = resolved.code.distribution === 'public' ? { countries: resolved.policy.countryCodes, workflow: resolved.policy.workflow } : undefined;
       return decline(evaluation.reason, promotionReasonMessage(evaluation.reason, scope));
     }
+    if (applyingThankYou && evaluation.discountCents !== SECOND_CARD_DISCOUNT_CENTS) {
+      return decline('second_card_unavailable', 'Your $2 thank-you could not be applied to this order.');
+    }
     const price = checkoutPriceComponents(basket, basket.lines[0]?.countryCode, { discountCents: evaluation.discountCents, evaluation });
     const snapshot: OfferPriceQuoteSnapshot = {
       quoteId: `quote_${randomUUID()}`, offerId: resolved.campaign.id, offerVersion: resolved.policy.version ?? resolved.campaign.revision,
       code: resolved.code.distribution === 'private' ? resolved.code.id : code || resolved.code.id,
       basePriceCents: price.basePriceCents, discountAmountCents: price.discountCents, payableAmountCents: price.totalCents,
-      issuedAt: now, expiresAt: now + QUOTE_LIFETIME_MS, isStale: false, currency: 'USD',
+      issuedAt: now, expiresAt: applyingThankYou && input.secondCard ? Math.min(now + QUOTE_LIFETIME_MS, input.secondCard.expiresAt) : now + QUOTE_LIFETIME_MS, isStale: false, currency: 'USD',
       promotion: { basket, evaluation, campaignId: resolved.campaign.id, codeId: resolved.code.id, policyVersionId: resolved.policy.id },
     };
     if (input.durable) await getOfferQuotesCollection().doc(snapshot.quoteId).set(snapshot);

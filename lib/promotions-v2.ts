@@ -19,7 +19,7 @@ export interface PromotionPolicy {
   id: string;
   campaignId: string;
   version?: number;
-  compatibility?: "post_purchase_v1";
+  compatibility?: "post_purchase_v1" | "second_card_session_v1";
   workflow: PromotionWorkflow;
   scheduleVersion: string;
   countryCodes: string[];
@@ -204,9 +204,9 @@ export function evaluatePromotion(policy: PromotionPolicy, basket: PromotionBask
   }
   if (policy.startsAt !== undefined && now < policy.startsAt) return finish("not_started");
   if (policy.endsAt !== undefined && now >= policy.endsAt) return finish("expired");
-  const legacyFollowupBatch = policy.compatibility === "post_purchase_v1" && basket.workflow === "multisend";
-  if (policy.workflow !== basket.workflow && !legacyFollowupBatch) return finish("wrong_workflow");
-  if (basket.scheduleVersion !== (legacyFollowupBatch ? MULTISEND_PROMOTION_SCHEDULE : policy.scheduleVersion)) return finish("wrong_schedule");
+  const followupBatch = (policy.compatibility === "post_purchase_v1" || policy.compatibility === "second_card_session_v1") && basket.workflow === "multisend";
+  if (policy.workflow !== basket.workflow && !followupBatch) return finish("wrong_workflow");
+  if (basket.scheduleVersion !== (followupBatch ? MULTISEND_PROMOTION_SCHEDULE : policy.scheduleVersion)) return finish("wrong_schedule");
   const [minCount, maxCount] = PROMOTION_COUNTS[basket.workflow];
   if (basket.currency !== "USD" || !basket.revision || basket.lines.length < minCount || basket.lines.length > maxCount || !isNonnegativeInteger(grossCents) ||
     new Set(basket.lines.map(({ id }) => id)).size !== basket.lines.length || basket.lines.some((line) =>
@@ -279,7 +279,7 @@ export function evaluatePromotion(policy: PromotionPolicy, basket: PromotionBask
   if (!isSupportedPromotionPayable(grossCents - discount, allowedZero)) return finish("unsupported_amount");
   if (!discount) return finish("no_savings");
 
-  if (legacyFollowupBatch) {
+  if (followupBatch) {
     const legacyUnits = Math.min(discount, basket.lines.length);
     for (const balance of [usage.campaign, usage.code]) {
       if (!balance) continue;

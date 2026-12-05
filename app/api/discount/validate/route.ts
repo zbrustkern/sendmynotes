@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { checkoutPromotionBasket, checkoutPromotionDecision, normalizeCheckoutCode, verifiedPromotionOwner } from '@/lib/checkout-promotion';
+import { readSecondCardSession } from '@/lib/second-card/session';
 import { setPromotionSession, takePromotionAttempt } from '@/lib/checkout-promotion-limiter';
 import { authorizeInternationalCheckout, normalizeCountryCode } from '@/lib/mailing-destinations';
 import { resolvePaymentMode } from '@/lib/payment-mode';
@@ -44,7 +45,9 @@ export async function POST(req: NextRequest) {
     }
     const ownerUid = code || reference ? await verifiedPromotionOwner(req).catch(() => undefined) : undefined;
     const basket = checkoutPromotionBasket({ recipients: lines, workflow, revision: 'preview', ownerUid });
-    const result = await checkoutPromotionDecision({ req, code, reference, basket });
+    const useSecondCardOffer = body?.secondCard === 'offer' && !code && !reference;
+    const secondCard = useSecondCardOffer ? await readSecondCardSession(req).catch(() => null) : null;
+    const result = await checkoutPromotionDecision({ req, code, reference, basket, secondCard, useSecondCardOffer });
     if (!result.valid) return reply(result, 400);
     return reply({
       valid: true, ...(result.privateOffer ? { privateOffer: true } : { code: result.code }),

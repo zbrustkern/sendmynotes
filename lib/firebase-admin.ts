@@ -91,6 +91,7 @@ class MockQuery<T = Record<string, unknown>> {
   private orders: Array<{ field: string; direction: "asc" | "desc" }> = [];
   private cursor?: { id?: string; data?: Record<string, unknown> };
   private maxResults?: number;
+  private selectedFields?: string[];
 
   constructor(private collection: MockCollection<T>) {}
 
@@ -102,6 +103,7 @@ class MockQuery<T = Record<string, unknown>> {
     else this.cursor = { id: cursor.id, data: cursor.data?.() as Record<string, unknown> | undefined };
     return this;
   }
+  select(...fields: string[]) { this.selectedFields = fields; return this; }
   limit(n: number) { this.maxResults = Math.max(0, Math.floor(n)); return this; }
   count() {
     return { get: async () => { const snapshot = await this.get(); return { data: () => ({ count: snapshot.size }) }; } };
@@ -158,7 +160,21 @@ class MockQuery<T = Record<string, unknown>> {
       } else if (this.cursor.id) rows = rows.filter(([id]) => id > this.cursor!.id!);
     }
     if (this.maxResults !== undefined) rows = rows.slice(0, this.maxResults);
-    return new MockQuerySnapshot(rows.map(([id, data]) => { const ref = this.collection.doc(id); return new MockDocumentSnapshot<T>(ref.id, data, ref); }));
+    return new MockQuerySnapshot(rows.map(([id, data]) => {
+      const ref = this.collection.doc(id);
+      if (!this.selectedFields) return new MockDocumentSnapshot<T>(id, data, ref);
+      const projected: Record<string, any> = Object.create(null);
+      for (const field of this.selectedFields) {
+        const value = getVal(data as Record<string, unknown>, field);
+        if (value === undefined) continue;
+        const parts = field.split(".");
+        const leaf = parts.pop()!;
+        let parent = projected;
+        for (const part of parts) parent = parent[part] ??= Object.create(null);
+        parent[leaf] = value;
+      }
+      return new MockDocumentSnapshot<T>(id, projected as T, ref);
+    }));
   }
 }
 

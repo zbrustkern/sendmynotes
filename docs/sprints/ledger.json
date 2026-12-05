@@ -454,6 +454,17 @@
       "updated_at": "2026-12-02",
       "implementation_status": "local_checks_passed",
       "acceptance_status": "staging_and_mobile_payment_gate_pending"
+    },
+    {
+      "id": "SPRINT-0039",
+      "title": "A second paid card in the same session",
+      "path": "docs/sprints/SPRINT-0039.md",
+      "status": "implemented",
+      "acceptance_status": "release_candidate",
+      "release_target": "production",
+      "updated_at": "2026-12-05",
+      "execution_base": "8373d38",
+      "evidence": "docs/sprints/evidence/SPRINT-0039/REVIEW.md"
     }
   ]
 }

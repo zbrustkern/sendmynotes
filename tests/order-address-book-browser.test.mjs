@@ -85,6 +85,11 @@ async function installApiRoutes(page, { pathBundle = trackerBundle, isReturnRout
     if (path === '/return.js') return route.fulfill({ contentType: 'text/javascript', body: returnBundle.outputFiles[0].text });
     if (path === '/confirmation.js') return route.fulfill({ contentType: 'text/javascript', body: confirmationBundle.outputFiles[0].text });
     if (path === '/confirmation') return route.fulfill({ contentType: 'text/html', body: htmlFor('confirmation') });
+    if (path === '/api/second-card/session') {
+      assert.deepEqual(request.postDataJSON(), { orderId: 'fixture', viewToken: 'checkout-fixture' });
+      return route.fulfill({ json: { eligible: Boolean(scenario.pilot), mode: 'offer', expiresAt: Date.now() + 7_200_000 } });
+    }
+    if (path === '/api/second-card/event') return route.fulfill({ json: { ok: true } });
     if (path === '/api/orders/fixture') {
       const headers = request.headers();
       scenario.reads.push({ url: request.url(), headers });
@@ -229,7 +234,7 @@ try {
     assert.ok(events.every((event) => !new URL(event.url).searchParams.has('payment_intent') && !event.url.includes('return-fixture')));
     assert.equal(await page.evaluate(() => window.__tagPreparations), 1);
     assert.deepEqual(errors, []);
-    assert.deepEqual(scenario.writes.map((write) => write.path), ['/api/checkout/confirm-order']);
+    assert.deepEqual(scenario.writes.map((write) => write.path), ['/api/checkout/confirm-order', '/api/second-card/session']);
     assert.equal(scenario.writes[0].headers['x-view-token'], 'checkout-fixture');
     await context.close();
   }
@@ -305,7 +310,7 @@ try {
   // The current confirmation emits one eligible event per destination only while active checkout proof exists.
   {
     const context = await browser.newContext();
-    const page = await newSyntheticPage(context, { proof: true });
+    const page = await newSyntheticPage(context, { proof: true, pilot: true });
     await page.goto('http://localhost/confirmation');
     await page.waitForFunction(() => typeof window.renderConfirmation === 'function');
     await page.evaluate(() => window.renderConfirmation());
@@ -314,7 +319,14 @@ try {
     await page.waitForFunction(() => window.__events.length === 2);
     assert.deepEqual((await page.evaluate(() => window.__events)).map((event) => event.destination), ['google', 'meta']);
     assert.equal(scenario.confirmCalls, 0, 'confirmation views do not reconcile payment');
-    assert.deepEqual(scenario.writes, []);
+    const invitation = page.getByRole('button', { name: 'Write another card' });
+    await invitation.waitFor();
+    assert.equal(await page.getByText(/Send another card for \$7/).count(), 1);
+    await invitation.click();
+    await page.waitForFunction(() => true);
+    await Promise.all([page.waitForTimeout(20), page.clock.runFor(50)]);
+    assert.equal(scenario.writes.filter(write => write.path === '/api/second-card/session').length, 1);
+    assert.equal(scenario.writes.filter(write => write.path === '/api/second-card/event').length, 2);
     await context.close();
   }
 

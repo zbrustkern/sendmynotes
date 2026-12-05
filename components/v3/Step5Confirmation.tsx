@@ -11,7 +11,6 @@ import {
   Mail,
   Truck,
   Sparkles,
-  ArrowRight,
   ShieldCheck,
   Feather,
   Check,
@@ -24,6 +23,9 @@ import { AddressData, isInternationalCountry } from "./Step3EnvelopeAddressing";
 import { cancelGoogleAdsPurchaseRetries, hasGoogleAdsCheckoutProof, purchaseConsentAllowed, trackGoogleAdsPurchase } from "@/lib/google-ads";
 import { trackMetaPurchase } from "@/lib/meta-ads";
 import { MultiSendOrderStatus } from "@/components/multi-send/MultiSendOrderStatus";
+import { SecondCardInvitation } from "@/components/SecondCardInvitation";
+import { isSensitiveOccasionOrder } from "@/lib/post-purchase/sympathy";
+import type { SecondCardMode } from "@/lib/second-card-restart";
 import { CopyPrivateOrderLink } from "@/components/CopyPrivateOrderLink";
 import { isCustomerPurchaseOrder } from "@/lib/customer-purchase-classification";
 import type { MultiSendView } from "@/lib/multi-send/presentation";
@@ -45,7 +47,7 @@ interface Step5ConfirmationProps {
   sender: AddressData;
   customerEmail: string;
   amountInCents: number;
-  onSendAnotherCard: () => void;
+  onSendAnotherCard: (mode: SecondCardMode) => void;
   isAddressDeferred?: boolean;
   isPreviewHold?: boolean;
 }
@@ -72,6 +74,7 @@ export function Step5Confirmation({
 }: Step5ConfirmationProps) {
   const [batchOrder, setBatchOrder] = useState<(Order & {multiSendView: MultiSendView}) | null>(null);
   const [privateReadToken, setPrivateReadToken] = useState<string | null>(null);
+  const [eligibleCheckoutId, setEligibleCheckoutId] = useState("");
   const [magicLinkFallback, setMagicLinkFallback] = useState("");
   const deliveryEstimate = useMemo(() => calculateDeliveryEstimate(), []);
   const isInternational = isInternationalCountry(recipient.country);
@@ -110,6 +113,7 @@ export function Step5Confirmation({
           if (cancelled || !data?.order) return;
           if (typeof data.readToken === "string" && data.readToken) setPrivateReadToken(data.readToken);
           const order = data.order as Order & { multiSendView?: MultiSendView };
+          if (data.accessKind === "checkout" && !isReconciling && !isSensitiveOccasionOrder(order)) setEligibleCheckoutId(orderId);
           if (cardQuantity > 1 && order.multiSendView && !order.multiSendView.redacted) {
             setBatchOrder(order as Order & { multiSendView: MultiSendView });
           }
@@ -199,7 +203,7 @@ export function Step5Confirmation({
 
   return (
     <div className="max-w-4xl lg:max-w-5xl mx-auto space-y-7 pb-24 md:pb-12 animate-in fade-in duration-300">
-      {/* CELEBRATION HERO BANNER */}
+      {/* Paid order summary */}
       <div className="bg-white rounded-3xl p-6 sm:p-8 border border-stone-200/90 shadow-sm text-center space-y-3">
         <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto shadow-xs">
           <CheckCircle2 className="w-8 h-8" />
@@ -207,15 +211,19 @@ export function Step5Confirmation({
 
         <div className="space-y-1">
           <span className="text-xs font-semibold uppercase tracking-wider text-amber-800">
-            {isPreviewHoldActive ? "International Staging Test · Held" : "Order Confirmed & Queued"}
+            {isPreviewHoldActive ? "International Staging Test · Held" : fulfillmentStatus === "RECONCILING" ? "Payment status" : "Payment received"}
           </span>
           <h1 className="font-serif font-bold text-2xl sm:text-3xl text-stone-900 tracking-tight">
-            {isPreviewHoldActive ? "Test checkout recorded; nothing is being mailed" : "Your Handwritten Card is in Motion"}
+            {isPreviewHoldActive ? "Test checkout recorded; nothing is being mailed" : fulfillmentStatus === "RECONCILING" ? "We’re checking your payment." : "Your card is confirmed."}
           </h1>
+          {!isPreviewHoldActive && fulfillmentStatus !== "RECONCILING" && <p className="text-sm text-stone-800">
+            {recipient.fullName ? <>For <strong>{recipient.fullName}</strong> · </> : null}
+            ${(amountInCents / 100).toFixed(2)} paid
+          </p>}
           <p className="text-xs sm:text-sm text-stone-600 max-w-md mx-auto leading-relaxed">
             {isPreviewHoldActive
               ? "No real charge or receipt email was sent. This staging preview is held; nothing will be printed, fulfilled, or mailed."
-              : customerEmail ? <>Your order is confirmed. Receipt emails and available mailing updates will go to <strong className="text-stone-900">{customerEmail}</strong>.</> : <>No email receipt requested. Use this secure order page to check your status; no email updates will be sent.</>}
+              : fulfillmentStatus === "RECONCILING" ? "Keep this page open or use your private order link to check the status." : customerEmail ? <>Your order is confirmed. Receipt emails and available mailing updates will go to <strong className="text-stone-900">{customerEmail}</strong>.</> : <>No email receipt requested. Use this secure order page to check your status; no email updates will be sent.</>}
             {orderId && (
               <span className="block text-[11px] font-mono text-stone-400 mt-1">
                 Order #{orderId}
@@ -224,6 +232,10 @@ export function Step5Confirmation({
           </p>
         </div>
       </div>
+
+      {eligibleCheckoutId === orderId && viewToken && !isInternational && !isDeferred && !isPreviewHoldActive &&
+        fulfillmentStatus !== "RECONCILING" && !isSensitiveOccasionOrder({ occasion, frontImageUrl: cardUrl }) &&
+        <SecondCardInvitation key={orderId} orderId={orderId} viewToken={viewToken} onStart={onSendAnotherCard} />}
 
       <CopyPrivateOrderLink orderId={orderId} readToken={privateReadToken} />
 
@@ -437,20 +449,6 @@ export function Step5Confirmation({
         </div>
       </div>
 
-      {/* CTA: SEND ANOTHER CARD */}
-      <div className="pt-2 text-center">
-        <button
-          type="button"
-          onClick={onSendAnotherCard}
-          className="w-full sm:w-auto px-8 py-3.5 bg-stone-900 hover:bg-black text-white font-semibold rounded-2xl text-sm transition shadow-sm inline-flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <span>Send Another Card →</span>
-          <ArrowRight className="w-4 h-4" />
-        </button>
-        <p className="text-[11px] text-stone-400 mt-2">
-          Your return address is saved and will be prefilled for your next card.
-        </p>
-      </div>
     </div>
   );
 }

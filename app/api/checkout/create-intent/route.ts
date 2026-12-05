@@ -15,6 +15,7 @@ import { createCardPaymentIntent, CARD_FLAT_RATE_CENTS, getStripeClient, type Cr
 import { checkoutBinding, checkoutSeed, CheckoutSeed, claimCheckout, clearClosedCheckoutBinding, resumeCheckout, CheckoutResumeError, legacyCheckoutSeed, openCheckoutPayment, retireCheckoutOrder, singleCheckoutOwnerKey, verifyCheckoutHold, verifyCheckoutIntent } from "@/lib/checkout-resume";
 import { PaymentModeConfigError, normalizeStripeSecretKey, resolvePaymentMode } from "@/lib/payment-mode";
 import { validatePersonalSender } from "@/lib/order-processor";
+import { attachSecondCardCheckoutProof, readSecondCardSession } from "@/lib/second-card/session";
 import { reserveOfferForCheckout } from "@/lib/offer-engine";
 import { checkoutPriceComponents, checkoutPromotionBasket, checkoutPromotionDecision, normalizeCheckoutCode, verifiedPromotionOwner } from "@/lib/checkout-promotion";
 import { Order, MailingAddress, RecipientOccasion } from "@/lib/types";
@@ -77,6 +78,15 @@ export async function POST(req: NextRequest) {
       return response;
     }
 
+    const wantsSecondCard = body.secondCard === "offer" || body.secondCard === "baseline";
+    // A missing session can remove an offer, but must never disable regular checkout.
+    const secondCard = wantsSecondCard ? await readSecondCardSession(req).catch(() => null) : null;
+    const useSecondCardOffer = body.secondCard === "offer" && !body.offerReference && !body.discountCode;
+    const repeatSource = secondCard ? {
+      secondCardSourceOrderId: secondCard.sourceOrderId,
+      secondCardMode: secondCard.mode,
+    } : {};
+
     // Fail closed until the multi-send quote/snapshot path is wired end to end.
     // This guard is server-side and cannot be bypassed by query or cookie values.
     if (body?.multiSend !== undefined) {
@@ -116,7 +126,7 @@ export async function POST(req: NextRequest) {
       const code = normalizeCheckoutCode(body.discountCode);
       const reference = typeof body.offerReference === "string" && body.offerReference.length <= 256 ? body.offerReference : undefined;
       if ((body.discountCode && !code) || (body.offerReference && !reference)) return NextResponse.json({ error: "This offer is unavailable.", reason: "unavailable" }, { status: 400 });
-      const requestContentHash = crypto.createHash("sha256").update(JSON.stringify({ multiSend, discountCode: code, returnAddress: body.returnAddress, frontImageUrl: body.frontImageUrl || null, uploadDesign: body.uploadDesign || null, accountImage: body.accountImage || null, ...(reference ? { offerReference: reference } : {}) })).digest("hex");
+      const requestContentHash = crypto.createHash("sha256").update(JSON.stringify({ multiSend, ...repeatSource, ...(useSecondCardOffer ? { useSecondCardOffer } : {}), discountCode: code, returnAddress: body.returnAddress, frontImageUrl: body.frontImageUrl || null, uploadDesign: body.uploadDesign || null, accountImage: body.accountImage || null, ...(reference ? { offerReference: reference } : {}) })).digest("hex");
       const accountAssociation = await resolveAccountOrderAssociation(req, body);
       const ownerUid = code || reference ? await verifiedPromotionOwner(req) : undefined;
       guestCheckoutCapability = req.cookies.get(`smn_multi_send_${multiSend.checkoutId}`)?.value || null;
@@ -134,7 +144,7 @@ export async function POST(req: NextRequest) {
         throw new PaymentModeConfigError("A matching Stripe publishable key is not configured.", 503, "STRIPE_PUBLISHABLE_KEY_MISMATCH");
       }
       const paymentResponse = (order: Order, payment: { clientSecret: string | null; paymentIntentId: string; isMock: boolean }) => {
-        const response = NextResponse.json({ orderId: order.id, operationId: order.operationId || operationId, viewToken: order.viewToken, clientSecret: payment.clientSecret, paymentIntentId: payment.paymentIntentId, publishableKey, isMock: payment.isMock, amountInCents: order.amountInCents, finalAmountInCents: order.finalAmountInCents, quote: order.quote, price: order.checkoutPrice, discountCode: order.discountCode, discountAmountInCents: order.discountAmountInCents || 0, quoteId: order.quoteId, appliedOfferId: order.appliedOfferId, appliedOfferVersion: order.appliedOfferVersion, isFree: false }, { headers: { "Cache-Control": "private, no-store" } });
+        const response = NextResponse.json({ orderId: order.id, operationId: order.operationId || operationId, viewToken: order.viewToken, clientSecret: payment.clientSecret, paymentIntentId: payment.paymentIntentId, publishableKey, isMock: payment.isMock, amountInCents: order.amountInCents, finalAmountInCents: order.finalAmountInCents, quote: order.quote, price: order.checkoutPrice, discountCode: order.appliedOfferId?.startsWith("second_card_") ? undefined : order.discountCode, discountAmountInCents: order.discountAmountInCents || 0, quoteId: order.quoteId, appliedOfferId: order.appliedOfferId, appliedOfferVersion: order.appliedOfferVersion, isFree: false }, { headers: { "Cache-Control": "private, no-store" } });
         if (guestCheckoutCapability && ownerKey === guestOwnerKey) response.cookies.set(`smn_multi_send_${multiSend.checkoutId}`, guestCheckoutCapability, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/api", maxAge: 60 * 60 * 24 * 30 });
         return withOperationId(response, operationId);
       };
@@ -198,7 +208,7 @@ export async function POST(req: NextRequest) {
       }
       const contentRevision = requestContentHash;
       const basket = checkoutPromotionBasket({ workflow: "multisend", revision: contentRevision, ownerUid, recipients: checkedAddresses.map(({ id }) => ({ id, countryCode: "US" })) });
-      const decision = await checkoutPromotionDecision({ req, code, reference, basket, durable: true, sessionId: body.sessionId });
+      const decision = await checkoutPromotionDecision({ req, code, reference, basket, durable: true, sessionId: body.sessionId, secondCard, useSecondCardOffer });
       const abandon = async () => {
         if (claim.previousOrderId) await resetMultiSendCheckoutAfterCanceledReplacement(multiSend.checkoutId, claim.leaseId!, claim.previousOrderId);
         else await abortMultiSendCheckoutClaim({ checkoutId: multiSend.checkoutId, leaseId: claim.leaseId! });
@@ -241,7 +251,7 @@ export async function POST(req: NextRequest) {
       }));
       const requestedEmail = typeof body.customerEmail === "string" ? body.customerEmail : "";
       const orderRecord: Order & Record<string, unknown> = {
-        id: orderId, operationId, checkoutRevision: contentRevision, checkoutOwnerKey: ownerKey, checkoutPaymentRequest: paymentRequest, checkoutPrice: price, appliedPromotions: offer?.promotion?.evaluation.appliedPromotions || [], customerEmail: body.contactPolicyVersion === 1 ? "" : requestedEmail,
+        id: orderId, operationId, ...repeatSource, checkoutRevision: contentRevision, checkoutOwnerKey: ownerKey, checkoutPaymentRequest: paymentRequest, checkoutPrice: price, appliedPromotions: offer?.promotion?.evaluation.appliedPromotions || [], customerEmail: body.contactPolicyVersion === 1 ? "" : requestedEmail,
         ...(body.contactPolicyVersion === 1 ? { contactPolicyVersion: 1 as const } : {}), ...accountAssociation,
         ...(uploadMaster ? { uploadMaster } : {}),
         frontImageUrl: uploadMaster ? "" : body.frontImageUrl, printedMessage: "",
@@ -370,7 +380,7 @@ export async function POST(req: NextRequest) {
       printedMessage: printedMessage || "", handwrittenNote: handwrittenNote || "", fontStyleId,
       recipientAddress: canonicalRecipientAddress, returnAddress: canonicalReturnAddress, occasion: occasion || undefined,
       scheduledSendDate: scheduledSendDate || undefined, recipientOccasion: recipientOccasion || undefined,
-      ...accountAssociation, addressDeferred: isAddressDeferred, discountCode: code, ...(reference ? { offerReference: reference } : {}),
+      ...accountAssociation, ...repeatSource, ...(useSecondCardOffer ? { useSecondCardOffer } : {}), addressDeferred: isAddressDeferred, discountCode: code, ...(reference ? { offerReference: reference } : {}),
       contactPolicyVersion: requestedContactPolicyVersion === 1 ? 1 : undefined,
       customerEmail: requestedContactPolicyVersion === 1 ? undefined : customerEmail,
       isFounderTest, isInternationalPreview, priceVersion: ORDER_PRICE_VERSION,
@@ -388,7 +398,7 @@ export async function POST(req: NextRequest) {
     const basket = checkoutPromotionBasket({ workflow: "single", revision, ownerUid, recipients: [{ id: "card", countryCode: normalizedCountry }] });
     if (!seed) {
       await retirePriorCheckout(req, body.replaces, accountAssociation.userId, true);
-      const result = await checkoutPromotionDecision({ req, code, reference, basket, durable: true, sessionId });
+      const result = await checkoutPromotionDecision({ req, code, reference, basket, durable: true, sessionId, secondCard, useSecondCardOffer });
       if (!result.valid) return NextResponse.json({ error: result.error, reason: result.reason, price: result.price }, { status: 400 });
       seed = await claimCheckout(binding, checkoutSeed(operationId, result.quote || null));
     }
@@ -416,9 +426,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const reply = (data: object) => withOperationId(
-      NextResponse.json(data, { headers: { "Cache-Control": "private, no-store" } }), seed.operationId);
-    const verifySelection = (order: Order) => verifyResumedOrderSelection(req, body, order);
+    let originalBindingVerified = false;
+    const reply = (data: object) => {
+      const response = withOperationId(NextResponse.json(data, { headers: { "Cache-Control": "private, no-store" } }), seed.operationId);
+      if (originalBindingVerified && resolvedMode && !wantsSecondCard) attachSecondCardCheckoutProof(response, orderId, viewToken);
+      return response;
+    };
+    const verifySelection = async (order: Order) => {
+      await verifyResumedOrderSelection(req, body, order);
+      // Covers a lost first response; legacy receipt adoption has no original per-draft binding.
+      originalBindingVerified = !!binding && order.checkoutResumeVersion === 1 && order.checkoutRevision === binding.id;
+    };
     if (binding) {
       const saved = await resumeCheckout(binding, seed, resolvedMode, publishableKey, verifySelection);
       if (saved) return reply(saved);
@@ -450,6 +468,7 @@ export async function POST(req: NextRequest) {
     const orderRecord: Order & Record<string, unknown> = {
       id: orderId,
       operationId: seed.operationId,
+      ...repeatSource,
       ...(binding ? { checkoutResumeVersion: 1 } : {}),
       checkoutRevision: revision, checkoutOwnerKey: ownerKey, checkoutPrice: price,
       appliedPromotions: offer?.promotion?.evaluation.appliedPromotions || [],
@@ -504,7 +523,7 @@ export async function POST(req: NextRequest) {
     }
 
     const paymentIntentResult = paymentRequest ? await openCheckoutPayment(orderRecord) : null;
-    return reply({
+    const freshResponse = reply({
       orderId,
       operationId: seed.operationId,
       viewToken,
@@ -517,13 +536,15 @@ export async function POST(req: NextRequest) {
       finalAmountInCents,
       quote: orderQuote,
       price,
-      discountCode: appliedCode,
+      discountCode: useSecondCardOffer ? undefined : appliedCode,
       discountAmountInCents,
       quoteId,
       appliedOfferId,
       appliedOfferVersion,
       isFree: !paymentIntentResult,
     });
+    if (paymentIntentResult && !wantsSecondCard) attachSecondCardCheckoutProof(freshResponse, orderId, viewToken);
+    return freshResponse;
   } catch (error: unknown) {
     if (activeMultiSendClaim) {
       try {

@@ -55,6 +55,7 @@ export interface AppliedDiscountInfo {
   finalAmountInCents: number;
   description?: string;
   privateOffer?: boolean;
+  secondCard?: boolean;
   isFree: boolean;
 }
 
@@ -940,7 +941,7 @@ function InnerPaymentForm({
             <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2">
               <dt>Card subtotal</dt><dd className="text-right tabular-nums">{formatCents(checkoutPrice.basePriceCents)}</dd>
               <dt>Mailing</dt><dd className="text-right tabular-nums">{checkoutPrice.internationalSurchargeCents ? formatCents(checkoutPrice.internationalSurchargeCents) : "Included"}</dd>
-              <dt>Savings</dt><dd className="text-right tabular-nums">{checkoutPrice.discountCents ? `−${formatCents(checkoutPrice.discountCents)}` : formatCents(0)}</dd>
+              <dt>{appliedDiscount?.secondCard ? "Second-card thank-you" : "Savings"}</dt><dd className="text-right tabular-nums">{checkoutPrice.discountCents ? `−${formatCents(checkoutPrice.discountCents)}` : formatCents(0)}</dd>
               <dt className="border-t border-stone-200 pt-2 font-semibold">Amount due</dt><dd className="border-t border-stone-200 pt-2 text-right font-semibold tabular-nums">{formatCents(checkoutPrice.totalCents)}</dd>
             </dl>
             {checkoutPrice.lines.length > 1 && <details className="border-t border-stone-100 pt-2">
@@ -1121,7 +1122,7 @@ function InnerPaymentForm({
               <div className="flex items-center justify-between p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs">
                 <div className="flex items-center gap-2">
                   <span className="font-mono font-bold text-emerald-800 uppercase px-2 py-0.5 bg-emerald-100 rounded border border-emerald-300">
-                    {appliedDiscount.privateOffer ? "Private offer" : appliedDiscount.code}
+                    {appliedDiscount.secondCard ? "Second-card thank-you" : appliedDiscount.privateOffer ? "Private offer" : appliedDiscount.code}
                   </span>
                   <span className="text-emerald-700 font-medium">
                     {appliedDiscount.isFree ? "Card covered" : `${formatCents(appliedDiscount.discountAmountInCents)} saved`}

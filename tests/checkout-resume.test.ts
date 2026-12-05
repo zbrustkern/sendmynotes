@@ -23,7 +23,7 @@ async function run() {
     const response = await POST(new NextRequest("http://localhost/api/checkout/create-intent", {
       method: "POST", headers: { origin: "http://localhost", host: "localhost", ...headers }, body: JSON.stringify({ ...draft, ...patch }),
     }));
-    return { status: response.status, data: await response.json() };
+    return { status: response.status, proof: response.cookies.get("smn_card_checkout")?.value, data: await response.json() };
   }
   const [first, simultaneous] = await Promise.all([post(), post()]);
   assert.equal(first.status, 200);
@@ -35,6 +35,8 @@ async function run() {
   const id = first.data.orderId;
   await updateOrderStatus(id, { customerEmail: "kept@example.test", contactEmailChoice: "provided" });
   const resumed = await post({ sessionId: "next-visit", customerEmail: "edited@example.test", attribution: { capturedAt: Date.now() } });
+  assert.ok(first.proof);
+  assert.equal(resumed.proof, first.proof, "exact bound draft can recover a lost checkout proof cookie");
   assert.equal(resumed.data.clientSecret, first.data.clientSecret);
   assert.equal((await getOrderById(id))?.customerEmail, "kept@example.test");
   for (const edit of [{ handwrittenNote: "Different" }, { recipientAddress: { ...address, zip: "78702" } },
@@ -59,6 +61,7 @@ async function run() {
   const upgraded = await post({ checkoutDraftKey: randomBytes(24).toString("hex"), previousCheckout: proof });
   assert.equal(upgraded.data.orderId, legacy.data.orderId);
   assert.equal(upgraded.data.clientSecret, legacy.data.clientSecret);
+  assert.equal(upgraded.proof, undefined, "adopting a legacy receipt cannot mint original-browser proof");
   for (const change of [{ previousCheckout: { ...proof, viewToken: "tok_" + "a".repeat(32) } },
     { previousCheckout: proof, handwrittenNote: "Edited legacy note" }]) {
     const result = await post({ checkoutDraftKey: randomBytes(24).toString("hex"), ...change });

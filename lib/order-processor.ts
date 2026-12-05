@@ -341,6 +341,22 @@ export async function processPaidOrder(
       return { success: true, status: quoteOutcome.order.status, alreadyProcessed: true, handwryttenOrderId: quoteOutcome.order.handwryttenOrderId };
     }
   }
+  // Both synchronous confirmation and the independently delivered webhook can
+  // observe the same staging capture. Hold the ordinary personal-card path here,
+  // before either entry point can reach supplier dispatch.
+  if (!isLivePayment && authorityOrder.paymentMode === "stripe_test" && process.env.STAGING_REVIEW_ONLY === "true" &&
+      authorityCountry === "US" && !authorityOrder.multiSend && !authorityOrder.addressDeferred && !authorityOrder.address_deferred &&
+      authorityOrder.origin !== "ADMIN_COMP" && !alreadySubmitted) {
+    await firestoreDb.runTransaction(async tx => {
+      const ref = getOrdersCollection().doc(orderId);
+      const current = (await tx.get(ref)).data() as Order | undefined;
+      if (current?.stripePaymentId === paymentIntentId && ["PENDING_PAYMENT", "PAYMENT_RECEIVED"].includes(current.status) &&
+          current.fulfillmentStatus !== "STAGING_TEST_PAYMENT_HELD") {
+        tx.update(ref, { status: "PAYMENT_RECEIVED", fulfillmentStatus: "STAGING_TEST_PAYMENT_HELD", updatedAt: Date.now() });
+      }
+    });
+    return { success: true, status: "PAYMENT_RECEIVED", offerRedemption };
+  }
   if (clientContext?.settleOnly) return { success: true, status: "PAYMENT_RECEIVED", offerRedemption };
 
   // A failed reminder projection must not change payment or fulfillment authority.

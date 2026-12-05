@@ -11,6 +11,9 @@ runConfig:
 # Environment variables and Cloud Secret Manager bindings
 # Secrets are managed via Google Cloud Secret Manager and never committed to git.
 env:
+  - variable: FIREBASE_PROJECT_ID
+    value: sendmynotes-2a417
+    availability: [RUNTIME]
   - variable: PROMOTION_PRIVATE_KEY
     secret: promotion-private-key@1
     availability: [RUNTIME]

@@ -101,6 +101,9 @@ export interface OrderAttribution {
 }
 
 export interface Order {
+  /** Source of a voluntary restart in the original buyer's verified browser session. */
+  secondCardSourceOrderId?: string;
+  secondCardMode?: 'offer' | 'baseline';
   id: string;
   /** Immutable, server-authored multi-send purchase and per-recipient payload snapshot. */
   multiSend?: MultiSendParentSnapshot;

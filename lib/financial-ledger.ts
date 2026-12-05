@@ -30,6 +30,7 @@ export interface RecordCaptureFactInput {
   commercialKind?: CommercialKind;
   origin?: string;
   classification?: ClassificationProvenance;
+  providerChargeCreatedAt?: number;
   stripeFeeCents?: number | null;
   supplierCostCents?: number | null;
   occurredAt?: number;
@@ -143,6 +144,16 @@ export async function recordPaymentCaptureFact(
 
     if (snapshot.exists) {
       const existingFact = snapshot.data() as FinancialFactRecord;
+      // A signed succeeded webhook may arrive after synchronous verification. Preserve
+      // the original observation and add the event time only for the exact same capture.
+      if (existingFact.occurredAtBasis === "server_observed" && !existingFact.providerCaptureEventAt &&
+          input.providerEventId && Number.isSafeInteger(input.occurredAt) && input.occurredAt! > 0 &&
+          existingFact.provider === "stripe" && existingFact.providerObjectId === input.paymentIntentId &&
+          existingFact.orderId === input.orderId && existingFact.amountCents === input.amountCents &&
+          existingFact.livemode === input.livemode && existingFact.currency === (input.currency || "usd").toLowerCase()) {
+        transaction.update(docRef, { providerCaptureEventAt: input.occurredAt });
+        return { fact: { ...existingFact, providerCaptureEventAt: input.occurredAt }, duplicate: true };
+      }
       return { fact: existingFact, duplicate: true };
     }
 
@@ -172,6 +183,7 @@ export async function recordPaymentCaptureFact(
       factId,
       factType: "capture",
       occurredAtBasis: input.occurredAt === undefined ? "server_observed" : "provider_reported",
+      providerChargeCreatedAt: input.providerChargeCreatedAt,
       operationId: input.operationId,
       buildSha: input.buildSha,
       commercialKind,

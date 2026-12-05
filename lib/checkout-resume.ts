@@ -196,7 +196,7 @@ export async function resumeCheckout(ref: BindingRef, seed: CheckoutSeed, mode: 
   return {
     orderId: order.id, operationId: order.operationId || seed.operationId, viewToken: order.viewToken,
     amountInCents: order.amountInCents, originalAmountInCents: order.originalAmountInCents, finalAmountInCents: order.finalAmountInCents,
-    quote: order.quote, price: order.checkoutPrice, discountCode: order.discountCode, discountAmountInCents: order.discountAmountInCents || 0, quoteId: order.quoteId,
+    quote: order.quote, price: order.checkoutPrice, discountCode: order.appliedOfferId?.startsWith("second_card_") ? undefined : order.discountCode, discountAmountInCents: order.discountAmountInCents || 0, quoteId: order.quoteId,
     appliedOfferId: order.appliedOfferId, appliedOfferVersion: order.appliedOfferVersion,
     clientSecret, paymentIntentId, publishableKey: isFree ? null : publishableKey, isFree, isMock,
   };

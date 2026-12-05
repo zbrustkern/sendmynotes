@@ -24,6 +24,10 @@ import { isCustomerPurchaseOrder } from "@/lib/customer-purchase-classification"
 import { useAuth } from "@/context/AuthContext";
 import { AuthModal } from "@/components/AuthModal";
 import { deferredAddressPath } from "@/lib/order-tracking-links";
+import { SecondCardInvitation } from "@/components/SecondCardInvitation";
+import { startSecondCard } from "@/lib/second-card-restart";
+import { isSensitiveOccasionOrder } from "@/lib/post-purchase/sympathy";
+import { effectiveOrderEmail } from "@/lib/checkout-contact-policy";
 import { CopyPrivateOrderLink } from "@/components/CopyPrivateOrderLink";
 import { cancelGoogleAdsPurchaseRetries, hasGoogleAdsCheckoutProof, trackGoogleAdsPurchase } from "@/lib/google-ads";
 import { trackMetaPurchase } from "@/lib/meta-ads";
@@ -133,6 +137,7 @@ export function OrderTracker({ orderId }: { orderId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [privateReadToken, setPrivateReadToken] = useState<string | null>(null);
+  const [activePaidCheckoutToken, setActivePaidCheckoutToken] = useState<string | null>(null);
   const [deferredCheckoutToken, setDeferredCheckoutToken] = useState<string | null>(null);
 
   useEffect(() => {
@@ -227,6 +232,8 @@ export function OrderTracker({ orderId }: { orderId: string }) {
             }
           }
           if (signal.aborted) return;
+          setActivePaidCheckoutToken(activeCheckout && authorizedCheckout && data.order.status !== "PENDING_PAYMENT"
+            ? authorizedCheckout : null);
           setError(null);
           setOrder(data.order);
           setLoading(false);
@@ -428,7 +435,7 @@ export function OrderTracker({ orderId }: { orderId: string }) {
             className="flex items-center gap-2 text-xs font-semibold text-stone-600 hover:text-stone-900 transition"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Send Another Card</span>
+            <span>SendMyNotes home</span>
           </Link>
           <div className="flex items-center gap-3">
             {user ? (
@@ -457,37 +464,18 @@ export function OrderTracker({ orderId }: { orderId: string }) {
       </header>
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 pt-8 space-y-8">
-        <CopyPrivateOrderLink orderId={orderId} readToken={privateReadToken} compact />
-        {/* ACCOUNT CLAIM BANNER IF GUEST */}
-        {!user && (
-          <div className="bg-amber-500/10 border border-amber-500/25 rounded-3xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-3 text-left">
-              <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
-                <Feather className="w-5 h-5" />
-              </div>
-              <div>
-                <h4 className="text-sm font-bold text-stone-900">Your SendMyNotes account</h4>
-                <p className="text-xs text-stone-600">
-                  Sign in to manage your address book and view your card history.
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setIsAuthModalOpen(true)}
-              className="px-4 py-2 bg-stone-900 hover:bg-black text-white text-xs font-semibold rounded-xl transition flex-shrink-0 cursor-pointer shadow-sm"
-            >
-              Sign in or create an account
-            </button>
-          </div>
-        )}
         {/* SUCCESS BANNER */}
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-stone-200/80 shadow-md text-center space-y-3">
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 shadow-inner">
             <CheckCircle2 className="w-8 h-8 stroke-[2.5]" />
           </div>
           <h1 className="text-2xl sm:text-3xl font-serif font-bold text-stone-900">
-            {isPreviewHold ? "International Staging Test · Held" : "Order Confirmed & Queued for Inking!"}
+            {isPreviewHold ? "International Staging Test · Held" : paymentPending || paymentVerificationFailed ? safePublicStatus(order.status).label : "Your card is confirmed."}
           </h1>
+          {!isPreviewHold && !paymentPending && !paymentVerificationFailed && <p className="text-sm text-stone-800">
+            For <strong>{[order.recipientAddress?.firstName, order.recipientAddress?.lastName].filter(Boolean).join(" ") || "your recipient"}</strong>
+            {" · "}${(orderTotalCents / 100).toFixed(2)} paid
+          </p>}
           <p className="text-stone-600 text-sm max-w-lg mx-auto">
             {paymentPending || paymentVerificationFailed || order.status === "AWAITING_RECIPIENT_ADDRESS" ? safePublicStatus(order.status).detail : isPreviewHold ? "Test checkout recorded. No real charge, receipt email, card printing, fulfillment, or mailing occurred." : isInternational ? "Your card is queued for real ink writing and international mailing. Delivery timing varies by destination." : "Your card is queued for real ink writing. We will pen it with real ink, stamp it, and mail it directly to your recipient."}{!isPreviewHold && order.contactEmailChoice === "omitted" ? " No email receipt or mailing updates were requested. This secure page will show your order status." : ""}
           </p>
@@ -513,6 +501,39 @@ export function OrderTracker({ orderId }: { orderId: string }) {
           </div>
         </div>
 
+        {activePaidCheckoutToken && !paymentPending && !paymentVerificationFailed && !isInternational &&
+          !order.addressDeferred && !order.address_deferred && Boolean(order.recipientAddress?.street1) &&
+          order.status !== "AWAITING_RECIPIENT_ADDRESS" && !isSensitiveOccasionOrder(order) && order.returnAddress &&
+          <SecondCardInvitation key={orderId} orderId={orderId} viewToken={activePaidCheckoutToken}
+            onStart={(mode) => startSecondCard({
+              name: [order.returnAddress.firstName, order.returnAddress.lastName].filter(Boolean).join(" "),
+              addressLine1: order.returnAddress.street1, addressLine2: order.returnAddress.street2,
+              city: order.returnAddress.city, state: order.returnAddress.state, zip: order.returnAddress.zip,
+              country: order.returnAddress.country,
+            }, effectiveOrderEmail(order), mode)} />}
+        <CopyPrivateOrderLink orderId={orderId} readToken={privateReadToken} compact />
+        {/* ACCOUNT CLAIM BANNER IF GUEST */}
+        {!user && (
+          <div className="bg-amber-500/10 border border-amber-500/25 rounded-3xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-3 text-left">
+              <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                <Feather className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold text-stone-900">Your SendMyNotes account</h4>
+                <p className="text-xs text-stone-600">
+                  Sign in to manage your address book and view your card history.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setIsAuthModalOpen(true)}
+              className="px-4 py-2 bg-stone-900 hover:bg-black text-white text-xs font-semibold rounded-xl transition flex-shrink-0 cursor-pointer shadow-sm"
+            >
+              Sign in or create an account
+            </button>
+          </div>
+        )}
         {/* A checkout preference is not a persisted account reminder. */}
         {order.customerEmail && order.recipientOccasion?.remindMe && (
           <div className="bg-gradient-to-r from-amber-500/10 via-amber-50 to-orange-500/10 border border-amber-300/80 rounded-3xl p-5 sm:p-6 shadow-xs flex items-start gap-4">
@@ -660,16 +681,6 @@ export function OrderTracker({ orderId }: { orderId: string }) {
           </div>
         </div>
 
-        {/* Action Button */}
-        <div className="text-center pt-4">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-2 px-8 py-3.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm shadow-xl shadow-amber-600/20 transition-all cursor-pointer"
-          >
-            <PenTool className="w-4 h-4 text-amber-100" />
-            <span>Send Another Card ($9.00)</span>
-          </Link>
-        </div>
       </main>
 
       <AuthModal

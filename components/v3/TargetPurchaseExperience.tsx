@@ -1,7 +1,8 @@
 "use client";
 
+import { clearSecondCardIntent, startSecondCard, type SecondCardMode } from "@/lib/second-card-restart";
 import { checkoutOrderPath } from "../../lib/order-tracking-links";
-import { checkoutDraftKey, clearCheckoutDraftKey } from "../../lib/checkout-draft-client";
+import { checkoutDraftKey } from "../../lib/checkout-draft-client";
 import React, { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
 import { Step1CardSelection } from "./Step1CardSelection";
@@ -496,34 +497,17 @@ export function TargetPurchaseExperience(props?: TargetPurchaseExperienceProps) 
 
   // Payment Success
   const handlePaymentSuccess = (completedOrderId: string, returnedViewToken?: string | null) => {
+    clearSecondCardIntent();
     setOrderId(completedOrderId);
     if (returnedViewToken) setViewToken(returnedViewToken);
     trackEvent("payment_succeeded", 4, { orderId: completedOrderId });
     goToStep(5);
   };
 
-  // Send another card: resets card/note but preserves sender address
-  const handleSendAnotherCard = () => {
-    clearCheckoutDraftKey("target");
-    customerEmailEdited.current = false;
-    setCustomerEmail(user?.email || "");
-    setPaymentInFlight(false);
-    setSelectedCardUrl(CARD_PRESETS[0].imageUrl);
-    setSelectedCardTitle(CARD_PRESETS[0].title);
-    setOccasion(CARD_PRESETS[0].occasion);
-    setSalutation("Dear Eleanor,");
-    setBodyNote(CARD_PRESETS[0].defaultHandwrittenNote);
-    setSignOff(sender.fullName ? `Warmly, ${sender.fullName.split(" ")[0]}` : "Warmly, Thomas");
-    setRecipient({
-      fullName: "",
-      street1: "",
-      street2: "",
-      city: "",
-      state: "",
-      zip: "",
-    });
-    goToStep(1);
-  };
+  const handleSendAnotherCard = (mode: SecondCardMode) => startSecondCard({
+    name: sender.fullName, addressLine1: sender.street1, addressLine2: sender.street2,
+    city: sender.city, state: sender.state, zip: sender.zip, country: sender.country,
+  }, customerEmail, mode);
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] text-stone-900 selection:bg-amber-100 selection:text-amber-900">

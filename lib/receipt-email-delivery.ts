@@ -3,6 +3,7 @@ import type { Order } from "./types";
 
 /** Shared atomic claim prevents webhook and contact recovery from sending twice. */
 export async function claimReceiptEmailDelivery(orderId: string): Promise<Order | null> {
+  if (process.env.STAGING_REVIEW_ONLY === "true") return null;
   return firestoreDb.runTransaction(async (tx: any) => {
     const ref = getOrdersCollection().doc(orderId);
     const snapshot = await tx.get(ref);

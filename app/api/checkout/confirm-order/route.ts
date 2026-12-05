@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
       let pi;
       try {
         const stripe = getStripeClient();
-        pi = await stripe.paymentIntents.retrieve(verifiedPaymentIntentId);
+        pi = await stripe.paymentIntents.retrieve(verifiedPaymentIntentId, { expand: ["latest_charge"] });
         captureObservedAt = Date.now();
         serverVerifiedPaymentIntent = pi;
       } catch (stripeErr: unknown) {
@@ -118,6 +118,10 @@ export async function POST(req: NextRequest) {
       }
 
       const paymentCheck = verifyPaymentIntentForOrder({ paymentIntent: pi, orderId, order });
+      const charge = typeof pi.latest_charge === "object" ? pi.latest_charge : null;
+      const chargeCreatedAt = charge?.payment_intent === pi.id && charge.paid && charge.captured &&
+        charge.amount_captured === pi.amount_received && charge.currency === pi.currency && charge.livemode === pi.livemode
+        ? charge.created * 1000 : undefined;
       if (pi.status === "succeeded") await recordPaymentCaptureFact({
         paymentIntentId: pi.id,
         amountCents: pi.amount_received ?? pi.amount ?? 0,
@@ -129,7 +133,8 @@ export async function POST(req: NextRequest) {
           : (pi.livemode ? "unresolved_historical" : "founder_test"),
         origin: order.origin,
         operationId: order.operationId || pi.metadata?.operationId,
-        // Synchronous verification observes success now; intent creation is not capture time.
+        // A successfully captured charge provides a lower bound; intent creation and observation do not identify the capture moment.
+        ...(Number.isSafeInteger(chargeCreatedAt) && chargeCreatedAt! > 0 ? { providerChargeCreatedAt: chargeCreatedAt } : {}),
       });
       if (!paymentCheck.valid) {
         await updateOrderStatus(orderId, {

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { SecondCardPilot } from "./SecondCardPilot";
 import type { RepeatBuyerReport } from "@/lib/repeat-buyers/report";
 
 const unavailable = "Unavailable";
@@ -40,6 +41,7 @@ export function RepeatBuyerPanel({ staging }: { staging: boolean }) {
     <Link href="/admin?tab=measurement" className="text-sm underline">← Measurement</Link>
     <header><h1 className="text-3xl font-semibold">Repeat buyers</h1>
       <p className="mt-2 text-stone-600">How much have buyers contributed since their first paid order, and when does it cover acquisition cost?</p></header>
+    {!example && <SecondCardPilot />}
     {staging && <label className="block text-sm font-medium">Data source<select className={selectStyle} value={example ? "example" : "staging"} onChange={e => {
       const demo = e.target.value === "example"; setData(null); setExample(demo);
       setMonth(demo ? "2025-01" : ""); setCampaign(demo ? "winter-launch" : "");

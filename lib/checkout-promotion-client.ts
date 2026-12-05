@@ -12,9 +12,17 @@ export type CheckoutPromotionPreview = {
   error?: string;
   requiresExchange?: boolean;
 };
-export type CheckoutPriceInput = { country: string | null; addressDeferred?: boolean } | {
+export type SecondCardMode = 'offer' | 'baseline';
+export function activeSecondCardMode(): SecondCardMode | undefined {
+  if (typeof window === 'undefined') return;
+  try {
+    const mode = window.sessionStorage.getItem('smn_second_card_active');
+    return mode === 'offer' || mode === 'baseline' ? mode : undefined;
+  } catch { return undefined; }
+}
+export type CheckoutPriceInput = { secondCard?: SecondCardMode } & ({ country: string | null; addressDeferred?: boolean } | {
   workflow: 'multisend'; recipients: { id: string; country: string | null }[];
-};
+});
 
 declare global {
   interface Window { smnLinkedOffer?: Promise<string | null> }

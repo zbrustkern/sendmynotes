@@ -293,6 +293,9 @@ export interface FinancialFactRecord {
   relatedChargeId?: string;
   operationId?: string;
   occurredAtBasis?: "provider_reported" | "server_observed";
+  /** Lower bound from the successful charge, independent of when confirmation was requested. */
+  providerChargeCreatedAt?: number;
+  providerCaptureEventAt?: number;
   buildSha?: string;
   factId: string;
   factType: PaymentFactType;
