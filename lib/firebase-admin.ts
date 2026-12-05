@@ -532,7 +532,14 @@ async function prepareOrder(order: Order) {
 }
 
 export async function saveOrder(order: Order): Promise<void> {
-  await getOrdersCollection().doc(order.id).set(await prepareOrder(order));
+  const prepared = await prepareOrder(order);
+  const ref = getOrdersCollection().doc(order.id);
+  await firestoreDb.runTransaction(async tx => {
+    const previous = (await tx.get(ref)).data() as Order | undefined;
+    const { repairChangedOrder } = await import("./second-card/history-migration");
+    await repairChangedOrder(tx, previous ?? { ...prepared, amountInCents: 0 }, prepared);
+    tx.set(ref, prepared);
+  });
 }
 
 /** A delayed checkout response must never overwrite a payment or contact update. */
@@ -560,7 +567,22 @@ export async function updateOrderStatus(
     ...update,
     updatedAt: Date.now(),
   });
-  await getOrdersCollection().doc(orderId).update(sanitized);
+  const ref = getOrdersCollection().doc(orderId);
+  const identityFields = ["customerEmail", "userId", "contactPolicyVersion", "contactEmailChoice", "contactEmailSyncStatus",
+    "postPurchaseSenderKey", "isRedacted", "attribution", "isFounderTest", "isComp", "origin", "paymentMode", "isTest", "paymentMethod",
+    "amountInCents", "finalAmountInCents", "status", "stripePaymentId", "purchaseMeasurement"];
+  if (identityFields.some(field => field in update)) {
+    await firestoreDb.runTransaction(async tx => {
+      const previous = (await tx.get(ref)).data() as Order | undefined;
+      if (previous) {
+        const { repairChangedOrder } = await import("./second-card/history-migration");
+        await repairChangedOrder(tx, previous, { ...previous, ...sanitized });
+      }
+      tx.update(ref, sanitized);
+    });
+  } else {
+    await ref.update(sanitized);
+  }
 }
 
 export async function saveImageCacheItem(item: ImageCachePoolItem): Promise<void> {

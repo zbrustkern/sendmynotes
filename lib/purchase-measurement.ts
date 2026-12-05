@@ -1,5 +1,7 @@
 import { firestoreDb, getOrdersCollection } from "@/lib/firebase-admin";
 import { getPaymentIntentRefundFacts } from "@/lib/financial-ledger";
+import { paidRepeats, scopeForRuntime } from "./second-card/history";
+import { validOrderId } from "./second-card/policy";
 import { Order, PurchaseMeasurementSnapshot } from "@/lib/types";
 
 export type VerifiedCapture = {
@@ -67,6 +69,10 @@ export async function persistPurchaseMeasurement(
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists) throw new Error(`Order ${orderId} not found`);
     const order = snapshot.data() as Order;
+    const scope = scopeForRuntime();
+    if (scope && validOrderId(order.secondCardSourceOrderId) && (order.purchaseMeasurement ?? candidate).verifiedAt) {
+      transaction.set(paidRepeats(scope).doc(order.secondCardSourceOrderId), { completed: true });
+    }
     if (order.purchaseMeasurement) return order.purchaseMeasurement;
     transaction.update(ref, { purchaseMeasurement: candidate, updatedAt: Date.now() });
     return candidate;

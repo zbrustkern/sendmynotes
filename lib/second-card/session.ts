@@ -5,13 +5,14 @@ import { FINANCIAL_FACTS_COLLECTION } from "../financial-ledger";
 import { REPORT_PRIVATE_COLLECTION_PATH } from "../admin-measurement-reconciliation";
 import { requireAccountActor } from "../account/http";
 import { constantTimeStringEqual } from "../order-access-credentials";
-import { getSenderKey } from "../post-purchase/preferences";
+import { legacyHistoryDecision } from "./history-legacy";
 import { promotionSecret, promotionReservationsEnabled, readPromotionV2Ready, readPromotionById, promotionUsageRef, readPromotionBalance,
   PROMOTION_CAMPAIGNS, PROMOTION_CODES, PROMOTION_POLICIES } from "../promotions-v2-store";
 import type { PromotionWorkflow } from "../promotions-v2";
-import { eligibleSource, eligibleSourceOrder, otherPaidOrder, secondCardPolicy, sourceBuyerEmail, validOrderId,
+import { eligibleSource, eligibleSourceOrder, secondCardPolicy, sourceBuyerEmail, validOrderId,
   SECOND_CARD_WINDOW_MS, SECOND_CARD_SESSIONS, SECOND_CARD_DISCOUNT_CENTS,
   type SecondCardScope, type SecondCardSession, type SourceOrder } from "./policy";
+import { historyControl, indexedHistoryDenies, paidRepeats, scopeForRuntime } from "./history";
 import { readSecondCardDiscountEnabled } from "./settings";
 
 const CHECKOUT_COOKIE = "smn_card_checkout";
@@ -23,15 +24,6 @@ const sessionRef = (id: string) => firestoreDb.collection(SECOND_CARD_SESSIONS).
 function mac(value: string) {
   const key = promotionSecret("second-card-session-v1");
   return key && createHmac("sha256", key).update(value).digest("base64url");
-}
-
-function scopeForRuntime(): SecondCardScope | null {
-  let configuredProject: string | undefined;
-  try { configuredProject = JSON.parse(process.env.FIREBASE_CONFIG || "{}").projectId; } catch { /* Environment can hold a config path. */ }
-  const project = process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT ||
-    configuredProject || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-  if (project === "sendmynotes-staging" && process.env.STAGING_REVIEW_ONLY === "true") return "staging_test";
-  return project === "sendmynotes-2a417" ? "live" : null;
 }
 
 /** Set on initial checkout or a verified original draft binding; shared receipts cannot mint this proof. */
@@ -57,48 +49,15 @@ function validSessionCookie(req: NextRequest, now: number): string | null {
   return signature && constantTimeStringEqual(parts[2], signature) ? parts[0] : null;
 }
 
-function matchingHistory(order: SourceOrder) {
-  const email = sourceBuyerEmail(order);
-  const keys: [string, string][] = [];
-  if (email) {
-    keys.push(["customerEmail", email]);
-    if (order.customerEmail !== email) keys.push(["customerEmail", order.customerEmail]);
-    try { keys.push(["postPurchaseSenderKey", getSenderKey(email)]); } catch { /* Checkout supports purchase without email marketing infrastructure. */ }
-  }
-  if (order.userId) keys.push(["userId", order.userId]);
-  return keys.map(([field, value]) => getOrdersCollection().where(field, "==", value)
-    .select("amountInCents", "status", "isTest", "isComp", "isFounderTest", "origin", "stripePaymentId", "paymentMethod", "paymentMode", "purchaseMeasurement")
-    .limit(historyLimit));
-}
-
-/** Personal and multi-send legacy rows sometimes predate normalized checkout contacts.
- * Look up only this address prefix, covering every casing and comparing the full normalized contact.
- * Both ranges on the same field use Firestore's single-field index.
- */
-async function legacyHistoryContainsBuyer(tx: FirebaseFirestore.Transaction, order: SourceOrder, scope: SecondCardScope) {
-  const email = sourceBuyerEmail(order);
-  if (!email) return false;
-  let prefixes = [""];
-  for (const char of email) {
-    const variants = [...new Set([char, char.toUpperCase()])];
-    if (prefixes.length * variants.length > 8) break;
-    prefixes = prefixes.flatMap(prefix => variants.map(value => prefix + value));
-  }
-  const queries = prefixes.map(prefix => getOrdersCollection()
-    .where("customerEmail", ">=", prefix).where("customerEmail", "<=", prefix + "\uf8ff")
-    .select("customerEmail", "contactPolicyVersion", "contactEmailChoice", "contactEmailSyncStatus", "isTest", "paymentMode",
-      "isFounderTest", "isComp", "origin", "stripePaymentId", "paymentMethod", "purchaseMeasurement", "amountInCents", "status").limit(historyLimit));
-  const pages = await Promise.all(queries.map(query => tx.get(query)));
-  return pages.some(page => page.size >= historyLimit || page.docs.some(doc => {
-    const prior = doc.data() as SourceOrder;
-    return doc.id !== order.id && otherPaidOrder(prior, scope) && sourceBuyerEmail(prior) === email;
-  }));
-}
-
 async function canShowInvitation(tx: FirebaseFirestore.Transaction, session: SecondCardSession) {
-  const repeats = await tx.get(getOrdersCollection().where("secondCardSourceOrderId", "==", session.sourceOrderId)
-    .select("purchaseMeasurement").limit(historyLimit));
-  if (repeats.size >= historyLimit || repeats.docs.some(d => d.data().purchaseMeasurement?.verifiedAt)) return false;
+  const config = (await tx.get(historyControl(session.scope))).data();
+  if (config?.reader === "indexed") {
+    if (!config.complete || (await tx.get(paidRepeats(session.scope).doc(session.sourceOrderId))).exists) return false;
+  } else {
+    const repeats = await tx.get(getOrdersCollection().where("secondCardSourceOrderId", "==", session.sourceOrderId)
+      .select("purchaseMeasurement").limit(historyLimit));
+    if (repeats.size >= historyLimit || repeats.docs.some(d => d.data().purchaseMeasurement?.verifiedAt)) return false;
+  }
   if (!session.codeId) return true;
   const balance = readPromotionBalance(await tx.get(promotionUsageRef("code", session.codeId)));
   return balance.heldUses === 0 && balance.spentUses === 0;
@@ -183,14 +142,13 @@ export async function issueSecondCardSession(req: NextRequest, orderId: unknown,
     const identities = [email && "email:" + email, order.userId && "account:" + order.userId].filter((i): i is string => !!i);
     const keys = identities.map(i => mac("buyer:" + scope + ":" + i)!);
     const claims = keys.map(key => firestoreDb.collection("second_card_buyers").doc(key));
-    const [locks, histories, legacyRepeat, ready] = await Promise.all([
+    const indexed = await indexedHistoryDenies(tx, order, scope);
+    const [locks, repeat, ready] = await Promise.all([
       Promise.all(claims.map(ref => tx.get(ref))),
-      Promise.all(matchingHistory(order).map(query => tx.get(query))),
-      legacyHistoryContainsBuyer(tx, order, scope),
+      indexed ?? legacyHistoryDecision(tx, order, scope).then(result => result.repeat || result.saturated),
       discountEnabled && promotionReservationsEnabled("single", ["US"]) && promotionReservationsEnabled("multisend", ["US"]) ? readPromotionV2Ready(tx) : false,
     ]);
-    if (!claims.length || legacyRepeat || locks.some(s => s.exists) || histories.some(h => h.size >= historyLimit ||
-      h.docs.some(doc => doc.id !== order.id && otherPaidOrder(doc.data() as SourceOrder, scope)))) return null;
+    if (!claims.length || repeat || locks.some(s => s.exists)) return null;
 
     const session: SecondCardSession = { sourceOrderId: order.id, buyerKey: keys[0], mode: ready ? "offer" : "baseline", scope, issuedAt: now, expiresAt: paidAt + SECOND_CARD_WINDOW_MS };
     if (ready) {

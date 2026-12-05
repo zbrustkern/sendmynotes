@@ -8,6 +8,7 @@
  * Reference: docs/sprints/SPRINT-0002.md
  */
 
+import { indexCapture } from "./second-card/history";
 import { firestoreDb, sanitizeFirestoreData } from "./firebase-admin";
 import {
   ClassificationProvenance,
@@ -144,6 +145,7 @@ export async function recordPaymentCaptureFact(
 
     if (snapshot.exists) {
       const existingFact = snapshot.data() as FinancialFactRecord;
+      await indexCapture(transaction, existingFact);
       // A signed succeeded webhook may arrive after synchronous verification. Preserve
       // the original observation and add the event time only for the exact same capture.
       if (existingFact.occurredAtBasis === "server_observed" && !existingFact.providerCaptureEventAt &&
@@ -203,6 +205,7 @@ export async function recordPaymentCaptureFact(
       reconciliationNotes: input.reconciliationNotes,
     };
 
+    await indexCapture(transaction, record);
     transaction.set(docRef, sanitizeFirestoreData(record));
     return { fact: record, duplicate: false };
   });

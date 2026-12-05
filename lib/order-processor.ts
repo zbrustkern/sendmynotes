@@ -14,6 +14,7 @@ import { sendMetaCapiPurchaseEvent } from "./meta-conversions-api";
 import { recordServerTelemetry } from "./metrics-rollup";
 import { sendAddressDeferredEmail } from "./email-alerts";
 import { effectiveOrderEmail, savePaidOrderReminder } from "./checkout-contact";
+import { repairChangedOrder } from "./second-card/history-migration";
 import { recordPaymentCaptureFact, deriveCommercialKind } from "./financial-ledger";
 import { enqueueOutboxEntry } from "./transactional-outbox";
 import { isOperationalControlPaused } from "./operational-controls";
@@ -541,6 +542,9 @@ export async function processPaidOrder(
       }
 
       const finalEmail = effectiveOrderEmail(existingOrder, customerEmail);
+      if (existingOrder.customerEmail !== finalEmail) {
+        await repairChangedOrder(transaction, existingOrder, { ...existingOrder, customerEmail: finalEmail });
+      }
 
       if (existingOrder.addressDeferred || (existingOrder as any).address_deferred) {
         transaction.update(docRef, {

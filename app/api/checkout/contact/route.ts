@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
+import { repairChangedOrder } from "@/lib/second-card/history-migration";
 import { firestoreDb, getOrderById, getOrdersCollection } from "@/lib/firebase-admin";
 import { getStripeClient } from "@/lib/stripe";
 import { contactEmailChoice, normalizeCheckoutEmail } from "@/lib/checkout-contact";
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
       const current = snapshot.exists ? snapshot.data() : null;
       if (!current || current.viewToken !== viewToken) throw new Error("ORDER_ACCESS_DENIED");
       if (current.status !== "PENDING_PAYMENT" && !(paidRecovery && current.status === "PAYMENT_RECEIVED" && current.fulfillmentStatus === "CONTACT_RECOVERY_REQUIRED")) throw new Error("ORDER_ALREADY_IN_PROGRESS");
-      transaction.update(ref, {
+      const patch = {
         customerEmail: email,
         ...((typeof followupOptIn === "boolean" || (current.postPurchaseConsent && current.customerEmail !== email)) ? { postPurchaseConsent: {
           optedIn: Boolean(email && followupOptIn), disclosureVersion: "post_purchase_v1_2026-11-03", source: "checkout", recordedAt: Date.now(),
@@ -46,7 +46,9 @@ export async function POST(req: NextRequest) {
         contactEmailUpdateId: null,
         contactEmailUpdateStartedAt: null,
         updatedAt: Date.now(),
-      });
+      };
+      await repairChangedOrder(transaction, current, { ...current, ...patch });
+      transaction.update(ref, patch);
       return { status: current.status, paymentIntentId: current.stripePaymentId as string | undefined };
     });
     if (paidRecovery && savedState.paymentIntentId) {

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { firestoreDb } from '@/lib/firebase-admin';
+import { repairDeletedOwner } from '../second-card/history-migration';
 import type { AccountActor } from './contracts';
 import { AccountError, accountCollection, accountScope, expectedVersion } from './http';
 
@@ -48,6 +49,7 @@ export async function submitPrivacyRequest(actor: AccountActor, input: { kind: u
       return;
     }
     const row: PrivacyRequestRow = { id, kind, status: 'received', createdAt: now, updatedAt: now, ownerUid: actor.uid, ownerScope: scope, version: 1, assignedTo: null };
+    if (kind === 'deletion') await repairDeletedOwner(tx, actor.uid);
     tx.set(targetRef, row);
     tx.set(idempotencyRef, { ownerUid: actor.uid, ownerScope: scope, requestId: id, kind, createdAt: now });
     result = { request: project(row), created: true };
