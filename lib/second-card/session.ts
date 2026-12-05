@@ -9,7 +9,7 @@ import { getSenderKey } from "../post-purchase/preferences";
 import { promotionSecret, promotionReservationsEnabled, readPromotionV2Ready, readPromotionById, promotionUsageRef, readPromotionBalance,
   PROMOTION_CAMPAIGNS, PROMOTION_CODES, PROMOTION_POLICIES } from "../promotions-v2-store";
 import type { PromotionWorkflow } from "../promotions-v2";
-import { eligibleSource, otherPaidOrder, secondCardPolicy, sourceBuyerEmail, validOrderId,
+import { eligibleSource, eligibleSourceOrder, otherPaidOrder, secondCardPolicy, sourceBuyerEmail, validOrderId,
   SECOND_CARD_WINDOW_MS, SECOND_CARD_SESSIONS, SECOND_CARD_DISCOUNT_CENTS,
   type SecondCardScope, type SecondCardSession, type SourceOrder } from "./policy";
 import { readSecondCardDiscountEnabled } from "./settings";
@@ -120,15 +120,16 @@ async function inspectSource(tx: FirebaseFirestore.Transaction, order: SourceOrd
   if ((r && (r.classification !== "independent_customer" || r.disputeStatus === "disputed" || ["partial","full"].includes(r.refundStatus))) ||
     deletion && (deletion.size >= 20 || deletion.docs.some(doc => doc.data().kind === "deletion")) ||
     adjustments.size >= 20 || adjustments.docs.some(doc => doc.data().factType === "dispute" ||
-      (doc.data().factType === "refund" && !["failed", "canceled"].includes(doc.data().providerRefundStatus))) ||
-    !c || c.provider !== "stripe" || c.orderId !== order.id || c.providerObjectId !== order.stripePaymentId ||
+      (doc.data().factType === "refund" && !["failed", "canceled"].includes(doc.data().providerRefundStatus)))) return null;
+  if (!c) return "settling" as const;
+  if (c.provider !== "stripe" || c.orderId !== order.id || c.providerObjectId !== order.stripePaymentId ||
     c.factType !== "capture" || c.currency !== "usd" || c.amountCents !== 900 || c.livemode !== (scope === "live") ||
     (scope === "live" && c.commercialKind !== "paid_customer") || !Number.isSafeInteger(c.occurredAt)) return null;
   // A delayed browser return can observe an hours-old capture for the first time.
   // Without a provider timestamp, the immutable order creation time is the earliest safe bound.
   const anchor = c.occurredAtBasis === "provider_reported" ? c.occurredAt
     : c.providerCaptureEventAt ?? c.providerChargeCreatedAt ?? order.createdAt;
-  return Number.isSafeInteger(anchor) && anchor > 0 ? Math.min(anchor, c.occurredAt, order.purchaseMeasurement!.verifiedAt) : null;
+  return Number.isSafeInteger(anchor) && anchor > 0 ? Math.min(anchor, c.occurredAt, order.purchaseMeasurement?.verifiedAt ?? c.occurredAt) : null;
 }
 
 async function currentActorMatches(req: NextRequest, order: SourceOrder) {
@@ -139,7 +140,7 @@ async function currentActorMatches(req: NextRequest, order: SourceOrder) {
   } catch { return false; }
 }
 
-export async function issueSecondCardSession(req: NextRequest, orderId: unknown, viewToken: unknown): Promise<SecondCardSession | null> {
+export async function issueSecondCardSession(req: NextRequest, orderId: unknown, viewToken: unknown): Promise<SecondCardSession | "settling" | null> {
   if (!validOrderId(orderId) || typeof viewToken !== "string" || !/^tok_[a-f0-9]{32}$/.test(viewToken) ||
     req.headers.get("sec-gpc") === "1") return null;
   const proof = mac("checkout:" + orderId + ":" + viewToken);
@@ -150,9 +151,19 @@ export async function issueSecondCardSession(req: NextRequest, orderId: unknown,
     const now = Date.now();
     const [source, existing] = await Promise.all([tx.get(getOrdersCollection().doc(orderId)), tx.get(sessionRef(orderId))]);
     const order = source.data() as SourceOrder | undefined;
-    if (!order || !constantTimeStringEqual(order.viewToken, viewToken) || !eligibleSource(order, scope, now) || !await currentActorMatches(req, order)) return null;
+    if (!order || !constantTimeStringEqual(order.viewToken, viewToken) || !eligibleSourceOrder(order, scope) ||
+        !await currentActorMatches(req, order)) return null;
+    if (order.purchaseMeasurement && !eligibleSource(order, scope, now)) return null;
     const paidAt = await inspectSource(tx, order, scope);
-    if (!paidAt || paidAt > now || paidAt + SECOND_CARD_WINDOW_MS <= now) return null;
+    if (paidAt === null) return null;
+    if (paidAt === "settling") {
+      // A successful measurement or an already-paid order can precede the capture fact.
+      const recent = order.purchaseMeasurement?.verifiedAt ?? order.createdAt;
+      const paymentObserved = !!order.purchaseMeasurement || ["PAYMENT_RECEIVED", "QUEUED_FOR_FULFILLMENT", "PROCESSING_HANDWRYTTEN", "MAILED"].includes(order.status);
+      return paymentObserved && recent > now - SECOND_CARD_WINDOW_MS && recent <= now ? "settling" : null;
+    }
+    if (paidAt > now || paidAt + SECOND_CARD_WINDOW_MS <= now) return null;
+    if (!order.purchaseMeasurement) return "settling";
     if (existing.exists) {
       const stored = existing.data() as SecondCardSession;
       return stored.scope === scope && stored.expiresAt > now && await canShowInvitation(tx, stored) ? stored : null;
@@ -204,7 +215,7 @@ export async function readSecondCardSession(req: NextRequest, forInvitation = fa
     const order = source.data() as SourceOrder | undefined;
     if (stored?.sourceOrderId !== id || stored.expiresAt <= now || stored.scope !== scope || !order ||
       !eligibleSource(order, scope, now) || !await currentActorMatches(req, order)) return null;
-    if (!await inspectSource(tx, order, scope)) return null;
+    if (typeof await inspectSource(tx, order, scope) !== "number") return null;
     return !forInvitation || await canShowInvitation(tx, stored) ? stored : null;
   }, { readOnly: true });
 }

@@ -3,12 +3,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { firestoreDb, isFirestoreMock } from "../lib/firebase-admin";
 import { FINANCIAL_FACTS_COLLECTION, recordPaymentCaptureFact } from "../lib/financial-ledger";
 import { offerCutoverRef, offerBalanceRef } from "../lib/offer-balances";
-import { attachSecondCardCheckoutProof, attachSecondCardSession, issueSecondCardSession, readSecondCardSession, resolveSecondCardPromotion } from "../lib/second-card/session";
+import { attachSecondCardCheckoutProof, attachSecondCardSession, issueSecondCardSession as decideSession, readSecondCardSession, resolveSecondCardPromotion } from "../lib/second-card/session";
 import { eligibleSource, SECOND_CARD_WINDOW_MS, type SourceOrder } from "../lib/second-card/policy";
 import { setSecondCardDiscountEnabled } from "../lib/second-card/settings";
 import { evaluatePromotion, PROMOTION_SCHEDULES, type PromotionBasket } from "../lib/promotions-v2";
 import { createOrderReadToken } from "../lib/order-access-credentials";
 import { GET, POST } from "../app/api/second-card/session/route";
+
+async function issueSecondCardSession(...args: Parameters<typeof decideSession>) {
+  const result = await decideSession(...args);
+  assert.ok(result !== "settling", "expected a final issuance decision");
+  return result;
+}
 
 async function main() {
   assert.ok(isFirestoreMock, "This suite requires the isolated local Firestore fake.");
@@ -47,8 +53,21 @@ async function main() {
   assert.equal(await issueSecondCardSession(request(), source.id, viewToken),null);
   assert.equal(await issueSecondCardSession(request(proof), source.id, createOrderReadToken(source.id,viewToken)),null);
   assert.equal(await issueSecondCardSession(request(proof, {"sec-gpc":"1"}), source.id, viewToken),null);
-  assert.deepEqual(await (await POST(request(proof, {origin:"https://foreign.example"}))).json(),{eligible:false});
+  assert.deepEqual(await (await POST(request(proof, {origin:"https://foreign.example"}))).json(),{eligible:false,retryable:false});
   const firstCapture = firestoreDb.collection(FINANCIAL_FACTS_COLLECTION).doc("fact_cap_" + source.stripePaymentId);
+  await firstCapture.delete();
+  const retryDecision = async () => (await POST(request(proof))).json();
+  assert.deepEqual(await retryDecision(), {eligible:false, retryable:true}, "verified payment awaiting its capture record");
+  await sourceRef.set({...source, discountCode:"FIRST"});
+  assert.deepEqual(await retryDecision(), {eligible:false, retryable:false}, "discounted source is terminal even before capture");
+  await sourceRef.set(source);
+  await firstCapture.set({...cap, amountCents:700});
+  assert.deepEqual(await retryDecision(), {eligible:false, retryable:false}, "conflicting capture is terminal");
+  const {purchaseMeasurement, ...awaitingMeasurement} = source;
+  await sourceRef.set(awaitingMeasurement);
+  await firstCapture.set(cap);
+  assert.deepEqual(await retryDecision(), {eligible:false, retryable:true}, "capture precedes purchase measurement");
+  await sourceRef.set(source);
   await firstCapture.set({...cap, occurredAt:now, occurredAtBasis:"server_observed"});
   assert.equal(await issueSecondCardSession(request(proof),source.id,viewToken),null,
     "hours-old checkout observed successful only now cannot restart the clock");
@@ -93,9 +112,9 @@ async function main() {
   const balance = offerBalanceRef("code",session.codeId!);
   await balance.set({spentUses:1,spentCents:200});
   assert.deepEqual(await (await GET(request(cookie))).json(),{eligible:false});
-  assert.deepEqual(await (await POST(request(proof))).json(), {eligible:false});
+  assert.deepEqual(await (await POST(request(proof))).json(), {eligible:false,retryable:false});
   await balance.set({heldUses:1,heldCents:200});
-  assert.deepEqual(await (await POST(request(proof))).json(), {eligible:false});
+  assert.deepEqual(await (await POST(request(proof))).json(), {eligible:false,retryable:false});
   await balance.delete();
   await setSecondCardDiscountEnabled(false);
   assert.equal((await issueSecondCardSession(request(proof),source.id,viewToken))?.mode,"offer");

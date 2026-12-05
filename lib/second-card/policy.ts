@@ -39,27 +39,32 @@ export function restrictedSource(order: SourceOrder) {
       value === "consent_denied" || value === "gpc_restricted"));
 }
 
-export function eligibleSource(order: SourceOrder, scope: SecondCardScope, now: number): boolean {
-  const paid = order.purchaseMeasurement;
+export function eligibleSourceOrder(order: SourceOrder, scope: SecondCardScope): boolean {
   const email = sourceBuyerEmail(order);
   const hasIdentity = !!order.userId || !!email && !/^(anonymous|guest|redacted|deleted|no-?reply|no-?email|placeholder)@/i.test(email);
   const country = (order.quote?.countryCode || order.recipientAddress?.country || "").toUpperCase();
   const fulfillmentStatus = scope === "staging_test" && order.fulfillmentStatus === "STAGING_TEST_PAYMENT_HELD"
     ? "" : order.fulfillmentStatus;
-  if (!hasIdentity || !paid || paid.transactionId !== order.id || paid.currency !== "USD" ||
-      paid.amountInCents !== 900 || !Number.isSafeInteger(paid.verifiedAt) || paid.verifiedAt > now ||
-      paid.verifiedAt + SECOND_CARD_WINDOW_MS <= now || order.amountInCents !== 900 ||
+  if (!hasIdentity || order.amountInCents !== 900 ||
       (order.finalAmountInCents ?? 900) !== 900 || order.discountCode || order.secondCardSourceOrderId ||
       order.paymentMethod !== "STRIPE" || !order.stripePaymentId || order.multiSend || order.isFounderTest || order.isComp ||
       order.origin === "ADMIN_COMP" || order.isInternationalPreview || order.addressDeferred || order.address_deferred ||
       !["US","USA","UNITED STATES"].includes(country) || isSensitiveOccasionOrder(order) || restrictedSource(order) ||
       order.fulfillmentError || /fail|uncertain|awaiting|support|cancel|held|hold|reconfirm|recovery/i.test([order.status, fulfillmentStatus].join(" ")) ||
-      paid.refundStatus === "fully_refunded" || (order.refundedAmountInCents || 0) > 0 ||
+      (order.refundedAmountInCents || 0) > 0 ||
       ["partial","full","fully_refunded"].includes(order.refundStatus || "") || order.disputeStatus === "disputed" ||
       ["studio_comp","admin_comp_balance","free_promo","friends_family"].includes(order.commercialKind || "")) return false;
   return scope === "live"
-    ? order.paymentMode === "live" && !order.isTest && paid.eligible && paid.reason === "eligible" && order.commercialKind !== "founder_test"
-    : order.paymentMode === "stripe_test" && paid.reason === "test_payment";
+    ? order.paymentMode === "live" && !order.isTest && order.commercialKind !== "founder_test"
+    : order.paymentMode === "stripe_test";
+}
+
+export function eligibleSource(order: SourceOrder, scope: SecondCardScope, now: number): boolean {
+  const paid = order.purchaseMeasurement;
+  if (!paid || !eligibleSourceOrder(order, scope) || paid.transactionId !== order.id || paid.currency !== "USD" ||
+      paid.amountInCents !== 900 || !Number.isSafeInteger(paid.verifiedAt) || paid.verifiedAt > now ||
+      paid.verifiedAt + SECOND_CARD_WINDOW_MS <= now || paid.refundStatus === "fully_refunded") return false;
+  return scope === "live" ? paid.eligible && paid.reason === "eligible" : paid.reason === "test_payment";
 }
 
 export function otherPaidOrder(order: SourceOrder, scope: SecondCardScope): boolean {
