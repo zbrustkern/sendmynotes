@@ -52,7 +52,7 @@ import { useAuth } from "@/context/AuthContext";
 import { AlertCircle } from "lucide-react";
 import { parseScenarioNote, mapScenarioFontId } from "@/lib/seo-scenarios";
 import { extractOfferCodeFromUrlParams } from "@/lib/offer-url";
-import { activeSecondCardMode, previewCheckoutPromotion, type CheckoutOfferSource, type CheckoutPriceInput, type CheckoutPromotionPreview } from "@/lib/checkout-promotion-client";
+import { activeSecondCardMode, checkoutActorToken, discoverSecondCardSession, resolveSecondCardPrice, type SecondCardMode, type DiscoveryResult, previewCheckoutPromotion, type CheckoutOfferSource, type CheckoutPriceInput, type CheckoutPromotionPreview } from "@/lib/checkout-promotion-client";
 import type { CheckoutPriceComponents } from "@/lib/checkout-promotion";
 import { AuthModal } from "@/components/AuthModal";
 import { restoreAccountDraft, inferAccountDraftResumeStep } from "@/lib/account/builder-state";
@@ -213,6 +213,23 @@ export function EntryPrototypeClient({
     const previousUid = lastResolvedUploadUidRef.current;
     lastResolvedUploadUidRef.current = nextUid;
     failedPrivateRecoveryKeyRef.current = null;
+    if (isOrderConfirmed || draft.completed) return;
+    // A displayed payment form belongs to the actor that opened its intent.
+    setClientSecret(null);
+    setOrderId("");
+    setViewToken(null);
+    setIsFreeOrder(false);
+    setAppliedDiscount(null);
+    setCheckoutPrice(null);
+    setCheckoutInitError(null);
+    // A guest may sign in while a payment holds their offer. Keep the private
+    // replacement proof for the server to validate against the signed-in actor.
+    if (previousUid) {
+      try {
+        sessionStorage.removeItem("smn_checkout_order_id");
+        sessionStorage.removeItem("smn_checkout_view_token");
+      } catch { /* The previous account's payment UI was cleared above. */ }
+    }
     const hasPrivateCover = Boolean(draft.uploadSelection || draft.privateUploadRecovery || draft.coverChoiceRequired || searchParams?.get("uploadDesign"));
     if (hasPrivateCover) {
       privateRequestEpochRef.current += 1;
@@ -568,14 +585,54 @@ export function EntryPrototypeClient({
   const [verificationMessage, setVerificationMessage] = useState("");
   const pendingOffer: CheckoutOfferSource | undefined = draft.offerReference ? { reference: draft.offerReference } : draft.discountCode ? { code: draft.discountCode } : undefined;
   const currentDisplayTotalCents = checkoutPrice?.totalCents ?? amountInCents;
-  const [regularPriceDraft, setRegularPriceDraft] = useState<number | null>(null);
-  const [secondCardPriceChange, setSecondCardPriceChange] = useState<{ draftId: number; message: string } | null>(null);
-  const secondCardSessionMode = isLoaded ? activeSecondCardMode() : undefined;
-  const secondCard = secondCardSessionMode === "offer" && regularPriceDraft === draft.createdAt ? "baseline" : secondCardSessionMode;
+  const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
+  const [discovery, setDiscovery] = useState<{ key: string; result: DiscoveryResult } | null>(null);
+  const regularPrice = draft.secondCardPreference === "regular" || draft.secondCardPreference === "ordinary";
+  const discoveryKey = JSON.stringify([draft.createdAt, user?.uid, user?.emailVerified, discoveryAttempt, regularPrice]);
+  const discoveryScope = useRef(discoveryKey);
+  discoveryScope.current = discoveryKey;
+
+  useEffect(() => {
+    if (!isLoaded || authLoading || draft.completed || regularPrice) return;
+    const controller = new AbortController();
+    let active = true;
+    const finish = (result: DiscoveryResult) => {
+      if (active && discoveryScope.current === discoveryKey) setDiscovery({ key: discoveryKey, result });
+      active = false;
+    };
+    const timer = window.setTimeout(() => { controller.abort(); finish("unavailable"); }, 5000);
+    void discoverSecondCardSession(user, controller.signal)
+      .then(finish, () => finish("unavailable"))
+      .finally(() => window.clearTimeout(timer));
+    return () => { active = false; controller.abort(); window.clearTimeout(timer); };
+  }, [isLoaded, authLoading, draft.completed, regularPrice, discoveryKey, user]);
+
+  const discoveryReady = !authLoading && (regularPrice || discovery?.key === discoveryKey);
+  const priceHint = draft.secondCardPreference === "offer" || draft.secondCardPreference === "baseline"
+    ? draft.secondCardPreference : isLoaded ? activeSecondCardMode() : undefined;
+  const restoringPayment = (wasRestored || Boolean(previousCheckoutProof())) && draft.currentStep === "pay";
+  const discoveredPrice: { mode?: SecondCardMode; message?: string } = discoveryReady && !regularPrice && discovery
+    ? resolveSecondCardPrice(discovery.result, priceHint, restoringPayment)
+    : {};
+  const secondCard = draft.secondCardPreference === "regular" ? "baseline" : discoveredPrice.mode;
+  useEffect(() => {
+    if (!regularPrice && secondCard && draft.secondCardPreference !== secondCard) {
+      dispatch({ type: "SET_SECOND_CARD_PREFERENCE", payload: secondCard });
+    }
+  }, [discoveryReady, regularPrice, secondCard, draft.secondCardPreference, dispatch]);
   const previewBasket: CheckoutPriceInput = draft.multiSend ? {
     secondCard, workflow: "multisend", recipients: draft.multiSend.recipients.map((item) => ({ id: item.id, country: item.address.country || "US" })),
   } : { secondCard, country: isAddressDeferred ? "US" : recipient.country || (recipient.street1 || secondCard === "offer" ? "US" : null), addressDeferred: isAddressDeferred };
   const previewBasketKey = JSON.stringify(previewBasket);
+  const priceScope = JSON.stringify([discoveryKey, previewBasketKey, pendingOffer]);
+  const currentPriceScope = useRef(priceScope);
+  currentPriceScope.current = priceScope;
+  const [secondCardPriceChange, setSecondCardPriceChange] = useState<{ key: string; message: string } | null>(null);
+  const priceMessage = !pendingOffer && !regularPrice && (secondCardPriceChange?.key === priceScope
+    ? secondCardPriceChange.message : discoveredPrice.message);
+  const [previewScope, setPreviewScope] = useState("");
+  const checkingPrice = !discoveryReady || (step !== "pay" && secondCard === "offer" && previewScope !== priceScope);
+  const pricePending = checkingPrice || Boolean(priceMessage);
   const linkedOfferRead = useRef(false);
   const [linkedOfferReady, setLinkedOfferReady] = useState(false);
   const verifiedOfferRefresh = useRef<string | null>(null);
@@ -673,6 +730,7 @@ export function EntryPrototypeClient({
   useEffect(() => {
     if (!isLoaded) return;
 
+    let active = true;
     if (draft.completed) {
       // Recover checkout identity from storage and verify with server
       const savedOrderId =
@@ -694,6 +752,7 @@ export function EntryPrototypeClient({
         fetch(`/api/orders/${encodeURIComponent(savedOrderId)}`, { headers: savedViewToken ? { "x-view-token": savedViewToken } : undefined })
           .then((res) => (res.ok ? res.json() : null))
           .then((data) => {
+            if (!active) return;
             if (data?.order && data.order.status !== "PENDING_PAYMENT") {
               setFulfillmentStatus(data.order.status);
               setIsOrderConfirmed(true);
@@ -705,7 +764,7 @@ export function EntryPrototypeClient({
             }
           })
           .catch(() => {
-            setIsOrderConfirmed(false);
+            if (active) setIsOrderConfirmed(false);
           });
       } else {
         // No order identity found — do not certify completed
@@ -768,6 +827,7 @@ export function EntryPrototypeClient({
     }
 
 
+    return () => { active = false; };
   }, [
     isLoaded,
     draft.completed,
@@ -1721,6 +1781,7 @@ export function EntryPrototypeClient({
     allowDuringDiscountValidation = false,
     atRegularPrice = false
   ) => {
+    if (!linkedOfferReady || !discoveryReady || (!atRegularPrice && !overrideOffer && pricePending)) return false;
     if (draft.coverChoiceRequired || (draft.accountImage && !accountTools.ready) || (draft.uploadSelection && (uploadHandoffLoading || !privatePreviewReady || verifiedUploadDesignId !== draft.uploadSelection.designId || verifiedUploadOwnerUid !== user?.uid))) {
       setCheckoutInitError(draft.coverChoiceRequired
         ? "Sign in to the account that saved this private card front, or choose a catalog front. Your note and addresses are still here."
@@ -1729,7 +1790,7 @@ export function EntryPrototypeClient({
     }
     if (checkoutRequestInFlight.current || (discountRequestInFlight.current && !allowDuringDiscountValidation)) return false;
     const privateCheckoutEpoch = privateRequestEpochRef.current;
-    const privateCheckoutIsStale = () => privateCheckoutEpoch !== privateRequestEpochRef.current;
+    const privateCheckoutIsStale = () => privateCheckoutEpoch !== privateRequestEpochRef.current || discoveryScope.current !== discoveryKey;
     const priorCheckoutBinding = orderId && viewToken ? { orderId, viewToken } : previousCheckoutProof();
     if (draft.multiSend && process.env.NEXT_PUBLIC_WEDDING_PORTAL_ENABLED === "true") markWeddingTransferAttempt(draft.multiSend.checkoutId);
     checkoutRequestInFlight.current = true;
@@ -1753,7 +1814,7 @@ export function EntryPrototypeClient({
       let source = overrideOffer === undefined ? pendingOffer : overrideOffer || undefined;
       let discountToApply: CheckoutPromotionPreview | null = null;
       if (source && !priorCheckoutBinding && overrideOffer === undefined) {
-        const promotion = await previewCheckoutPromotion(previewBasket, source, user ? await user.getIdToken() : null);
+        const promotion = await previewCheckoutPromotion(previewBasket, source, await checkoutActorToken(user));
         source = promotion.source;
         if (!promotion.result.valid) {
           if (!promotion.result.price) throw new Error(promotion.result.error || "Your offer could not be checked. Please try again.");
@@ -1790,9 +1851,9 @@ export function EntryPrototypeClient({
       const senderFirstName = senderParts[0] || "Friend";
       const senderLastName = senderParts.slice(1).join(" ") || "";
 
-      const accountToken = user ? await user.getIdToken() : null;
+      const accountToken = await checkoutActorToken(user);
       if (privateCheckoutIsStale()) return false;
-      const requestedSecondCard = atRegularPrice && secondCard ? "baseline" : secondCard;
+      const requestedSecondCard = atRegularPrice ? "baseline" : secondCard;
       const requestCheckout = (offer?: CheckoutOfferSource) => fetch("/api/checkout/create-intent", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(accountToken ? { Authorization: `Bearer ${accountToken}` } : {}) },
@@ -1879,10 +1940,9 @@ export function EntryPrototypeClient({
         data = await res.json();
         if (privateCheckoutIsStale()) return false;
       }
-      if (!res.ok && requestedSecondCard === "offer" && !source && typeof data.reason === "string" && data.reason !== "rate_limit") {
+      if (!res.ok && requestedSecondCard === "offer" && !source && (data.reason && data.reason !== "rate_limit" || /OFFER_QUOTE_EXPIRED|CHECKOUT_RETIRED/.test(data.code || ""))) {
         const message = data.error || "Your $2 thank-you is unavailable.";
-        setSecondCardPriceChange({ draftId: draft.createdAt, message });
-        if (data.price) setCheckoutPrice(data.price);
+        setSecondCardPriceChange({ key: priceScope, message });
         throw new Error(message);
       }
       checkoutHttpStatus = res.status;
@@ -1913,6 +1973,12 @@ export function EntryPrototypeClient({
       }
       if (requestedAddressRevision !== addressRevision.current) {
         throw new Error("The recipient address changed while checkout was updating. Please review it and try again.");
+      }
+
+      if (requestedSecondCard === "offer" && !source && data.discountAmountInCents !== 200) {
+        const message = "Your $2 thank-you could not be confirmed for this payment.";
+        setSecondCardPriceChange({ key: priceScope, message });
+        throw new Error(message);
       }
 
       const decision = evaluateCheckoutInitTransition(true);
@@ -2008,9 +2074,11 @@ export function EntryPrototypeClient({
   const handleApplyDiscount = async (code: string) => {
     if (discountRequestInFlight.current || checkoutRequestInFlight.current) return { success: false, error: "Checkout is updating. Please try again." };
     discountRequestInFlight.current = true;
+    const requestEpoch = privateRequestEpochRef.current;
     trackJourneyEvent("discount_apply_requested", {});
     try {
-      const { result, source } = await previewCheckoutPromotion(previewBasket, { code }, user ? await user.getIdToken() : null);
+      const { result, source } = await previewCheckoutPromotion(previewBasket, { code }, await checkoutActorToken(user));
+      if (requestEpoch !== privateRequestEpochRef.current) return { success: false, error: "Your checkout changed. Check the code again." };
       if (!source || !result.price || result.reason === "unavailable") {
         trackJourneyEvent("discount_rejected", { rejectionReason: result.reason || "unavailable" });
         return { success: false, error: result.error || "This offer is unavailable." };
@@ -2038,9 +2106,8 @@ export function EntryPrototypeClient({
     if (discountRequestInFlight.current || checkoutRequestInFlight.current) return;
     discountRequestInFlight.current = true;
     try {
-      const removingThankYou = Boolean(appliedDiscount?.secondCard);
-      if (step === "pay" && appliedDiscount && !await initializeCheckout(null, true, removingThankYou)) return;
-      if (removingThankYou) setRegularPriceDraft(draft.createdAt);
+      if (step === "pay" && appliedDiscount && !await initializeCheckout(null, true, true)) return;
+      dispatch({ type: "SET_SECOND_CARD_PREFERENCE", payload: "regular" });
       rememberOffer();
       setOfferNotice(null);
       setVerificationMessage("");
@@ -2052,7 +2119,7 @@ export function EntryPrototypeClient({
   };
 
   useEffect(() => {
-    if (!isLoaded || linkedOfferRead.current || typeof window === "undefined") return;
+    if (!isLoaded || authLoading || linkedOfferRead.current || typeof window === "undefined") return;
     linkedOfferRead.current = true;
     const link = window.smnLinkedOffer;
     const code = extractOfferCodeFromUrlParams(new URL(window.location.href).searchParams);
@@ -2063,7 +2130,9 @@ export function EntryPrototypeClient({
       window.history.replaceState(window.history.state, "", clean.pathname + clean.search + clean.hash);
     }
     void (async () => {
+      const requestEpoch = privateRequestEpochRef.current;
       const reference = link ? await link : null;
+      if (requestEpoch !== privateRequestEpochRef.current) { setLinkedOfferReady(true); return; }
       if (reference) rememberOffer({ reference });
       else if (code) await handleApplyDiscount(code);
       else {
@@ -2072,23 +2141,40 @@ export function EntryPrototypeClient({
       }
       setLinkedOfferReady(true);
     })();
-  }, [isLoaded]);
+  }, [isLoaded, authLoading]);
 
   useEffect(() => {
-    if (!isLoaded || authLoading || step === "pay") return;
+    if (!isLoaded || !discoveryReady || !linkedOfferReady || discoveredPrice.message && !pendingOffer || step === "pay" || draft.completed) return;
     let active = true;
-    setCheckoutPrice(null);
+    const current = () => active && currentPriceScope.current === priceScope;
+    const failPrice = (message: string) => {
+      if (current() && secondCard === "offer" && !pendingOffer) setSecondCardPriceChange({ key: priceScope, message });
+    };
+    const timer = window.setTimeout(() => {
+      failPrice("We couldn’t confirm your $2 thank-you.");
+      active = false;
+    }, 5000);
     void (async () => {
       try {
-        const { result, source } = await previewCheckoutPromotion(previewBasket, pendingOffer, user ? await user.getIdToken() : null);
-        if (!active) return;
+        const token = await checkoutActorToken(user);
+        if (!current()) return;
+        const { result, source } = await previewCheckoutPromotion(previewBasket, pendingOffer, token);
+        if (!current()) return;
         if (pendingOffer && source?.reference && source.reference !== pendingOffer.reference) rememberOffer(source);
         if (pendingOffer) setOfferNotice(result.valid ? null : result);
-        if (result.price) setCheckoutPrice(result.price);
-      } catch { /* Payment review performs the authoritative priced request. */ }
+        if (secondCard === "offer" && !pendingOffer && (!result.valid || result.price?.discountCents !== 200)) {
+          failPrice(result.error || "We couldn’t confirm your $2 thank-you.");
+        } else if (result.price) {
+          setCheckoutPrice(result.price);
+          setPreviewScope(priceScope);
+          setSecondCardPriceChange(null);
+        }
+      } catch {
+        failPrice("We couldn’t confirm your $2 thank-you.");
+      } finally { window.clearTimeout(timer); }
     })();
-    return () => { active = false; };
-  }, [isLoaded, authLoading, previewBasketKey, draft.discountCode, draft.offerReference, step, user?.uid, user?.emailVerified]);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [isLoaded, discoveryReady, linkedOfferReady, priceScope, discoveredPrice.message, step, draft.completed]);
 
   const onVerifyOffer = async () => {
     setVerificationMessage("");
@@ -2150,14 +2236,20 @@ export function EntryPrototypeClient({
     }
   };
 
-  // Explicitly discarding a draft clears its sender and any repeat-order intent.
+  // Discard draft contents and tab hints. The new draft can discover an unspent browser grant.
   const resetEntireFlow = () => {
+    privateRequestEpochRef.current += 1;
+    currentPriceScope.current = "";
+    discoveryScope.current = "";
     clearSecondCardIntent();
+    setCheckoutPrice(null);
+    setSecondCardPriceChange(null);
+    setOfferNotice(null);
     clearCheckoutDraftKey("draft_" + draft.createdAt);
     telemetryDraftIdRef.current = null;
     emittedMilestonesRef.current.clear();
-    customerEmailEdited.current = false;
-    setCustomerEmail(user?.email || "");
+    customerEmailEdited.current = true;
+    setCustomerEmail("");
     setPaymentInFlight(false);
     clearDraft();
     setIsOrderConfirmed(false);
@@ -2225,7 +2317,7 @@ export function EntryPrototypeClient({
   useEffect(() => {
     if (
       isLoaded &&
-      linkedOfferReady &&
+      linkedOfferReady && discoveryReady && !priceMessage &&
       step === "pay" &&
       !authLoading &&
       !draft.coverChoiceRequired &&
@@ -2244,7 +2336,7 @@ export function EntryPrototypeClient({
     ) {
       initializeCheckout();
     }
-  }, [isLoaded, linkedOfferReady, authLoading, step, orderId, isFreeOrder, clientSecret, isInitializingCheckout, checkoutInitError, isOrderConfirmed, appliedDiscount, draft.discountCode, draft.offerReference, draft.appliedOffer, draft.uploadSelection, draft.coverChoiceRequired, draft.accountImage, accountTools.ready, privatePreviewReady, uploadHandoffLoading, verifiedUploadDesignId, verifiedUploadOwnerUid, user?.uid]);
+  }, [isLoaded, linkedOfferReady, discoveryReady, priceMessage, authLoading, step, orderId, isFreeOrder, clientSecret, isInitializingCheckout, checkoutInitError, isOrderConfirmed, appliedDiscount, draft.discountCode, draft.offerReference, draft.appliedOffer, draft.uploadSelection, draft.coverChoiceRequired, draft.accountImage, accountTools.ready, privatePreviewReady, uploadHandoffLoading, verifiedUploadDesignId, verifiedUploadOwnerUid, user?.uid]);
 
   // Check if address is valid for advancing
   const isAddressValid = isAddressDeferred
@@ -2312,18 +2404,22 @@ export function EntryPrototypeClient({
   return (
     <div className={`min-h-screen bg-white text-stone-900 flex flex-col antialiased relative ${embedded ? "rounded-3xl border border-stone-200/90 shadow-xs overflow-hidden" : ""}`}>
       {/* 1. COMPACT SENDMYNOTES FLOW HEADER (suppressed when embedded in an occasion/scenario landing page with its own navbar) */}
-      {!embedded && <FlowHeader showClearDraft={true} onClearDraft={resetEntireFlow} orderTotalCents={step === "pay" ? amountInCents : undefined} resetDisabled={paymentInFlight || isOrderConfirmed} />}
+      {!embedded && <FlowHeader showClearDraft={true} onClearDraft={resetEntireFlow} orderTotalCents={step === "pay" && orderId && !pricePending ? amountInCents : undefined} resetDisabled={paymentInFlight || isOrderConfirmed} />}
 
       {recoveryStatus && <p role="status" className="mx-auto w-full max-w-6xl px-4 pt-3 text-sm text-emerald-950">{recoveryStatus}</p>}
-      {secondCardPriceChange?.draftId === draft.createdAt && <div role="alert" className="mx-auto w-full max-w-4xl px-4 pt-3 text-sm">
-        <p>{secondCardPriceChange.message} Your draft is saved.</p>
+      {priceMessage && !isOrderConfirmed && <div role="alert" className="mx-auto w-full max-w-4xl px-4 pt-3 text-sm">
+        <p>{priceMessage} Your draft is saved.</p>
+        <button type="button" className="min-h-11 underline mr-4" disabled={isInitializingCheckout} onClick={() => {
+          setCheckoutInitError(null);
+          setDiscoveryAttempt(attempt => attempt + 1);
+        }}>Check again</button>
         <button type="button" className="min-h-11 underline" disabled={isInitializingCheckout} onClick={() => {
-          setRegularPriceDraft(draft.createdAt);
-          setSecondCardPriceChange(null);
-          void initializeCheckout(null, false, true);
+          dispatch({ type: "SET_SECOND_CARD_PREFERENCE", payload: "regular" });
+          setCheckoutInitError(null);
+          setCheckoutPrice(null);
         }}>Review the regular price</button>
       </div>}
-      {secondCard === "offer" && !pendingOffer && !isOrderConfirmed && !secondCardPriceChange && checkoutPrice?.discountCents === 200 && step !== "pay" &&
+      {secondCard === "offer" && !pendingOffer && !isOrderConfirmed && !pricePending && checkoutPrice?.discountCents === 200 && step !== "pay" &&
         <p role="status" className="mx-auto w-full max-w-6xl px-4 pt-3 text-sm text-emerald-950">Your $2 thank-you is applied to this U.S. order.</p>}
       {/* RESTORED DRAFT HYDRATION TOAST */}
       {restoredToast && (
@@ -2371,7 +2467,7 @@ export function EntryPrototypeClient({
           <div className="max-w-6xl lg:max-w-7xl mx-auto px-4 sm:px-6 py-4 lg:py-6 pb-28 lg:pb-8">
             <Step2NoteComposition
               isMultiSend={Boolean(draft.multiSend)}
-              amountInCents={currentDisplayTotalCents}
+              amountInCents={pricePending ? null : currentDisplayTotalCents}
               discountApplied={Boolean(checkoutPrice?.discountCents || appliedDiscount)}
               hideFixedActionBar={false}
               salutation={salutation}
@@ -2468,7 +2564,7 @@ export function EntryPrototypeClient({
               onSaveInternational={handleSaveInternationalRecipient}
               savedInternationalRecipient={internationalRecipient}
               onUseUSAddress={handleUseUSRecipient}
-              displayTotalCents={currentDisplayTotalCents}
+              displayTotalCents={pricePending ? null : currentDisplayTotalCents}
               onChangeAddressDeferred={setIsAddressDeferred}
               onValidationError={(err) => setAddressValidationError(err)}
               onBack={handleProgressBack}
@@ -2477,7 +2573,8 @@ export function EntryPrototypeClient({
           </div>
         )}
 
-        {step === "pay" && !draft.coverChoiceRequired && (!draft.accountImage || accountTools.ready) && (!draft.uploadSelection || (privatePreviewReady && !uploadHandoffLoading && verifiedUploadDesignId === draft.uploadSelection.designId && verifiedUploadOwnerUid === user?.uid)) && (
+        {step === "pay" && discoveryReady && !priceMessage && !orderId && !checkoutInitError && <p role="status" className="mx-auto max-w-4xl p-4 text-sm">Checking your payment total…</p>}
+        {step === "pay" && discoveryReady && !priceMessage && (orderId || checkoutInitError) && !draft.coverChoiceRequired && (!draft.accountImage || accountTools.ready) && (!draft.uploadSelection || (privatePreviewReady && !uploadHandoffLoading && verifiedUploadDesignId === draft.uploadSelection.designId && verifiedUploadOwnerUid === user?.uid)) && (
           <div className="max-w-6xl lg:max-w-7xl mx-auto px-4 sm:px-6 py-4 lg:py-6 pb-28 lg:pb-8">
             <Step4ReviewAndPayment
               checkoutPrice={checkoutPrice}
@@ -2489,7 +2586,7 @@ export function EntryPrototypeClient({
               onPreviewMultiRecipient={(id) => { setMultiSendPreviewId(id); }}
               multiSendSelectedRecipientId={multiSendPreviewId}
               multiSendRecipients={draft.multiSend?.recipients.map((r) => ({ id: r.id, name: r.address.name, city: r.address.city, state: r.address.state, greeting: r.greeting.mode === "inherit" ? normalizeGreetingText(salutation || draft.multiSend?.note.salutation || "") : normalizeGreetingText(r.greeting.text) }))}
-              isUpdatingCheckout={isInitializingCheckout}
+              isUpdatingCheckout={isInitializingCheckout || (!orderId && !checkoutInitError)}
               checkoutError={checkoutInitError}
               onRetryCheckout={() => { void initializeCheckout(); }}
               cardTitle={currentCard.title}
@@ -2533,11 +2630,11 @@ export function EntryPrototypeClient({
       {/* 4. PERSISTENT BOTTOM ACTION BAR (Steps 1 and 3) */}
       {step !== "pay" && step !== "note" && (
         <ActionBar
-          priceDisplay={draft.multiSend ? `$${(currentDisplayTotalCents / 100).toFixed(2)} subtotal` : isInternational || currentDisplayTotalCents !== 900 ? `$${(currentDisplayTotalCents / 100).toFixed(2)} total` : "$9 total"}
+          priceDisplay={priceMessage ? "Review price" : checkingPrice ? "Checking price…" : draft.multiSend ? `$${(currentDisplayTotalCents / 100).toFixed(2)} subtotal` : isInternational || currentDisplayTotalCents !== 900 ? `$${(currentDisplayTotalCents / 100).toFixed(2)} total` : "$9 total"}
           priceSubtext={draft.multiSend ? `${draft.multiSend.recipients.length} committed cards · $9 each` : isInternational ? "International mailing included" : "USPS mailing included"}
           primaryLabel={step === "card" ? "Write your note" : "Review & pay"}
           isLoading={isInitializingCheckout}
-          isDisabled={step === "card" ? draft.coverChoiceRequired || !draft.selectedDesign || Boolean(draft.accountImage && !accountTools.ready) || Boolean(draft.uploadSelection && (uploadHandoffLoading || !privatePreviewReady || verifiedUploadDesignId !== draft.uploadSelection.designId || verifiedUploadOwnerUid !== user?.uid)) : false}
+          isDisabled={step === "card" ? draft.coverChoiceRequired || !draft.selectedDesign || Boolean(draft.accountImage && !accountTools.ready) || Boolean(draft.uploadSelection && (uploadHandoffLoading || !privatePreviewReady || verifiedUploadDesignId !== draft.uploadSelection.designId || verifiedUploadOwnerUid !== user?.uid)) : pricePending}
           onPrimaryClick={() => {
             if (step === "card") {
               handleStepTransition("note");

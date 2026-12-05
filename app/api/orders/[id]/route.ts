@@ -1,3 +1,5 @@
+import { originalSecondCardCheckout } from "@/lib/second-card/session";
+import { canWriteAnotherCard } from "@/lib/second-card/presentation";
 import { stripPrivateRetention } from "@/lib/post-purchase/privacy";
 import { stripPrivateOrderMedia } from "@/lib/upload/order-master";
 import { NextRequest, NextResponse } from "next/server";
@@ -53,6 +55,7 @@ function projectReadOnlyOrder(order: Order, deliveries: Awaited<ReturnType<typeo
     readToken,
     accessKind: "read",
     order: {
+      canWriteAnotherCard: canWriteAnotherCard(order, deliveries),
       id: order.id,
       status: order.status,
       origin: order.origin,
@@ -150,12 +153,16 @@ export async function GET(
       const purchaseMeasurement = await projectPurchaseMeasurementForOrder(order, order.purchaseMeasurement);
       const orderForResponse = stripPrivateRetention(stripPrivateOrderMedia(order)) as Order & { viewToken?: string };
       delete orderForResponse.viewToken;
+      const deliveries = order.multiSend ? await listMultiSendDeliveries(order.id) : [];
       return NextResponse.json({
         accessKind: validCheckoutToken ? "checkout" : "admin",
+        originalCheckout: validCheckoutToken && token !== null && req.headers.get("x-checkout-restart") === "1" &&
+          await originalSecondCardCheckout(req, order, token),
         order: {
           ...orderForResponse,
+          canWriteAnotherCard: validCheckoutToken && canWriteAnotherCard({ ...order, purchaseMeasurement: purchaseMeasurement ?? undefined }, deliveries),
           multiSend: undefined,
-          multiSendView: projectMultiSendView(order, order.multiSend ? await listMultiSendDeliveries(order.id) : [], true),
+          multiSendView: projectMultiSendView(order, deliveries, true),
           purchaseMeasurement,
           isRedacted: false,
         },

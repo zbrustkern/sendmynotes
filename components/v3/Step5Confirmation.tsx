@@ -23,9 +23,11 @@ import { AddressData, isInternationalCountry } from "./Step3EnvelopeAddressing";
 import { cancelGoogleAdsPurchaseRetries, hasGoogleAdsCheckoutProof, purchaseConsentAllowed, trackGoogleAdsPurchase } from "@/lib/google-ads";
 import { trackMetaPurchase } from "@/lib/meta-ads";
 import { MultiSendOrderStatus } from "@/components/multi-send/MultiSendOrderStatus";
+import { useAuth } from "@/context/AuthContext";
+import { privateReceiptHeaders } from "@/lib/checkout-promotion-client";
 import { SecondCardInvitation } from "@/components/SecondCardInvitation";
 import { isSensitiveOccasionOrder } from "@/lib/post-purchase/sympathy";
-import type { SecondCardMode } from "@/lib/second-card-restart";
+import { startSecondCard, type RestartMode } from "@/lib/second-card-restart";
 import { CopyPrivateOrderLink } from "@/components/CopyPrivateOrderLink";
 import { isCustomerPurchaseOrder } from "@/lib/customer-purchase-classification";
 import type { MultiSendView } from "@/lib/multi-send/presentation";
@@ -47,7 +49,7 @@ interface Step5ConfirmationProps {
   sender: AddressData;
   customerEmail: string;
   amountInCents: number;
-  onSendAnotherCard: (mode: SecondCardMode) => void;
+  onSendAnotherCard: (mode: RestartMode) => void;
   isAddressDeferred?: boolean;
   isPreviewHold?: boolean;
 }
@@ -72,9 +74,11 @@ export function Step5Confirmation({
   isAddressDeferred = false,
   isPreviewHold = false,
 }: Step5ConfirmationProps) {
+  const { user, loading: authLoading } = useAuth();
+  const actorUid = user?.uid ?? null;
   const [batchOrder, setBatchOrder] = useState<(Order & {multiSendView: MultiSendView}) | null>(null);
   const [privateReadToken, setPrivateReadToken] = useState<string | null>(null);
-  const [eligibleCheckoutId, setEligibleCheckoutId] = useState("");
+  const [restartOrder, setRestartOrder] = useState<{ id: string; token: string; actorUid: string | null; originalCheckout: boolean; domestic: boolean } | null>(null);
   const [magicLinkFallback, setMagicLinkFallback] = useState("");
   const deliveryEstimate = useMemo(() => calculateDeliveryEstimate(), []);
   const isInternational = isInternationalCountry(recipient.country);
@@ -101,19 +105,26 @@ export function Step5Confirmation({
       }
     }
 
+  }, [orderId, viewToken, isPreviewHoldActive]);
+
+  useEffect(() => {
     // Conversion reporting requires the same order-specific proof as the submitted checkout.
     const isReconciling = fulfillmentStatus === "RECONCILING";
     let cancelled = false;
-    if (orderId && viewToken) {
-      void fetch(`/api/orders/${encodeURIComponent(orderId)}`, {
-        headers: { "x-view-token": viewToken },
+    setRestartOrder(null);
+    if (orderId && viewToken && !authLoading) {
+      void privateReceiptHeaders(user, viewToken).then(headers => fetch(`/api/orders/${encodeURIComponent(orderId)}`, {
+        headers,
         cache: "no-store",
-      }).then((response) => response.ok ? response.json() : null)
+      })).then((response) => response.ok ? response.json() : null)
         .then((data) => {
           if (cancelled || !data?.order) return;
           if (typeof data.readToken === "string" && data.readToken) setPrivateReadToken(data.readToken);
           const order = data.order as Order & { multiSendView?: MultiSendView };
-          if (data.accessKind === "checkout" && !isReconciling && !isSensitiveOccasionOrder(order)) setEligibleCheckoutId(orderId);
+          if (order.id === orderId && data.accessKind === "checkout" && data.order.canWriteAnotherCard === true && !isReconciling) {
+            setRestartOrder({ id: orderId, token: viewToken, actorUid, originalCheckout: data.originalCheckout === true,
+              domestic: !isInternationalCountry(order.quote?.countryCode || order.recipientAddress?.country) });
+          }
           if (cardQuantity > 1 && order.multiSendView && !order.multiSendView.redacted) {
             setBatchOrder(order as Order & { multiSendView: MultiSendView });
           }
@@ -141,7 +152,7 @@ export function Step5Confirmation({
       cancelled = true;
       if (orderId) cancelGoogleAdsPurchaseRetries(orderId);
     };
-  }, [orderId, viewToken, fulfillmentStatus, cardQuantity, isPreviewHoldActive]);
+  }, [orderId, viewToken, fulfillmentStatus, cardQuantity, isPreviewHoldActive, user, authLoading]);
 
   // Deferred Address State & Magic Link Helpers
   const isDeferred = Boolean(isAddressDeferred || !recipient.street1?.trim());
@@ -192,12 +203,19 @@ export function Step5Confirmation({
     }
   };
 
+  const restart = restartOrder?.id === orderId && restartOrder.actorUid === actorUid && !authLoading && restartOrder.token === viewToken && fulfillmentStatus !== "RECONCILING" &&
+    !isSensitiveOccasionOrder({ occasion, frontImageUrl: cardUrl }) &&
+    <SecondCardInvitation orderId={orderId}
+      viewToken={restartOrder.originalCheckout && restartOrder.domestic && cardQuantity === 1 ? viewToken : null}
+      onStart={restartOrder.originalCheckout ? onSendAnotherCard : () => startSecondCard(null, "", "ordinary")} />;
+
   if (cardQuantity > 1) return (
     <div className="max-w-4xl mx-auto space-y-5">
       <CopyPrivateOrderLink orderId={orderId} readToken={privateReadToken} />
       {batchOrder
         ? <MultiSendOrderStatus order={batchOrder} view={batchOrder.multiSendView} />
         : <section className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6"><h1 className="font-serif text-3xl">Your order is being confirmed</h1><p className="text-sm text-stone-600">Your {cardQuantity} purchased cards and their individual status are available on the private order page.</p></section>}
+      {restart}
     </div>
   );
 
@@ -233,9 +251,7 @@ export function Step5Confirmation({
         </div>
       </div>
 
-      {eligibleCheckoutId === orderId && viewToken && !isInternational && !isDeferred && !isPreviewHoldActive &&
-        fulfillmentStatus !== "RECONCILING" && !isSensitiveOccasionOrder({ occasion, frontImageUrl: cardUrl }) &&
-        <SecondCardInvitation key={orderId} orderId={orderId} viewToken={viewToken} onStart={onSendAnotherCard} />}
+      {restart}
 
       <CopyPrivateOrderLink orderId={orderId} readToken={privateReadToken} />
 

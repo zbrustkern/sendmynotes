@@ -14,6 +14,7 @@ import {
 import type { UploadSelection } from "@/lib/upload/contracts";
 
 export type DraftAction =
+  | { type: "SET_SECOND_CARD_PREFERENCE"; payload: DraftState["secondCardPreference"] }
   | { type: "SET_ADDRESS_DEFERRED"; payload: boolean }
   | {
       type: "SELECT_DESIGN";
@@ -88,6 +89,7 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
   const now = Date.now();
 
   switch (action.type) {
+    case "SET_SECOND_CARD_PREFERENCE": return { ...state, secondCardPreference: action.payload, updatedAt: now };
     case "SET_ADDRESS_DEFERRED": return { ...state, addressDeferred: action.payload, updatedAt: now };
     case "CLEAR_ACCOUNT_IMAGE": return { ...state, accountImage: null, accountOwnerUid: null,
       selectedDesign: state.selectedDesign?.source === 'account' ? null : state.selectedDesign,

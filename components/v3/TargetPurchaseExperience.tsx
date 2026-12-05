@@ -1,6 +1,6 @@
 "use client";
 
-import { clearSecondCardIntent, startSecondCard, type SecondCardMode } from "@/lib/second-card-restart";
+import { clearSecondCardIntent, startSecondCard, type RestartMode } from "@/lib/second-card-restart";
 import { checkoutOrderPath } from "../../lib/order-tracking-links";
 import { checkoutDraftKey } from "../../lib/checkout-draft-client";
 import React, { useState, useEffect, useMemo } from "react";
@@ -358,9 +358,10 @@ export function TargetPurchaseExperience(props?: TargetPurchaseExperienceProps) 
           ? overrideDiscountCode
           : appliedDiscount?.code;
 
+      const token = user ? await user.getIdToken() : null;
       const res = await fetch("/api/checkout/create-intent", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({
           checkoutDraftKey: checkoutDraftKey("target"),
           occasion,
@@ -453,9 +454,10 @@ export function TargetPurchaseExperience(props?: TargetPurchaseExperienceProps) 
     if (discountRequestInFlight.current || checkoutRequestInFlight.current) return { success: false, error: "Checkout is updating. Please try again." };
     discountRequestInFlight.current = true;
     try {
+      const token = user ? await user.getIdToken() : null;
       const res = await fetch("/api/discount/validate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({ code }),
       });
       const data = await res.json();
@@ -504,7 +506,7 @@ export function TargetPurchaseExperience(props?: TargetPurchaseExperienceProps) 
     goToStep(5);
   };
 
-  const handleSendAnotherCard = (mode: SecondCardMode) => startSecondCard({
+  const handleSendAnotherCard = (mode: RestartMode) => startSecondCard({
     name: sender.fullName, addressLine1: sender.street1, addressLine2: sender.street2,
     city: sender.city, state: sender.state, zip: sender.zip, country: sender.country,
   }, customerEmail, mode);

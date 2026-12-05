@@ -34,6 +34,10 @@ async function retirePriorCheckout(req: NextRequest, proof: unknown, userId: str
       typeof proof.orderId !== "string" || !/^order_[a-f0-9]{32}$/.test(proof.orderId) || typeof proof.viewToken !== "string") return;
   const order = await getOrderById(proof.orderId);
   if (!order || order.isComp || !constantTimeStringEqual(proof.viewToken, order.viewToken) || (order.userId && order.userId !== userId) || order.status === "FAILED") return;
+  if (userId && !order.userId && order.secondCardSourceOrderId) {
+    const session = await readSecondCardSession(req);
+    if (session?.sourceOrderId !== order.secondCardSourceOrderId) return;
+  }
   if (!order.multiSend) {
     await retireCheckoutOrder(order, "removed");
     return;

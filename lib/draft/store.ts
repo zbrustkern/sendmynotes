@@ -121,6 +121,9 @@ export function sanitizeDraftState(raw: unknown): DraftState | null {
     }
   }
 
+  if (record.secondCardPreference !== "offer" && record.secondCardPreference !== "baseline" &&
+      record.secondCardPreference !== "regular" && record.secondCardPreference !== "ordinary") delete sanitized.secondCardPreference;
+
   // Ensure note is well-formed
   sanitized.entryContext = typeof record.entryContext === "string" &&
     /^(general|preset:[a-z0-9-]{1,120})$/.test(record.entryContext)

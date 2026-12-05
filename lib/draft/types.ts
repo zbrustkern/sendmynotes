@@ -139,6 +139,8 @@ export interface DraftOptionalPreferences {
  * Complete draft state object.
  */
 export interface DraftState {
+  /** Last verified pilot mode or the sender’s explicit per-draft price choice. */
+  secondCardPreference?: "offer" | "baseline" | "regular" | "ordinary";
   /** Entry destination that owns this draft, independent of cover changes. */
   entryContext?: string;
   addressDeferred?: boolean;
@@ -185,6 +187,7 @@ export interface DraftState {
  */
 export const ALLOWED_DRAFT_ROOT_KEYS: readonly (keyof DraftState)[] = [
   "entryContext",
+  "secondCardPreference",
   "addressDeferred",
   "schemaVersion",
   "createdAt",

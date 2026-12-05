@@ -211,7 +211,7 @@ export const STUDIO_OCCASION_PILLS = [
 
 interface Step2NoteCompositionProps {
   isMultiSend?: boolean;
-  amountInCents?: number;
+  amountInCents?: number | null;
   discountApplied?: boolean;
   salutation: string;
   onChangeSalutation: (val: string) => void;
@@ -718,7 +718,7 @@ export function Step2NoteComposition({
                 onClick={handleProceedToAddress}
                 className="w-full py-3.5 px-6 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-bold rounded-xl text-base transition shadow-sm flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span>Continue to Recipient Address — ${(amountInCents / 100).toFixed(2)} All-In</span>
+                <span>Continue to Recipient Address{amountInCents !== null && ` — $${(amountInCents / 100).toFixed(2)} All-In`}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <p className="text-[11px] text-stone-500 text-center leading-relaxed mt-2">
@@ -744,7 +744,7 @@ export function Step2NoteComposition({
               onClick={handleProceedToAddress}
               className="w-full py-3 px-4 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-bold rounded-xl text-sm transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <span>Continue to Address (${(amountInCents / 100).toFixed(2)} All-In)</span>
+              <span>Continue to Address{amountInCents !== null && ` ($${(amountInCents / 100).toFixed(2)} All-In)`}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

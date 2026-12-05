@@ -24,9 +24,9 @@ import { isCustomerPurchaseOrder } from "@/lib/customer-purchase-classification"
 import { useAuth } from "@/context/AuthContext";
 import { AuthModal } from "@/components/AuthModal";
 import { deferredAddressPath } from "@/lib/order-tracking-links";
+import { privateReceiptHeaders } from "@/lib/checkout-promotion-client";
 import { SecondCardInvitation } from "@/components/SecondCardInvitation";
 import { startSecondCard } from "@/lib/second-card-restart";
-import { isSensitiveOccasionOrder } from "@/lib/post-purchase/sympathy";
 import { effectiveOrderEmail } from "@/lib/checkout-contact-policy";
 import { CopyPrivateOrderLink } from "@/components/CopyPrivateOrderLink";
 import { cancelGoogleAdsPurchaseRetries, hasGoogleAdsCheckoutProof, trackGoogleAdsPurchase } from "@/lib/google-ads";
@@ -35,7 +35,7 @@ import { prepareCheckoutPurchaseTags } from "@/lib/checkout-purchase-tags";
 
 type TrackerOrder =
   | (Pick<Order, "id" | "status"> & { isRedacted: true; multiSendView?: MultiSendView })
-  | (Order & { isRedacted: false; multiSendView?: MultiSendView; totalCents?: number; destinationCountryCode?: string });
+  | (Order & { isRedacted: false; canWriteAnotherCard: boolean; multiSendView?: MultiSendView; totalCents?: number; destinationCountryCode?: string });
 
 interface TrackerLocation {
   readToken: string | null;
@@ -128,7 +128,8 @@ function safePublicStatus(status: string): { label: string; detail: string } {
 }
 
 export function OrderTracker({ orderId }: { orderId: string }) {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  const actorUid = user?.uid ?? null;
   const trackerLocation = useRef<TrackerLocation | null>(null);
   const confirmationStarted = useRef(false);
   const purchaseReported = useRef(false);
@@ -137,11 +138,12 @@ export function OrderTracker({ orderId }: { orderId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [privateReadToken, setPrivateReadToken] = useState<string | null>(null);
-  const [activePaidCheckoutToken, setActivePaidCheckoutToken] = useState<string | null>(null);
+  const [privateRestart, setPrivateRestart] = useState<{ token: string; uid: string | null; id: string } | null>(null);
+  const activePaidCheckoutToken = !authLoading && privateRestart?.uid === actorUid && privateRestart.id === orderId ? privateRestart.token : null;
   const [deferredCheckoutToken, setDeferredCheckoutToken] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!orderId) return;
+    if (!orderId || authLoading) return;
     const controller = new AbortController();
     const { signal } = controller;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -157,7 +159,8 @@ export function OrderTracker({ orderId }: { orderId: string }) {
       const apiPath = `/api/orders/${encodeURIComponent(orderId)}`;
 
       const getOrder = async (headers: Record<string, string> = {}) => {
-        const response = await fetch(apiPath, { headers, cache: "no-store", signal });
+        const receiptHeaders = headers["x-view-token"] ? await privateReceiptHeaders(user, headers["x-view-token"]) : headers;
+        const response = await fetch(apiPath, { headers: receiptHeaders, cache: "no-store", signal });
         if (!response.ok) throw new Error("Order not found or still processing.");
         return response.json();
       };
@@ -220,9 +223,7 @@ export function OrderTracker({ orderId }: { orderId: string }) {
                 if (confirmRes.ok) {
                   const confirmed = await confirmRes.json();
                   if (confirmed.success && confirmed.status) {
-                    data.order.status = confirmed.status;
-                    data.order.handwryttenOrderId = confirmed.handwryttenOrderId;
-                    data.order.purchaseMeasurement = confirmed.purchaseMeasurement;
+                    data = await getOrder({ "x-view-token": authorizedCheckout });
                   }
                 }
               } catch { /* A later poll can observe authoritative payment processing. */ }
@@ -232,8 +233,8 @@ export function OrderTracker({ orderId }: { orderId: string }) {
             }
           }
           if (signal.aborted) return;
-          setActivePaidCheckoutToken(activeCheckout && authorizedCheckout && data.order.status !== "PENDING_PAYMENT"
-            ? authorizedCheckout : null);
+          setPrivateRestart(authorizedCheckout && data.originalCheckout === true && data.order.status !== "PENDING_PAYMENT"
+            ? { token: authorizedCheckout, uid: actorUid, id: orderId } : null);
           setError(null);
           setOrder(data.order);
           setLoading(false);
@@ -267,7 +268,7 @@ export function OrderTracker({ orderId }: { orderId: string }) {
       if (pollTimer) clearTimeout(pollTimer);
       cancelGoogleAdsPurchaseRetries(orderId);
     };
-  }, [orderId]);
+  }, [orderId, user, authLoading]);
 
   if (loading) {
     return (
@@ -325,16 +326,28 @@ export function OrderTracker({ orderId }: { orderId: string }) {
     );
   }
 
+  const destinationCountry = order.destinationCountryCode || order.quote?.countryCode || order.recipientAddress?.country;
+  const isInternational = Boolean(destinationCountry && !["US", "USA", "UNITED STATES"].includes(destinationCountry.toUpperCase()));
+  const restart = order.canWriteAnotherCard && <SecondCardInvitation orderId={orderId}
+    viewToken={!isInternational && !order.multiSendView ? activePaidCheckoutToken : null}
+    onStart={(mode) => {
+      const sender = activePaidCheckoutToken ? order.returnAddress : null;
+      startSecondCard(sender ? {
+        name: [sender.firstName, sender.lastName].filter(Boolean).join(" "),
+        addressLine1: sender.street1, addressLine2: sender.street2, city: sender.city,
+        state: sender.state, zip: sender.zip, country: sender.country,
+      } : null, activePaidCheckoutToken ? effectiveOrderEmail(order) : "", mode);
+    }} />;
+
   if (order.multiSendView) return (
     <>
       <div className="mx-auto max-w-4xl px-4 pt-5"><CopyPrivateOrderLink orderId={orderId} readToken={privateReadToken} /></div>
       <MultiSendOrderStatus order={order} view={order.multiSendView} />
+      {restart && <div className="mx-auto max-w-4xl px-4 py-5">{restart}</div>}
     </>
   );
 
   const orderTotalCents = order.totalCents ?? order.quote?.totalCents ?? order.finalAmountInCents ?? order.amountInCents ?? 900;
-  const destinationCountry = order.destinationCountryCode || order.quote?.countryCode || order.recipientAddress?.country;
-  const isInternational = Boolean(destinationCountry && !["US", "USA", "United States"].includes(destinationCountry));
   const isPreviewHold = isInternational && Boolean(order.isInternationalPreview || order.fulfillmentStatus === "INTERNATIONAL_PREVIEW_HOLD");
   const isMailed = !isPreviewHold && order.status === "MAILED";
   const isInking = !isPreviewHold && order.status === "PROCESSING_HANDWRYTTEN";
@@ -501,16 +514,7 @@ export function OrderTracker({ orderId }: { orderId: string }) {
           </div>
         </div>
 
-        {activePaidCheckoutToken && !paymentPending && !paymentVerificationFailed && !isInternational &&
-          !order.addressDeferred && !order.address_deferred && Boolean(order.recipientAddress?.street1) &&
-          order.status !== "AWAITING_RECIPIENT_ADDRESS" && !isSensitiveOccasionOrder(order) && order.returnAddress &&
-          <SecondCardInvitation key={orderId} orderId={orderId} viewToken={activePaidCheckoutToken}
-            onStart={(mode) => startSecondCard({
-              name: [order.returnAddress.firstName, order.returnAddress.lastName].filter(Boolean).join(" "),
-              addressLine1: order.returnAddress.street1, addressLine2: order.returnAddress.street2,
-              city: order.returnAddress.city, state: order.returnAddress.state, zip: order.returnAddress.zip,
-              country: order.returnAddress.country,
-            }, effectiveOrderEmail(order), mode)} />}
+        {restart}
         <CopyPrivateOrderLink orderId={orderId} readToken={privateReadToken} compact />
         {/* ACCOUNT CLAIM BANNER IF GUEST */}
         {!user && (

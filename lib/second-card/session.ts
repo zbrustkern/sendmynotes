@@ -140,12 +140,22 @@ async function currentActorMatches(req: NextRequest, order: SourceOrder) {
   } catch { return false; }
 }
 
+function matchesCheckoutCookie(req: NextRequest, orderId: string, viewToken: string): boolean {
+  const proof = mac("checkout:" + orderId + ":" + viewToken);
+  return !!proof && constantTimeStringEqual(req.cookies.get(CHECKOUT_COOKIE)?.value, proof);
+}
+
+/** A shareable receipt or tracker token alone cannot authorize private restart details. */
+export async function originalSecondCardCheckout(req: NextRequest, order: SourceOrder, viewToken: string): Promise<boolean> {
+  if (!validOrderId(order.id) || !viewToken || !constantTimeStringEqual(order.viewToken, viewToken)) return false;
+  return matchesCheckoutCookie(req, order.id, viewToken) && await currentActorMatches(req, order);
+}
+
 export async function issueSecondCardSession(req: NextRequest, orderId: unknown, viewToken: unknown): Promise<SecondCardSession | "settling" | null> {
   if (!validOrderId(orderId) || typeof viewToken !== "string" || !/^tok_[a-f0-9]{32}$/.test(viewToken) ||
     req.headers.get("sec-gpc") === "1") return null;
-  const proof = mac("checkout:" + orderId + ":" + viewToken);
   const scope = scopeForRuntime();
-  if (!scope || !proof || !constantTimeStringEqual(req.cookies.get(CHECKOUT_COOKIE)?.value, proof)) return null;
+  if (!scope || !matchesCheckoutCookie(req, orderId, viewToken)) return null;
   const discountEnabled = await readSecondCardDiscountEnabled();
   return firestoreDb.runTransaction(async tx => {
     const now = Date.now();

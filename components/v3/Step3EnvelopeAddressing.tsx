@@ -110,7 +110,7 @@ interface Step3EnvelopeAddressingProps {
   onSaveInternational?: (address: AddressData) => void;
   savedInternationalRecipient?: AddressData | null;
   onUseUSAddress?: () => void;
-  displayTotalCents?: number;
+  displayTotalCents?: number | null;
 }
 
 interface LiveEnvelopeCardProps {
@@ -206,8 +206,8 @@ export function Step3EnvelopeAddressing({
   const countries = (mailingOptions?.destinations || [])
     .filter((item) => item.available || mailingOptions?.previewAvailable)
     .sort((a, b) => a.countryName.localeCompare(b.countryName));
-  const internationalTotalCents = isInternational ? displayTotalCents : displayTotalCents + 500;
-  const internationalTotalLabel = `$${(internationalTotalCents / 100).toFixed(2)}`;
+  const internationalTotalCents = displayTotalCents === null ? null : isInternational ? displayTotalCents : displayTotalCents + 500;
+  const internationalTotalLabel = internationalTotalCents === null ? null : `$${(internationalTotalCents / 100).toFixed(2)}`;
 
   useEffect(() => {
     if (!isInternationalEditorOpen) return;
@@ -724,7 +724,7 @@ export function Step3EnvelopeAddressing({
           <section ref={internationalDialogRef} role="dialog" aria-modal="true" aria-labelledby="international-address-title" className="w-full sm:max-w-xl max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-white p-5 sm:p-6 shadow-xl space-y-4">
             <div>
               <h2 id="international-address-title" className="font-serif text-xl font-bold text-stone-900">Send internationally</h2>
-              <p className="mt-1 text-sm text-stone-600">{internationalTotalLabel} total, including international mailing. Your US return address stays on the envelope.</p>
+              <p className="mt-1 text-sm text-stone-600">{internationalTotalLabel ? `${internationalTotalLabel} total, including international mailing.` : "International mailing is included in the price shown at review."} Your US return address stays on the envelope.</p>
               {mailingOptions?.previewAvailable && !mailingOptions.enabled && (
                 <p className="mt-2 text-xs text-amber-800">Staging preview only. You can save this address to review the flow; checkout remains unavailable.</p>
               )}
@@ -842,7 +842,7 @@ export function Step3EnvelopeAddressing({
               return (
                 <div className="flex justify-end gap-2 pt-2">
                   <button type="button" disabled={isBusy} onClick={() => setIsInternationalEditorOpen(false)} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-stone-700 border border-stone-300 disabled:opacity-50">Cancel</button>
-                  <button type="button" onClick={saveInternationalAddress} disabled={isSaveDisabled} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-white bg-emerald-800 disabled:opacity-40">Save address · {internationalTotalLabel} total</button>
+                  <button type="button" onClick={saveInternationalAddress} disabled={isSaveDisabled} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-white bg-emerald-800 disabled:opacity-40">Save address{internationalTotalLabel && ` · ${internationalTotalLabel} total`}</button>
                 </div>
               );
             })()}
@@ -864,7 +864,7 @@ export function Step3EnvelopeAddressing({
               onClick={handleProceed}
               className="px-6 py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-xl text-sm transition shadow-sm flex items-center gap-2 cursor-pointer"
             >
-              <span>Review &amp; pay (${(displayTotalCents / 100).toFixed(2)}) →</span>
+              <span>Review &amp; pay{displayTotalCents !== null && ` ($${(displayTotalCents / 100).toFixed(2)})`} →</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -879,7 +879,7 @@ export function Step3EnvelopeAddressing({
             onClick={handleProceed}
             className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-xl text-xs transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <span>Review &amp; pay (${(displayTotalCents / 100).toFixed(2)}) →</span>
+            <span>Review &amp; pay{displayTotalCents !== null && ` ($${(displayTotalCents / 100).toFixed(2)})`} →</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

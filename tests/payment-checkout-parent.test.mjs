@@ -230,6 +230,7 @@ async function reset({ kind = "entry", initialStep, draft, search = "" } = {}) {
         }
         return Response.json({ data: collection.get(id) }, { status: 201 });
       }
+      if (url === "/api/second-card/session") return Response.json({ eligible: false });
       if (url === "/api/discount/validate") {
         const discountCents = body.code === "HALF" ? 450 : body.code === "FREE" ? 900 : 0;
         return window.__validateResponse ? window.__validateResponse(body) : Response.json({

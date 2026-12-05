@@ -121,7 +121,7 @@ async function main() {
   assert.equal(scopedBody.accessKind, "read");
   assert.equal(scopedBody.readToken, sameReadToken);
   assert.deepEqual(Object.keys(scopedBody.order).sort(), [
-    "addressDeferred", "amountInCents", "contactEmailChoice", "createdAt", "customerEmail",
+    "addressDeferred", "amountInCents", "canWriteAnotherCard", "contactEmailChoice", "createdAt", "customerEmail",
     "destinationCountryCode", "finalAmountInCents", "fontStyleId", "fulfillmentStatus", "frontImageUrl",
     "handwrittenNote", "handwryttenOrderId", "handwryttenTrackingNumber",
     "handwryttenTrackingUrl", "id", "isInternationalPreview", "isRedacted", "occasion", "origin",

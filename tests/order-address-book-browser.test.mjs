@@ -11,7 +11,7 @@ const mocks = {
   './Step3EnvelopeAddressing': 'export const isInternationalCountry = () => false;',
   '@/components/CardPreview': 'export const CardPreview = () => null;',
   '@/components/AuthModal': 'export const AuthModal = () => null;',
-  '@/context/AuthContext': `export const useAuth = () => ({ user: window.viewer || null });`,
+  '@/context/AuthContext': `export const useAuth = () => ({ user: window.viewer || null, loading: window.authLoading || false });`,
   '@/components/multi-send/MultiSendOrderStatus': `import { createElement } from 'react'; export const MultiSendOrderStatus = () => createElement('div', null, 'Multi-send order status');`,
   'canvas-confetti': `export default () => {};`,
   '@/lib/google-ads': `export const hasGoogleAdsCheckoutProof = () => Boolean(window.__checkoutProof);
@@ -54,14 +54,15 @@ const confirmationBundle = await bundle(`import React from 'react'; import { cre
     occasion: 'Thank you', salutation: '', bodyNote: 'Hello', signOff: '', fontClass: '',
     recipient: { fullName: 'Sample Recipient', firstName: 'Sample', lastName: 'Recipient', street1: '1 Example Lane', city: 'Example City', state: 'IL', zip: '00000', country: 'US' },
     sender: { fullName: 'Sample Sender', firstName: 'Sample', lastName: 'Sender', street1: '2 Example Street', city: 'Example City', state: 'IL', zip: '00000', country: 'US' },
-    customerEmail: '', amountInCents: 900, onSendAnotherCard: () => {},
+    customerEmail: '', amountInCents: 900, onSendAnotherCard: (mode) => {window.restartMode = mode;},
   })); window.renderConfirmation();`);
 
 const address = { firstName: 'Sample', lastName: 'Recipient', street1: '1 Example Lane', city: 'Example City', state: 'IL', zip: '00000', country: 'US' };
 const measurement = { version: 1, transactionId: 'fixture', amountInCents: 900, currency: 'USD', verifiedAt: Date.now(), eligible: true, reason: 'eligible', refundStatus: 'unknown', itemCount: 1 };
 const privateOrder = (status = 'MAILED', multiSend = false) => ({
   id: 'fixture', origin: 'CUSTOMER_CHECKOUT', status, isRedacted: false,
-  recipientAddress: address, returnAddress: { ...address, firstName: 'Sample Sender' },
+  canWriteAnotherCard: scenario.safeRestart ?? ['MAILED', 'PAYMENT_RECEIVED'].includes(status),
+  recipientAddress: { ...address, country: scenario.country || 'US' }, returnAddress: { ...address, firstName: 'Sample Sender' },
   customerEmail: '', contactEmailChoice: 'omitted', frontImageUrl: '/front.png', handwrittenNote: 'Synthetic private message',
   printedMessage: '', amountInCents: 900, fulfillmentStatus: status, purchaseMeasurement: measurement,
   ...(status === 'PENDING_PAYMENT' ? { stripePaymentId: 'pi-fixture' } : {}),
@@ -85,9 +86,12 @@ async function installApiRoutes(page, { pathBundle = trackerBundle, isReturnRout
     if (path === '/return.js') return route.fulfill({ contentType: 'text/javascript', body: returnBundle.outputFiles[0].text });
     if (path === '/confirmation.js') return route.fulfill({ contentType: 'text/javascript', body: confirmationBundle.outputFiles[0].text });
     if (path === '/confirmation') return route.fulfill({ contentType: 'text/html', body: htmlFor('confirmation') });
+    if (path === '/new') return route.fulfill({ contentType: 'text/html', body: '<p>Fresh builder</p>' });
     if (path === '/api/second-card/session') {
       assert.deepEqual(request.postDataJSON(), { orderId: 'fixture', viewToken: 'checkout-fixture' });
-      return route.fulfill({ json: { eligible: Boolean(scenario.pilot), mode: 'offer', expiresAt: Date.now() + 7_200_000 } });
+      if (scenario.hold) await scenario.hold;
+      const result = scenario.sessionResults?.shift() || { eligible: Boolean(scenario.pilot), mode: 'offer', expiresAt: Date.now() + 7_200_000 };
+      return route.fulfill({ json: result });
     }
     if (path === '/api/second-card/event') return route.fulfill({ json: { ok: true } });
     if (path === '/api/orders/fixture') {
@@ -99,7 +103,7 @@ async function installApiRoutes(page, { pathBundle = trackerBundle, isReturnRout
       }
       if (headers['x-view-token']) {
         if (headers['x-view-token'] !== 'checkout-fixture' && headers['x-view-token'] !== 'legacy-view-fixture') return route.fulfill({ json: { order: { id: 'fixture', status: 'MAILED', isRedacted: true } } });
-        return route.fulfill({ json: { accessKind: 'checkout', readToken: 'read-fixture', order: privateOrder(scenario.status || 'MAILED', scenario.multiSend) } });
+        return route.fulfill({ json: { accessKind: 'checkout', originalCheckout: Boolean(scenario.proof && !scenario.tokenFailure && headers['x-view-token'] === 'checkout-fixture' && headers['x-checkout-restart'] === '1'), readToken: 'read-fixture', order: privateOrder(scenario.status || 'MAILED', scenario.multiSend) } });
       }
       if (headers['x-order-read-token']) {
         if (headers['x-order-read-token'] !== 'read-fixture') return route.fulfill({ status: 403, json: { error: 'unavailable' } });
@@ -113,6 +117,7 @@ async function installApiRoutes(page, { pathBundle = trackerBundle, isReturnRout
       const body = request.postDataJSON();
       assert.equal(body.orderId, 'fixture');
       if (body.paymentIntentId !== 'pi-fixture') assert.equal(body.paymentIntentId, undefined);
+      scenario.status = 'PAYMENT_RECEIVED';
       return route.fulfill({ json: { success: true, status: 'PAYMENT_RECEIVED', purchaseMeasurement: measurement } });
     }
     if (path === '/api/orders/fixture/access') {
@@ -132,8 +137,10 @@ async function newSyntheticPage(context, opts = {}) {
     public: false, status: 'MAILED', multiSend: false, invalidTicket: false,
     ...opts,
   };
-  await page.addInitScript(({ proof, token, clipboardFails, storageDenied, viewer }) => {
-    window.viewer = viewer || null;
+  await page.addInitScript(({ proof, token, clipboardFails, storageDenied, viewer, authLoading, tokenFailure, gpc }) => {
+    window.authLoading = authLoading;
+    window.viewer = viewer ? { ...viewer, async getIdToken() { if (tokenFailure) throw new Error('auth unavailable'); return 'fixture-id-token'; } } : null;
+    if (gpc) Object.defineProperty(navigator, 'globalPrivacyControl', {value: true});
     window.__checkoutProof = Boolean(proof);
     window.__events = [];
     window.__tagPreparations = 0;
@@ -149,7 +156,7 @@ async function newSyntheticPage(context, opts = {}) {
     if (storageDenied) Object.defineProperty(window, 'sessionStorage', { configurable: true, value: {
       getItem() { throw new Error('storage denied'); }, setItem() { throw new Error('storage denied'); }, removeItem() { throw new Error('storage denied'); },
     } });
-  }, { proof: Boolean(opts.proof), token: opts.token, clipboardFails: Boolean(opts.clipboardFails), storageDenied: Boolean(opts.storageDenied), viewer: opts.viewer || null });
+  }, { proof: Boolean(opts.proof), token: opts.token, clipboardFails: Boolean(opts.clipboardFails), storageDenied: Boolean(opts.storageDenied), viewer: opts.viewer || null, authLoading: opts.authLoading, tokenFailure: opts.tokenFailure, gpc: opts.gpc });
   await installApiRoutes(page, opts);
   await page.clock.install();
   return page;
@@ -321,12 +328,133 @@ try {
     assert.equal(scenario.confirmCalls, 0, 'confirmation views do not reconcile payment');
     const invitation = page.getByRole('button', { name: 'Write another card' });
     await invitation.waitFor();
-    assert.equal(await page.getByText(/Send another card for \$7/).count(), 1);
+    await page.getByText(/Send another card for \$7/).waitFor();
     await invitation.click();
     await page.waitForFunction(() => true);
     await Promise.all([page.waitForTimeout(20), page.clock.runFor(50)]);
     assert.equal(scenario.writes.filter(write => write.path === '/api/second-card/session').length, 1);
     assert.equal(scenario.writes.filter(write => write.path === '/api/second-card/event').length, 2);
+    await context.close();
+  }
+
+  // Shared private and legacy checkout links can navigate, but never carry receipt data or enroll.
+  for (const fragment of ['#read=read-fixture', '?token=legacy-view-fixture']) {
+    const context = await browser.newContext();
+    const page = await newSyntheticPage(context, { proof: true, token: 'checkout-fixture' });
+    await page.goto('http://localhost/order/fixture' + fragment);
+    const button = page.getByRole('button', { name: 'Write another card' });
+    await button.click();
+    await page.waitForURL('**/new?step=card');
+    const draft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('sendmynotes_draft_v1')));
+    assert.equal(draft.sender, null);
+    assert.equal(draft.recipient, null);
+    assert.deepEqual(draft.checkoutContact, { email: '', choice: 'untouched' });
+    assert.equal(draft.secondCardPreference, 'ordinary');
+    assert.deepEqual(scenario.writes, []);
+    await context.close();
+  }
+
+  // The actual return-page redirect preserves private checkout proof and an international sender can start again.
+  {
+    const context = await browser.newContext();
+    const page = await newSyntheticPage(context, { isReturnRoute: true, proof: true, token: 'checkout-fixture', country: 'CA' });
+    await page.goto('http://localhost/order/fixture/return#return=return-fixture');
+    await page.getByRole('button', { name: 'Write another card' }).click();
+    await page.waitForURL('**/new?step=card');
+    const draft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('sendmynotes_draft_v1')));
+    assert.ok(draft.sender.name.includes('Sample Sender'));
+    assert.equal(draft.recipient, null);
+    assert.equal(draft.secondCardPreference, 'ordinary');
+    assert.deepEqual(scenario.writes, []);
+    await context.close();
+  }
+
+  for (const denied of [{ gpc: true }, { viewer: { uid: 'buyer' }, tokenFailure: true }]) {
+    const context = await browser.newContext();
+    const page = await newSyntheticPage(context, { ...denied, proof: true });
+    await page.goto('http://localhost/confirmation');
+    await page.getByRole('button', { name: 'Write another card' }).click();
+    if (denied.tokenFailure) {
+      await page.waitForURL('**/new?step=card');
+      const draft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('sendmynotes_draft_v1')));
+      assert.equal(draft.sender, null);
+      assert.equal(draft.secondCardPreference, 'ordinary');
+    } else {
+      await page.waitForFunction(() => window.restartMode === 'ordinary');
+    }
+    assert.deepEqual(scenario.writes, []);
+    await context.close();
+  }
+
+  // A fast click waits for Firebase's initial actor and the same issuance request; signing in never posts anonymously.
+  {
+    let release;
+    const hold = new Promise(resolve => { release = resolve; });
+    const context = await browser.newContext();
+    const page = await newSyntheticPage(context, { hold, proof: true, authLoading: true, pilot: true });
+    await page.goto('http://localhost/confirmation');
+    assert.equal(await page.getByRole('button', { name: 'Write another card' }).count(), 0);
+    assert.deepEqual(scenario.writes, []);
+    const request = page.waitForRequest('**/api/second-card/session');
+    await page.evaluate(() => {
+      window.authLoading = false;
+      window.viewer = { uid: 'buyer', getIdToken: async () => 'fixture-id-token' };
+      window.renderConfirmation();
+    });
+    assert.equal((await request).headers().authorization, 'Bearer fixture-id-token');
+    await page.getByRole('button', { name: 'Write another card' }).click();
+    assert.equal(await page.evaluate(() => window.restartMode), undefined);
+    release();
+    await page.waitForFunction(() => window.restartMode === 'offer');
+    await context.close();
+  }
+
+  // When the POST stalls, the click has a one-second ceiling and a late result cannot add attribution.
+  {
+    let release;
+    const hold = new Promise(resolve => { release = resolve; });
+    const context = await browser.newContext();
+    const page = await newSyntheticPage(context, { hold, proof: true, pilot: true });
+    await page.goto('http://localhost/confirmation');
+    await page.getByRole('button', { name: 'Write another card' }).click();
+    await page.clock.runFor(1001);
+    assert.equal(await page.evaluate(() => window.restartMode), 'ordinary');
+    release();
+    await page.clock.runFor(3000);
+    assert.equal(scenario.writes.filter(w => w.path.endsWith('/event')).length, 0);
+    await context.close();
+  }
+
+  // Retry only after an explicit settling decision, then stop on the first terminal decision.
+  for (const responses of [
+    [{ eligible: false }],
+    [{ eligible: false, retryable: true }, { eligible: false, retryable: false }],
+  ]) {
+    const context = await browser.newContext();
+    const expected = responses.length;
+    const page = await newSyntheticPage(context, { proof: true, sessionResults: responses });
+    const first = page.waitForResponse('**/api/second-card/session');
+    await page.goto('http://localhost/confirmation');
+    await (await first).finished();
+    await page.getByRole('button', { name: 'Write another card' }).waitFor();
+    if (expected === 2) {
+      const retry = page.waitForRequest('**/api/second-card/session');
+      for (let tick = 0; tick < 4; tick++) await page.clock.runFor(1250);
+      await retry;
+    }
+    await page.clock.runFor(25000);
+    assert.equal(scenario.writes.filter(w => w.path.endsWith('/session')).length, expected);
+    await context.close();
+  }
+
+  // An unresolved order never mounts the restart UI on either confirmation surface.
+  for (const path of ['/confirmation', '/order/fixture#read=read-fixture']) {
+    const context = await browser.newContext();
+    const page = await newSyntheticPage(context, { proof: true, safeRestart: false });
+    await page.goto('http://localhost' + path);
+    await page.getByRole('button', { name: 'Copy private order link' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Write another card' }).count(), 0);
+    assert.deepEqual(scenario.writes, []);
     await context.close();
   }
 
