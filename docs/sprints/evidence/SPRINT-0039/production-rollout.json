@@ -1,0 +1,25 @@
+{
+  "project": "sendmynotes-2a417",
+  "backend": "sendmynotes",
+  "observedAt": "2026-12-05T19:38:24.144Z",
+  "rows": [
+    {
+      "buildId": "build-2026-12-05-001",
+      "state": "READY",
+      "sha": "313361b43f0079b58b2ffb1e5886d869c41e03b4"
+    }
+  ],
+  "runtime": {
+    "traffic": [
+      {
+        "revision": "sendmynotes-build-2026-12-05-001",
+        "percent": 100
+      }
+    ],
+    "latestReady": "sendmynotes-build-2026-12-05-001"
+  },
+  "migration": "active",
+  "cutoverSet": true,
+  "multiSend": false,
+  "offerOverride": null
+}

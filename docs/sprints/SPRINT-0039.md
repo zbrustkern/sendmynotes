@@ -39,10 +39,12 @@
 
 ## Acceptance
 
-- [ ] Both modes present one invitation in the confirmation flow. Sympathy and incomplete address cases keep their service action.
-- [ ] A fresh card keeps the sender’s address and email and starts with a new note, recipient and artwork. Another browser with the receipt cannot inherit these details.
-- [ ] The next eligible single domestic checkout quotes $7; an eligible domestic multi-send retains $2 off its total. Conflicts, expiry, retry and concurrent checkout cannot discount a second order or charge a higher unaccepted amount.
-- [ ] Admin changes affect future sessions. Exposure/click retries count once, and only a trusted payment counts as a second sale. Test fixtures are identifiable as staging.
-- [ ] The staging branch, hosted revision, checks and any remaining verification limits are recorded in the release evidence.
+- [x] Both modes present one invitation in the confirmation flow. Sympathy and incomplete address cases keep their service action.
+- [x] A fresh card keeps the sender’s address and email and starts with a new note, recipient and artwork. Another browser with the receipt cannot inherit these details.
+- [x] The next eligible single domestic checkout quotes $7; an eligible domestic multi-send retains $2 off its total. Conflicts, expiry, retry and concurrent checkout cannot discount a second order or charge a higher unaccepted amount.
+- [x] Admin changes affect future sessions. Exposure/click retries count once, and only a trusted payment counts as a second sale. Test fixtures are identifiable as staging.
+- [x] The staging branch, hosted revision, checks and any remaining verification limits are recorded in the release evidence.
+
+Hosted and automated results are recorded in the [release verification](evidence/SPRINT-0039/REVIEW.md).
 
 Design reference: [review mockup](../proposals/2026-12-05-second-card/mockup.html). [Canonical project brief](../CANONICAL_PROJECT_BRIEF.md) · [Canonical product specifications](../CANONICAL_PRODUCT_SPECS.md).

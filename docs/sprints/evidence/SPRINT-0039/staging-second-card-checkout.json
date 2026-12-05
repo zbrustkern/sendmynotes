@@ -1,0 +1,11 @@
+{
+  "host": "https://sendmynotes-staging--sendmynotes-staging.us-central1.hosted.app",
+  "checks": [
+    "Original guest paid $9 in Stripe test mode. Order was held with no mailing or receipt email.",
+    "Original browser received the $2 offer. Receipt proof alone was excluded.",
+    "U.S. single quote was $7 and two-card order was $16 with one $2 order discount.",
+    "Two-card test payment was captured once, replay was idempotent, and another redemption was refused."
+  ],
+  "passed": true,
+  "timestamp": "2026-12-05T19:27:34.029Z"
+}

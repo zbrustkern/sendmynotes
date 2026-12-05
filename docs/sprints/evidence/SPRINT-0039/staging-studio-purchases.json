@@ -1,0 +1,32 @@
+[
+  {
+    "studio": "corporate",
+    "testCaptureCents": 1800,
+    "refundedCents": 0,
+    "heldCards": 2,
+    "paymentMode": "stripe_test",
+    "dispatchMode": "manual_release",
+    "dispatchStatus": "awaiting_release",
+    "buyerEmailSupplied": false
+  },
+  {
+    "studio": "wedding",
+    "testCaptureCents": 1800,
+    "refundedCents": 0,
+    "heldCards": 2,
+    "paymentMode": "stripe_test",
+    "dispatchMode": "manual_release",
+    "dispatchStatus": "awaiting_release",
+    "buyerEmailSupplied": false
+  },
+  {
+    "studio": "kids",
+    "testCaptureCents": 1800,
+    "refundedCents": 0,
+    "heldCards": 2,
+    "paymentMode": "stripe_test",
+    "dispatchMode": "manual_release",
+    "dispatchStatus": "awaiting_release",
+    "buyerEmailSupplied": false
+  }
+]

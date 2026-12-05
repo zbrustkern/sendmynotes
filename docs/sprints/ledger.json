@@ -459,12 +459,13 @@
       "id": "SPRINT-0039",
       "title": "A second paid card in the same session",
       "path": "docs/sprints/SPRINT-0039.md",
-      "status": "implemented",
-      "acceptance_status": "release_candidate",
+      "status": "complete",
+      "acceptance_status": "staging_and_production_verified",
       "release_target": "production",
       "updated_at": "2026-12-05",
       "execution_base": "8373d38",
-      "evidence": "docs/sprints/evidence/SPRINT-0039/REVIEW.md"
+      "evidence": "docs/sprints/evidence/SPRINT-0039/REVIEW.md",
+      "implementation_commit": "313361b43f0079b58b2ffb1e5886d869c41e03b4"
     }
   ]
 }
