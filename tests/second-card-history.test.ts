@@ -79,7 +79,10 @@ async function main() {
   await census("apply");
   process.env.POST_PURCHASE_SENDER_HMAC_KEY = "another-synthetic-key-for-this-fixture";
   assert.equal(await repeat(unpaid),true);
+  await capture(unpaid);
   process.env.POST_PURCHASE_SENDER_HMAC_KEY = "synthetic-only-sender-key-for-fixtures";
+  assert.equal(await repeat(unpaid),true, "a mismatched writer fences old revisions too");
+  await census("apply");
 
   // Two original checkouts can reach issuance before the writer is replayed. The common account claim is atomic.
   const racingToken = "tok_" + "e".repeat(32);

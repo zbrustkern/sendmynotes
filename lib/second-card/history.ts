@@ -73,8 +73,17 @@ export async function indexCapture(tx: Tx, fact: Capture) {
   if (!scope || !fact.orderId || fact.orderId.includes("/") || fact.livemode !== (scope === "live")) return;
   const order = (await tx.get(getOrdersCollection().doc(fact.orderId))).data() as SourceOrder | undefined;
   if (!order || !paidForHistory(order, scope, fact) || await ownerDeleted(tx, order.userId)) return;
+  const control = historyControl(scope);
+  const reconciled = (await tx.get(control)).data();
   let keys: string[];
-  try { keys = historyKeys(order, scope); }
+  try {
+    if (reconciled?.complete && reconciled.keyStamp !== keyStamp(scope)) {
+      // A rolling revision with a different secret must also fence readers still using the old secret.
+      tx.set(control, { complete: false }, { merge: true });
+      return;
+    }
+    keys = historyKeys(order, scope);
+  }
   catch {
     tx.set(historyControl(scope), { complete: false }, { merge: true });
     return;
