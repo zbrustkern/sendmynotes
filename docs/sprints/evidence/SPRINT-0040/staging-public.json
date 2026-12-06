@@ -1,0 +1,56 @@
+{
+  "at": "2026-12-06T00:55:04.028Z",
+  "environment": "staging",
+  "origin": "https://staging.sendmynotes.com",
+  "checks": [
+    {
+      "path": "/new",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/thank-you",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/send/group",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/thank-you/wedding",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/thank-you/kids-birthday",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/second-card/session",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/admin/second-card",
+      "method": "GET",
+      "status": 401
+    },
+    {
+      "path": "/api/discount/validate",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "path": "/api/discount/validate",
+      "method": "POST",
+      "status": 400
+    }
+  ],
+  "singleRegularCents": 900,
+  "sessionRequired": true,
+  "payments": 0,
+  "mail": 0
+}

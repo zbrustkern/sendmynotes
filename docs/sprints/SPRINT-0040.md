@@ -1,6 +1,6 @@
 # Sprint 0040 — Repeat checkout recovery and paid-buyer history
 
-**December 5, 2026.** Accepted for execution. Release Patch 1 independently, then deploy the paid-history writer and verify the migration before switching readers.
+**December 5, 2026.** Both patches shipped to staging and production. Patch 1 shipped independently. The paid-history reader switched after each environment reconciled. [Release verification](evidence/SPRINT-0040/REVIEW.md)
 
 ## Pyramid index
 

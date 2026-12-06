@@ -471,7 +471,11 @@
       "id": "SPRINT-0040",
       "title": "Repeat checkout recovery and paid-buyer history",
       "path": "docs/sprints/SPRINT-0040.md",
-      "status": "active",
+      "status": "complete",
+      "release_target": "production",
+      "acceptance_status": "staging_and_production_verified",
+      "evidence": "docs/sprints/evidence/SPRINT-0040/REVIEW.md",
+      "implementation_commit": "c2b03a7acacd589b0498ab6ff1af002ce0658e5e",
       "execution_base": "03b1efa",
       "updated_at": "2026-12-05"
     }

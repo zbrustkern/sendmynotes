@@ -1,0 +1,10 @@
+{
+  "passed": true,
+  "checks": [
+    "Fresh-tab baseline is carried into price validation.",
+    "An explicit regular-price choice survived refresh even with an available browser offer.",
+    "Discarding the draft cleared the synthetic note and addresses and restored the browser offer to the fresh card."
+  ],
+  "method": "Hosted staging builder with isolated session and price fixtures; no payment.",
+  "at": "2026-12-06T00:33:18.630Z"
+}

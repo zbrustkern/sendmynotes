@@ -94,6 +94,12 @@ async function main() {
   assert.equal((await readSecondCardSession(request(cookie)))?.codeId, session.codeId);
   assert.equal(await readSecondCardSession(request(cookie+"X")),null);
   assert.equal(await readSecondCardSession(request(cookie, {authorization:"Bearer invalid"})),null);
+  const signedBuyer = {authorization:"Bearer mock_token_sender@example.invalid"};
+  const nextAccount = {authorization:"Bearer mock_token_other@example.invalid"};
+  assert.equal((await (await GET(request(cookie, signedBuyer))).json()).mode, "offer");
+  assert.deepEqual(await (await GET(request(cookie, nextAccount))).json(), {eligible:false});
+  assert.deepEqual(await (await POST(request(proof, nextAccount))).json(), {eligible:false,retryable:false});
+  assert.equal(await originalSecondCardCheckout(request(proof, nextAccount), source, viewToken),false);
   const issued = await POST(request(proof));
   assert.deepEqual(await issued.json(),{eligible:true,mode:"offer",sourceOrderId:source.id,expiresAt:session.expiresAt});
   assert.equal(await resolveSecondCardPromotion(session,"wedding"),null);

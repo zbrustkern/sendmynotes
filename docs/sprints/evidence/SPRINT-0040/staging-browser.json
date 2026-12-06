@@ -1,0 +1,9 @@
+{
+  "checks": [
+    "Private payment return opened the tracker and displayed the issued offer.",
+    "Fresh tab in the same browser discovered the original grant without clicking the confirmation CTA, and displayed the applied $2 credit.",
+    "A separate browser session remained ineligible."
+  ],
+  "passed": true,
+  "at": "2026-12-05T23:31:09.086Z"
+}
