@@ -23,7 +23,9 @@ function midnight(utcDate: number) {
   const probe = utcDate + 6 * 3600000;
   return probe - Number(hourFormat.format(probe)) * 3600000;
 }
-export function parseRange(params: URLSearchParams) {
+export function parseRange(params: URLSearchParams, {
+  allowFuture = true, now = Date.now(),
+}: { allowFuture?: boolean; now?: number } = {}) {
   const dates = ["since", "until"].map((k) => params.get(k) || "");
   if (
     [...params].length !== 2 ||
@@ -36,7 +38,7 @@ export function parseRange(params: URLSearchParams) {
   )
     return null;
   const [a, b] = dates.map((d) => Date.parse(d));
-  if (b < a || b - a >= 31 * DAY) return null;
+  if (b < a || b - a >= 31 * DAY || (!allowFuture && dates[1] > dayFormat.format(now))) return null;
   return {
     since: dates[0],
     until: dates[1],
@@ -55,7 +57,9 @@ export interface Parent {
   checkoutStartedAt?: number;
   checkoutLineageId?: string;
   socialAttribution?: unknown;
-  attribution?: Partial<SocialTouch> & {
+  attribution?: Partial<Omit<SocialTouch, "utmSource" | "utmMedium">> & {
+    utmSource?: string;
+    utmMedium?: string;
     capturedAt?: number;
     optOut?: boolean;
     gpc?: boolean;
@@ -163,7 +167,7 @@ function dimension(p: Parent) {
     return { state: "other" as const };
   return { state: "unknown" as const };
 }
-function test(p: Parent) {
+export function testParent(p: Parent) {
   return (
     p.isTest ||
     p.sampleBatch ||
@@ -176,6 +180,110 @@ function test(p: Parent) {
     p.purchaseMeasurement?.reason === "test_payment"
   );
 }
+// Shared accounting rules run before any report-specific attribution filtering.
+export function captureExclusion(p: Parent | undefined, f: Fact, ambiguous: boolean) {
+  if (
+    f.livemode === false ||
+    f.commercialKind === "founder_test" ||
+    (p && testParent(p))
+  ) {
+    return "excluded_test_orders" as const;
+  }
+  if (!p || ambiguous) {
+    return "unresolved_orders" as const;
+  }
+  if (
+    p.isComp ||
+    p.legacy === "comp" ||
+    ["studio_comp", "free_promo"].includes(f.commercialKind)
+  ) {
+    return "excluded_free_orders" as const;
+  }
+  if (p.family) {
+    return "excluded_friends_family_orders" as const;
+  }
+  if (
+    p.origin === "ADMIN_COMP" ||
+    p.legacy === "admin_origin" ||
+    f.commercialKind === "admin_comp_balance"
+  ) {
+    return "excluded_other_orders" as const;
+  }
+  const batch = p.kind === "batch";
+  const expected = batch
+    ? p.capturedCents
+    : (p.finalAmountInCents ?? p.amountInCents);
+  if (
+    p.legacy === "unresolved" ||
+    !["paid_customer", "discounted_paid"].includes(f.commercialKind) ||
+    f.livemode !== true ||
+    f.provider !== "stripe" ||
+    f.currency !== "usd" ||
+    !Number.isSafeInteger(f.amountCents) ||
+    f.amountCents <= 0 ||
+    expected !== f.amountCents ||
+    (batch ? p.paymentIntentId : p.stripePaymentId) !== f.providerObjectId ||
+    (batch && p.founderTest !== false && p.legacy !== "independent_customer")
+  ) {
+    return "unresolved_orders" as const;
+  }
+  return null;
+}
+
+export function reconcileAdjustments(p: Parent, f: Fact, corrections: Iterable<Fact>, resolvedLosses?: Map<string, number>) {
+  let sawDispute = false;
+  let refunds = 0,
+    disputes = 0,
+    bad = false;
+  for (const c of corrections) {
+    if (
+      c.provider !== "stripe" ||
+      c.currency !== f.currency ||
+      c.livemode !== f.livemode ||
+      c.providerRelationshipStatus !== "linked" ||
+      !Number.isSafeInteger(c.amountCents) ||
+      c.amountCents <= 0
+    ) {
+      bad = true;
+      break;
+    }
+    if (c.factType === "dispute") {
+      sawDispute = true;
+      disputes += resolvedLosses?.get(c.providerObjectId) ?? c.amountCents;
+    }
+    else if (c.providerRefundStatus === "succeeded") refunds += c.amountCents;
+    else if (
+      !["pending", "failed", "canceled", "requires_action"].includes(
+        c.providerRefundStatus || "",
+      )
+    )
+      bad = true;
+  }
+  // A linked adjustment may lag its independent evidence. Never overstate a sale while they disagree.
+  const signals = [
+    p.refundStatus,
+    p.purchaseMeasurement?.refundStatus,
+    p.reviewedRefundStatus,
+  ];
+  const full =
+    p.purchaseMeasurement?.reason === "known_refund" ||
+    signals.some((x) => x === "full" || x === "fully_refunded");
+  const partial = signals.some(
+    (x) => x === "partial" || x === "partially_refunded",
+  );
+  if (
+    bad ||
+    refunds + disputes > f.amountCents ||
+    (full && refunds !== f.amountCents) ||
+    (partial && !refunds) ||
+    Math.max(p.refundedAmountInCents ?? 0, p.refundedCents ?? 0) > refunds ||
+    ((p.disputeStatus === "disputed" || p.reviewedDispute) && !sawDispute)
+  ) {
+    return null;
+  }
+  return { refunds, disputes };
+}
+
 function base(
   day: string,
   bucket: "no_utm" | "unknown" | "campaign",
@@ -286,7 +394,7 @@ export function socialReport(
       inRange(t) &&
       p.checkoutLineageId &&
       !starts.has(p.checkoutLineageId) &&
-      !test(p) &&
+      !testParent(p) &&
       p.origin !== "ADMIN_COMP"
     ) {
       const a = dimension(p);
@@ -316,7 +424,7 @@ export function socialReport(
     )
       continue;
     const row = rowFor(p, completed);
-    if (row) row[test(p) ? "excluded_test_orders" : "excluded_free_orders"]++;
+    if (row) row[testParent(p) ? "excluded_test_orders" : "excluded_free_orders"]++;
   }
   for (const [id, f] of captures) {
     const p = byParent.get(id);
@@ -324,104 +432,17 @@ export function socialReport(
       ? rowFor(p, eventTime(f))
       : get(base(dayFormat.format(eventTime(f)), "unknown"));
     if (!row) continue;
-    if (
-      f.livemode === false ||
-      f.commercialKind === "founder_test" ||
-      (p && test(p))
-    ) {
-      row.excluded_test_orders++;
+    const exclusion = captureExclusion(p, f, ambiguous.has(id));
+    if (exclusion || !p) {
+      row[exclusion ?? "unresolved_orders"]++;
       continue;
     }
-    if (!p || ambiguous.has(id)) {
+    const totals = reconcileAdjustments(p, f, corrections.get(f.providerObjectId)?.values() ?? []);
+    if (!totals) {
       row.unresolved_orders++;
       continue;
     }
-    if (
-      p.isComp ||
-      p.legacy === "comp" ||
-      ["studio_comp", "free_promo"].includes(f.commercialKind)
-    ) {
-      row.excluded_free_orders++;
-      continue;
-    }
-    if (p.family) {
-      row.excluded_friends_family_orders++;
-      continue;
-    }
-    if (
-      p.origin === "ADMIN_COMP" ||
-      p.legacy === "admin_origin" ||
-      f.commercialKind === "admin_comp_balance"
-    ) {
-      row.excluded_other_orders++;
-      continue;
-    }
-    const batch = p.kind === "batch";
-    const expected = batch
-      ? p.capturedCents
-      : (p.finalAmountInCents ?? p.amountInCents);
-    if (
-      p.legacy === "unresolved" ||
-      !["paid_customer", "discounted_paid"].includes(f.commercialKind) ||
-      f.livemode !== true ||
-      f.provider !== "stripe" ||
-      f.currency !== "usd" ||
-      !Number.isSafeInteger(f.amountCents) ||
-      f.amountCents <= 0 ||
-      expected !== f.amountCents ||
-      (batch ? p.paymentIntentId : p.stripePaymentId) !== f.providerObjectId ||
-      (batch && p.founderTest !== false && p.legacy !== "independent_customer")
-    ) {
-      row.unresolved_orders++;
-      continue;
-    }
-    let refunds = 0,
-      disputes = 0,
-      bad = false;
-    for (const c of corrections.get(f.providerObjectId)?.values() ?? []) {
-      if (
-        c.provider !== "stripe" ||
-        c.currency !== f.currency ||
-        c.livemode !== f.livemode ||
-        c.providerRelationshipStatus !== "linked" ||
-        !Number.isSafeInteger(c.amountCents) ||
-        c.amountCents <= 0
-      ) {
-        bad = true;
-        break;
-      }
-      if (c.factType === "dispute") disputes += c.amountCents;
-      else if (c.providerRefundStatus === "succeeded") refunds += c.amountCents;
-      else if (
-        !["pending", "failed", "canceled", "requires_action"].includes(
-          c.providerRefundStatus || "",
-        )
-      )
-        bad = true;
-    }
-    // A linked adjustment may lag its independent evidence. Never overstate a sale while they disagree.
-    const signals = [
-      p.refundStatus,
-      p.purchaseMeasurement?.refundStatus,
-      p.reviewedRefundStatus,
-    ];
-    const full =
-      p.purchaseMeasurement?.reason === "known_refund" ||
-      signals.some((x) => x === "full" || x === "fully_refunded");
-    const partial = signals.some(
-      (x) => x === "partial" || x === "partially_refunded",
-    );
-    if (
-      bad ||
-      refunds + disputes > f.amountCents ||
-      (full && refunds !== f.amountCents) ||
-      (partial && !refunds) ||
-      Math.max(p.refundedAmountInCents ?? 0, p.refundedCents ?? 0) > refunds ||
-      ((p.disputeStatus === "disputed" || p.reviewedDispute) && !disputes)
-    ) {
-      row.unresolved_orders++;
-      continue;
-    }
+    const { refunds, disputes } = totals;
     if (refunds) row.refunds++;
     if (refunds < f.amountCents) row.paid_orders++;
     row.gross_revenue_usd += f.amountCents;

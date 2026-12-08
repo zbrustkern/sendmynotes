@@ -3,7 +3,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const handler = mcpHandler({
   verifyAccess: async token => (await import("@/lib/stats/dot-oauth")).verifyAccess(token),
-  readProbe: async (since, until) => (await import("@/lib/stats/dot-backend")).readProbe(since, until),
+  readReport: async (since, until) => (await import("@/lib/stats/dot-backend")).readReport(since, until),
 });
 export const POST = handler;
 export const GET = handler;

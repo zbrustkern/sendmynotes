@@ -47,7 +47,7 @@ function evidence(environment: Environment, parent: FamilyParent, current?: Fami
 }
 
 /** Direct private lookups stay independent of the legacy 100-row census. */
-export async function readFamilyEvidence(parents: FamilyParent[], store?: Store): Promise<Map<string, FamilyEvidence>> {
+export async function readFamilyEvidence(parents: FamilyParent[], store?: Store, includeFinancialReview = false): Promise<Map<string, FamilyEvidence>> {
   const result = new Map<string, FamilyEvidence>();
   if (!parents.length) return result;
   const source = store ?? await liveStore();
@@ -57,7 +57,11 @@ export async function readFamilyEvidence(parents: FamilyParent[], store?: Store)
       const { current, legacy } = refs(source, parent);
       return [current, legacy];
     });
-    const snapshots = await source.db.getAll(...documents, { fieldMask: evidenceFields });
+    const snapshots = await source.db.getAll(...documents, {
+      fieldMask: includeFinancialReview
+        ? [...evidenceFields, "repeatBuyer.disputeResolutions", "repeatBuyer.processorFeeCents"]
+        : evidenceFields,
+    });
     group.forEach((p, i) => {
       const current = snapshots[2*i].data() as FamilyDecision | undefined;
       const legacy = snapshots[2*i+1].data() as Manifest | undefined;

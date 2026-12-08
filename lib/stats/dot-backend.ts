@@ -1,14 +1,11 @@
-import { createHmac } from "node:crypto";
-import { dotProbeHandler } from "./dot-probe";
-import { loadDotProbeStore } from "./dot-probe-store";
+import { handleBusinessHealth } from "./business-health-handler";
+import { issuer } from "./dot-oauth";
 
-// The MCP client never receives the internal credential. No network hop, forwarding or redirects.
-export async function readProbe(since: string, until: string): Promise<Response> {
-  const pepper = process.env.DOT_PROBE_KEY_SHA256 || "";
-  const token = createHmac("sha256", pepper).update("dot:staging:phase0:backend:v1").digest("base64url");
-  const url = new URL("https://staging.sendmynotes.com/api/stats/business-health");
+// No network hop or OAuth token passthrough. Both transports share one limiter.
+export async function readReport(since: string, until: string): Promise<Response> {
+  const token = process.env.DOT_REPORT_INTERNAL_KEY;
+  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw Error("report_unavailable");
+  const url = new URL("/api/stats/business-health", issuer);
   url.search = new URLSearchParams({ since, until }).toString();
-  return dotProbeHandler(loadDotProbeStore)(new Request(url, {
-    headers: { Authorization: "Bearer " + token },
-  }));
+  return handleBusinessHealth(new Request(url, { headers: { Authorization: "Bearer " + token } }));
 }

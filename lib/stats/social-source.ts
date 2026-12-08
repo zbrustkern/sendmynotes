@@ -11,7 +11,7 @@ import {
   type Range,
 } from "./social-report";
 
-const parentFields = [
+export const parentFields = [
   "createdAt",
   "completedAt",
   "checkoutStartedAt",
@@ -47,7 +47,7 @@ const parentFields = [
   "refundStatus",
   "disputeStatus",
 ];
-const factFields = [
+export const factFields = [
   "factType",
   "provider",
   "providerObjectId",
@@ -71,6 +71,34 @@ async function bounded(query: Query, cap = SOURCE_CAP) {
   if (snap.size > cap) throw Error("source cap");
   return snap.docs;
 }
+export function applyFamilyEvidence(parents: Map<string, Parent>, family: Awaited<ReturnType<typeof readFamilyEvidence>>) {
+  for (const p of parents.values()) {
+    const e = family.get(p.id);
+    p.family = e?.family;
+    p.legacy = e?.legacy?.classification;
+    if (e?.legacy) {
+      const rev = e.legacy;
+      p.reviewedRefundStatus = rev.refundStatus;
+      p.reviewedDispute = rev.disputeStatus === "disputed";
+      p.refundedAmountInCents = Math.max(
+        p.refundedAmountInCents ?? 0,
+        rev.refundedAmountInCents ?? 0,
+      );
+      if (
+        rev.classification === "independent_customer" &&
+        ((rev.paymentIntentId &&
+          rev.paymentIntentId !== (p.stripePaymentId ?? p.paymentIntentId)) ||
+          (rev.amountInCents != null &&
+            rev.amountInCents !==
+              (p.capturedCents ?? p.finalAmountInCents ?? p.amountInCents)) ||
+          rev.liveMode === false ||
+          (rev.currency && rev.currency.toLowerCase() !== "usd"))
+      )
+        p.legacy = "unresolved";
+    }
+  }
+}
+
 export async function loadSocialEvidence(range: Range): Promise<Evidence> {
   const { assertSafeRuntime } = await import("../admin-measurement-source");
   const { firestoreDb } = await import("../firebase-admin");
@@ -228,31 +256,7 @@ export async function readEvidence(
   const family = await decisions(
     [...parents.values()].map(({ kind, id }) => ({ kind, id })),
   );
-  for (const p of parents.values()) {
-    const e = family.get(p.id);
-    p.family = e?.family;
-    p.legacy = e?.legacy?.classification;
-    if (e?.legacy) {
-      const rev = e.legacy;
-      p.reviewedRefundStatus = rev.refundStatus;
-      p.reviewedDispute = rev.disputeStatus === "disputed";
-      p.refundedAmountInCents = Math.max(
-        p.refundedAmountInCents ?? 0,
-        rev.refundedAmountInCents ?? 0,
-      );
-      if (
-        rev.classification === "independent_customer" &&
-        ((rev.paymentIntentId &&
-          rev.paymentIntentId !== (p.stripePaymentId ?? p.paymentIntentId)) ||
-          (rev.amountInCents != null &&
-            rev.amountInCents !==
-              (p.capturedCents ?? p.finalAmountInCents ?? p.amountInCents)) ||
-          rev.liveMode === false ||
-          (rev.currency && rev.currency.toLowerCase() !== "usd"))
-      )
-        p.legacy = "unresolved";
-    }
-  }
+  applyFamilyEvidence(parents, family);
   return {
     parents: [...parents.values()],
     facts: [...facts.values()],

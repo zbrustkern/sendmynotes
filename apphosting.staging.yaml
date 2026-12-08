@@ -136,12 +136,15 @@ env:
     secret: smn41-staging-muse-digest@1
     availability: [RUNTIME]
 
-  # Sprint 0042 connection proof. Synthetic only, gated by a private expiring record.
-  - variable: DOT_PROBE_ENABLED
+  # Sprint 0042 staging reports. Access requires the expiring founder configuration.
+  - variable: DOT_REPORT_ENABLED
     value: "true"
     availability: [RUNTIME]
-  - variable: DOT_PROBE_KEY_SHA256
-    secret: smn42-dot-probe-pepper@1
+  - variable: DOT_REPORT_KEY_SHA256
+    secret: smn42-report-verifier@1
+    availability: [RUNTIME]
+  - variable: DOT_REPORT_INTERNAL_KEY
+    secret: smn42-report-internal@1
     availability: [RUNTIME]
   - variable: DOT_MCP_ENABLED
     value: "true"

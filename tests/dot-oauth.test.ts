@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import { createDotOAuth, issuer, clientId, redirectUri, resource } from '../lib/stats/dot-oauth';
 import type { ProbeStore } from '../lib/stats/dot-probe';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
-const env = { NODE_ENV: 'production', FIREBASE_PROJECT_ID: 'sendmynotes-staging', K_SERVICE: 'sendmynotes-staging', DOT_PROBE_ENABLED: 'true', DOT_MCP_ENABLED: 'true' };
+const env = { NODE_ENV: 'production', FIREBASE_PROJECT_ID: 'sendmynotes-staging', K_SERVICE: 'sendmynotes-staging', DOT_REPORT_ENABLED: 'true', DOT_MCP_ENABLED: 'true' };
 let now = 1000000;
 const subject = hash('synthetic@example.invalid');
-const records = new Map<string, any>([['system_config/dot_probe', { disabled: false, expiresAt: now + 86400000, founderHash: subject, grantEpoch: 1 }]]);
+const records = new Map<string, any>([['system_config/dot_reporting', { disabled: false, expiresAt: now + 86400000, founderHash: subject, grantEpoch: 1 }]]);
 let tail = Promise.resolve();
 const db = { projectId: 'sendmynotes-staging', doc: (path: string) => ({ path }), runTransaction: async (fn: any) => {
   const task = tail.then(async () => {
@@ -40,14 +40,14 @@ async function main() {
   tokens = await grant();
   assert.equal((await oauth.revoke(request({ client_id: clientId, token: tokens.refresh_token }, 'revoke'))).status, 200);
   assert.equal(await oauth.verifyAccess(tokens.access_token), false);
-  tokens = await grant(); records.get('system_config/dot_probe').grantEpoch++;
+  tokens = await grant(); records.get('system_config/dot_reporting').grantEpoch++;
   assert.equal(await oauth.verifyAccess(tokens.access_token), false);
   assert.equal((await oauth.token(refreshRequest(tokens.refresh_token))).status, 400);
   const replacement = await grant();
   assert(await oauth.verifyAccess(replacement.access_token));
   assert.equal(await oauth.verifyAccess(tokens.access_token), false);
   assert.equal((await oauth.token(refreshRequest(tokens.refresh_token))).status, 400);
-  const config = records.get('system_config/dot_probe');
+  const config = records.get('system_config/dot_reporting');
   const second = hash('second-account@example.invalid');
   await assert.rejects(oauth.issueCode(challenge, second), { code: 'access_denied' });
   config.founderHash = second;
@@ -55,21 +55,21 @@ async function main() {
   assert.equal((await oauth.token(refreshRequest(replacement.refresh_token))).status, 400);
   config.founderHash = subject;
   for (const field of ['audience', 'client', 'scope', 'subject']) {
-    const record = records.get('dot_probe_oauth/' + hash(replacement.access_token));
+    const record = records.get('dot_reporting_oauth/' + hash(replacement.access_token));
     const original = record[field];
     record[field] = 'wrong';
     assert.equal(await oauth.verifyAccess(replacement.access_token), false);
     record[field] = original;
   }
-  tokens = await grant(); records.get('system_config/dot_probe').disabled = true;
+  tokens = await grant(); records.get('system_config/dot_reporting').disabled = true;
   assert.equal(await oauth.verifyAccess(tokens.access_token), false);
   assert.equal((await oauth.token(refreshRequest(tokens.refresh_token))).status, 503);
-  records.get('system_config/dot_probe').disabled = false;
+  records.get('system_config/dot_reporting').disabled = false;
   tokens = await grant();
   const results = await Promise.all([oauth.token(refreshRequest(tokens.refresh_token)), oauth.token(refreshRequest(tokens.refresh_token))]);
   assert.deepEqual(results.map(r => r.status), [200, 400]);
   assert.equal(await oauth.verifyAccess((await results[0].json()).access_token), false);
-  records.get('system_config/dot_probe').expiresAt = now;
+  records.get('system_config/dot_reporting').expiresAt = now;
   assert.equal(await oauth.verifyAccess(tokens.access_token), false);
   assert.equal(JSON.stringify([...records]).includes(tokens.access_token), false);
   const disabled = createDotOAuth(async () => { throw Error('must not initialize'); }, { ...env, FIREBASE_PROJECT_ID: 'production' }, () => now);

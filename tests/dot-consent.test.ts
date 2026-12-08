@@ -41,7 +41,7 @@ test("staging consent binds query to browser, rejects cross-site and unauthentic
   const url = issuer + "/api/dot/oauth/authorize?" + new URLSearchParams(parameters);
   try {
     assert.equal((await authorize(new NextRequest(url))).status, 404);
-    Object.assign(process.env, { NODE_ENV: "production", DOT_PROBE_ENABLED: "true", DOT_MCP_ENABLED: "true",
+    Object.assign(process.env, { NODE_ENV: "production", DOT_REPORT_ENABLED: "true", DOT_MCP_ENABLED: "true",
       FIREBASE_PROJECT_ID: "sendmynotes-staging", K_SERVICE: "sendmynotes-staging" });
     global.fetch = async target => {
       assert.equal(target, clientId);

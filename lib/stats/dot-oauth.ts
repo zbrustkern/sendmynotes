@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Transaction } from 'firebase-admin/firestore';
-import { DOT_PROBE_DOCUMENT, DOT_PROBE_PROJECT, probeStoreProject, stagingRuntime, type ProbeStore } from './dot-probe';
+import { DOT_PROBE_PROJECT, probeStoreProject, stagingRuntime, type ProbeStore } from './dot-probe';
 import { loadDotProbeStore } from './dot-probe-store';
 export const issuer = 'https://staging.sendmynotes.com';
 export const resource = issuer + '/mcp';
@@ -25,20 +25,20 @@ class Failure extends Error { constructor(public code: string, public status = 4
 const response = (status: number, data: object) => Response.json(data, { status, headers: { 'Cache-Control': 'private, no-store', Pragma: 'no-cache', 'X-Content-Type-Options': 'nosniff' } });
 export const rejectOAuthMethod = () => response(405, { error: 'method_not_allowed' });
 
-/** Disposable staging grants only. Stored records contain token digests, never tokens. */
+/** Staging report grants only. Stored records contain token digests, never tokens. */
 export function createDotOAuth(load = loadDotProbeStore, env: Record<string, string | undefined> = process.env, clock = Date.now) {
   async function run<T>(fn: (tx: Transaction, store: ProbeStore, config: Record<string, any>, now: number) => Promise<T>): Promise<T> {
-    if (!stagingRuntime(env) || env.DOT_PROBE_ENABLED !== 'true' || env.DOT_MCP_ENABLED !== 'true') throw new Failure('temporarily_unavailable', 503);
+    if (!stagingRuntime(env) || env.DOT_REPORT_ENABLED !== 'true' || env.DOT_MCP_ENABLED !== 'true') throw new Failure('temporarily_unavailable', 503);
     const store = await load();
     if (store.isMock || store.projectId !== DOT_PROBE_PROJECT || probeStoreProject(store.db) !== DOT_PROBE_PROJECT) throw new Failure('temporarily_unavailable', 503);
     return store.db.runTransaction(async tx => {
-      const config = (await tx.get(store.db.doc(DOT_PROBE_DOCUMENT))).data();
+      const config = (await tx.get(store.db.doc('system_config/dot_reporting'))).data();
       const now = clock();
       if (!Number.isSafeInteger(now) || now < 0 || !config || config.disabled !== false || !Number.isSafeInteger(config.expiresAt) || config.expiresAt <= now || !hex(config.founderHash) || !Number.isSafeInteger(config.grantEpoch) || config.grantEpoch < 0) throw new Failure('temporarily_unavailable', 503);
       return fn(tx, store, config, now);
     });
   }
-  const ref = (s: ProbeStore, key: string) => s.db.doc('dot_probe_oauth/' + key);
+  const ref = (s: ProbeStore, key: string) => s.db.doc('dot_reporting_oauth/' + key);
   const bound = (d: any, c: any, now: number) => d && d.subject === c.founderHash && d.epoch === c.grantEpoch && d.audience === resource && d.client === clientId && d.scope === scope && Number.isSafeInteger(d.expiresAt) && d.expiresAt > now;
   async function issueCode(challenge: string, subject: string) {
     if (!valid(challenge) || !hex(subject)) throw new Failure('invalid_request');

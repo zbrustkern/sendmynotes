@@ -59,7 +59,7 @@ function binding(query: string, csrf: string) {
 }
 
 export async function authorize(req: NextRequest) {
-  if (!stagingRuntime(process.env) || process.env.DOT_PROBE_ENABLED !== "true" ||
+  if (!stagingRuntime(process.env) || process.env.DOT_REPORT_ENABLED !== "true" ||
       process.env.DOT_MCP_ENABLED !== "true") return new Response(null, { status: 404, headers: protections });
   const url = new URL(req.url);
   const input = consentQuery(url.searchParams);
@@ -70,10 +70,10 @@ export async function authorize(req: NextRequest) {
       if (!(await checkClient())) return page(503, "<p>Client verification unavailable.</p>");
       const csrf = randomBytes(32).toString("hex");
       const cookie = cookieName + "=" + binding(url.search, csrf) + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=300";
-      return page(200, '<p>Allow ChatGPT to read synthetic test figures and a request counter for up to 24 hours, including scheduled checks?</p>' +
-        '<p>This permission covers test data only. You must be signed in to the founder account in <a href="/admin" target="_blank" rel="noreferrer">staging admin</a>.</p>' +
+      return page(200, '<p>Allow ChatGPT to read aggregate staging sales and operational status for up to 24 hours, including scheduled checks?</p>' +
+        '<p>Read-only. No customer details or order identifiers. You must be signed in to the founder account in <a href="/admin" target="_blank" rel="noreferrer">staging admin</a>.</p>' +
         '<form method="post"><input type="hidden" name="csrf" value="' + csrf + '">' +
-        '<button name="choice" value="allow">Allow synthetic reads</button> <button name="choice" value="deny">Cancel</button></form>', cookie);
+        '<button name="choice" value="allow">Allow staging report reads</button> <button name="choice" value="deny">Cancel</button></form>', cookie);
     }
     if (req.method !== "POST" || req.headers.get("origin") !== issuer ||
         req.headers.get("content-type") !== "application/x-www-form-urlencoded" ||

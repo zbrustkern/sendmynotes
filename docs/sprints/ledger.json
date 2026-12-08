@@ -498,7 +498,9 @@
       "path": "docs/sprints/SPRINT-0042.md",
       "status": "in-progress",
       "updated_at": "2026-12-08",
-      "acceptance_status": "phase_0_staging_proof_pending"
+      "release_target": "staging",
+      "acceptance_status": "hosted_dot_verified_integrated_staging_review_pending",
+      "evidence": "docs/sprints/evidence/SPRINT-0042/PHASE-0.md"
     }
   ]
 }

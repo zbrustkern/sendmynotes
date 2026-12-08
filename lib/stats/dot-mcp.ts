@@ -1,3 +1,4 @@
+import { safeReport } from "./business-health-schema";
 import { probeRange, stagingRuntime } from "./dot-probe";
 import { issuer as ISSUER, isStagingIssuer, resource as RESOURCE, scope as SCOPE } from "./dot-oauth";
 
@@ -10,10 +11,10 @@ function reply(status: number, body: unknown, extra = {}) {
   return Response.json(body, { status, headers: { ...headers, ...extra } });
 }
 export function enabled(env: Env) {
-  return stagingRuntime(env) && env.DOT_PROBE_ENABLED === "true" && env.DOT_MCP_ENABLED === "true";
+  return stagingRuntime(env) && env.DOT_REPORT_ENABLED === "true" && env.DOT_MCP_ENABLED === "true";
 }
 export function protectedResource(env: Env = process.env) {
-  if (!enabled(env)) return reply(503, { error: "probe_unavailable" });
+  if (!enabled(env)) return reply(503, { error: "report_unavailable" });
   return reply(200, { resource: RESOURCE, authorization_servers: [ISSUER], scopes_supported: [SCOPE], bearer_methods_supported: ["header"] });
 }
 export function rejectMcpMethod() { return reply(405, { error: "method_not_allowed" }, { Allow: "POST" }); }
@@ -35,24 +36,17 @@ async function body(req: Request): Promise<unknown> {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } finally { clearTimeout(timer); reader.releaseLock(); }
 }
-function safeProbe(v: unknown, since: string, until: string) {
-  const fields = ["schema_version", "environment", "synthetic", "timezone", "since", "until", "nonce", "paid_orders", "cards_purchased", "gross_cents"];
-  return object(v) && Object.keys(v).length === fields.length && keys(v, fields) &&
-    v.schema_version === 0 && v.environment === "staging" && v.synthetic === true &&
-    v.timezone === "America/Chicago" && v.since === since && v.until === until &&
-    [v.nonce, v.paid_orders, v.cards_purchased, v.gross_cents].every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0) && (v.nonce as number) > 0;
-}
 const tool = {
-  name: "get_business_health", description: "Read the disposable synthetic staging business health probe for a Chicago date range.",
+  name: "get_business_health", description: "Read aggregate staging sales, exclusions, coverage and current operations for a Chicago date range.",
   inputSchema: { type: "object", properties: { since: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, until: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, required: ["since", "until"], additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 };
 export function mcpHandler(deps: {
   verifyAccess: (token: string) => Promise<boolean>;
-  readProbe: (since: string, until: string) => Promise<Response>;
+  readReport: (since: string, until: string) => Promise<Response>;
 }, env: Env = process.env, clock: () => number = Date.now) {
   return async (req: Request): Promise<Response> => {
-    if (!enabled(env)) return reply(503, { error: "probe_unavailable" });
+    if (!enabled(env)) return reply(503, { error: "report_unavailable" });
     const url = new URL(req.url);
     if (!isStagingIssuer(req) || url.pathname !== "/mcp" || url.search || url.hash || url.username || url.password) return reply(400, { error: "invalid_request" });
     const origin = req.headers.get("origin");
@@ -62,7 +56,7 @@ export function mcpHandler(deps: {
       if (!token || !await deps.verifyAccess(token)) return reply(401, { error: "unauthorized" }, {
         "WWW-Authenticate": `Bearer resource_metadata="${ISSUER}/.well-known/oauth-protected-resource/mcp", scope="${SCOPE}"`,
       });
-    } catch { return reply(503, { error: "probe_unavailable" }); }
+    } catch { return reply(503, { error: "report_unavailable" }); }
     if (req.method !== "POST") return rejectMcpMethod();
     if (req.headers.get("content-type")?.split(";")[0].trim() !== "application/json") return reply(415, { error: "invalid_content_type" });
     const accept = (req.headers.get("accept") || "").split(",").map(x => x.split(";")[0].trim());
@@ -89,7 +83,7 @@ export function mcpHandler(deps: {
     switch (msg.method) {
       case "initialize":
         if (!keys(params, ["protocolVersion", "capabilities", "clientInfo"]) || typeof params.protocolVersion !== "string" || !object(params.capabilities) || !object(params.clientInfo)) return error(-32602, "invalid_params");
-        return result({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: "sendmynotes-staging-probe", version: "0.1.0" } });
+        return result({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: "sendmynotes-staging-business-health", version: "1.0.0" } });
       case "ping": return keys(params, []) ? result({}) : error(-32602, "invalid_params");
       case "tools/list": return keys(params, []) ? result({ tools: [tool] }) : error(-32602, "invalid_params");
       case "tools/call": {
@@ -97,12 +91,12 @@ export function mcpHandler(deps: {
         const { since, until } = params.arguments;
         if (!probeRange(new URLSearchParams({ since, until }), clock())) return error(-32602, "invalid_date_range");
         try {
-          const response = await deps.readProbe(since, until);
+          const response = await deps.readReport(since, until);
           if (!response.ok) throw Error();
           const data: unknown = await response.json();
-          if (!safeProbe(data, since, until)) throw Error();
+          if (!safeReport(data, since, until)) throw Error();
           return result({ content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false });
-        } catch { return result({ content: [{ type: "text", text: "probe_unavailable" }], isError: true }); }
+        } catch { return result({ content: [{ type: "text", text: "report_unavailable" }], isError: true }); }
       }
       default: return error(-32601, "method_not_found");
     }

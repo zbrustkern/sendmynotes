@@ -1,6 +1,14 @@
 {
   "indexes": [
     {
+      "collectionGroup": "telemetry_events_v2",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "event_name", "order": "ASCENDING" },
+        { "fieldPath": "received_at", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "promotion_campaigns",
       "queryScope": "COLLECTION",
       "fields": [
@@ -461,6 +469,17 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "business_health_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    {
+      "collectionGroup": "deliveries",
+      "fieldPath": "state",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "DESCENDING", "queryScope": "COLLECTION" },
+        { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    },
     { "collectionGroup": "promotion_attempt_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     {
       "collectionGroup": "deliveries",

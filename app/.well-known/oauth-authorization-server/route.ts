@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 
 export function GET() {
   const headers = { "Cache-Control": "private, no-store" };
-  if (!stagingRuntime(process.env) || process.env.DOT_PROBE_ENABLED !== "true" ||
+  if (!stagingRuntime(process.env) || process.env.DOT_REPORT_ENABLED !== "true" ||
       process.env.DOT_MCP_ENABLED !== "true") {
     return new Response(null, { status: 404, headers });
   }
