@@ -15,6 +15,12 @@ async function main() {
   assert.equal(response.status, 401); assert.match(response.headers.get("www-authenticate")!, /oauth-protected-resource\/mcp/); assert.equal(reads, 0);
   response = await handler(request(call, { origin: "https://evil.example" })); assert.equal(response.status, 403); assert.equal(verifies, 1);
   assert.equal((await handler(request(call, {}, "POST", "https://staging.sendmynotes.com/mcp?token=CANARY_PRIVATE"))).status, 400);
+  const proxy = { "x-forwarded-host": "staging.sendmynotes.com", "x-forwarded-proto": "https", authorization: "" };
+  assert.equal((await handler(request(call, proxy, "POST", "http://localhost:8080/mcp"))).status, 401);
+  for (const host of ["other.example", "staging.sendmynotes.com,other.example"]) {
+    assert.equal((await handler(request(call, { ...proxy, "x-forwarded-host": host }))).status, 400);
+  }
+  assert.equal((await handler(request(call, { ...proxy, "x-forwarded-proto": "http" }))).status, 400);
   const init = await (await handler(request({ jsonrpc: "2.0", id: "init", method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } } }))).json();
   assert.equal(init.result.protocolVersion, "2025-11-25");
   response = await handler(request({ jsonrpc: "2.0", method: "notifications/initialized" })); assert.equal(response.status, 202); assert.equal(await response.text(), "");

@@ -7,6 +7,16 @@ export const resource = issuer + '/mcp';
 export const clientId = 'https://chatgpt.com/oauth/client.json';
 export const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
 export const scope = 'business_health.read';
+// App Hosting can reconstruct Request.url with the internal Next.js hostname.
+// Only compare the forwarded authority to the fixed issuer. Never build a redirect from it.
+export function isStagingIssuer(req: Request): boolean {
+  const url = new URL(req.url);
+  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? url.host;
+  const scheme = req.headers.get("x-forwarded-proto") ?? url.protocol.slice(0, -1);
+  return scheme === "https" && host.toLowerCase() === new URL(issuer).host &&
+    !url.username && !url.password && !url.hash;
+}
+
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const opaque = () => randomBytes(32).toString('base64url');
 const valid = (s: unknown): s is string => typeof s === 'string' && /^[A-Za-z0-9_-]{43}$/.test(s) && Buffer.from(s, 'base64url').toString('base64url') === s;
@@ -51,7 +61,7 @@ export function createDotOAuth(load = loadDotProbeStore, env: Record<string, str
   async function parse(req: Request, revoke: boolean) {
     if (req.method !== 'POST') throw new Failure('method_not_allowed', 405);
     const url = new URL(req.url);
-    if (url.origin !== issuer || url.search || url.username || url.password || url.hash || req.headers.has('authorization') || !/^application\/x-www-form-urlencoded(?:\s*;\s*charset=utf-8)?$/i.test(req.headers.get('content-type') || '') || Number(req.headers.get('content-length') || 0) > 4096) throw new Failure('invalid_request');
+    if (!isStagingIssuer(req) || url.search || url.username || url.password || url.hash || req.headers.has('authorization') || !/^application\/x-www-form-urlencoded(?:\s*;\s*charset=utf-8)?$/i.test(req.headers.get('content-type') || '') || Number(req.headers.get('content-length') || 0) > 4096) throw new Failure('invalid_request');
     // Bound actual bytes even when Content-Length is absent or dishonest.
     const reader = req.body?.getReader();
     if (!reader) throw new Failure('invalid_request');

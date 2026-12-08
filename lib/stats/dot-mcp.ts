@@ -1,5 +1,5 @@
 import { probeRange, stagingRuntime } from "./dot-probe";
-import { issuer as ISSUER, resource as RESOURCE, scope as SCOPE } from "./dot-oauth";
+import { issuer as ISSUER, isStagingIssuer, resource as RESOURCE, scope as SCOPE } from "./dot-oauth";
 
 type Env = Record<string, string | undefined>;
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -54,7 +54,7 @@ export function mcpHandler(deps: {
   return async (req: Request): Promise<Response> => {
     if (!enabled(env)) return reply(503, { error: "probe_unavailable" });
     const url = new URL(req.url);
-    if (url.origin !== ISSUER || url.pathname !== "/mcp" || url.search || url.hash || url.username || url.password) return reply(400, { error: "invalid_request" });
+    if (!isStagingIssuer(req) || url.pathname !== "/mcp" || url.search || url.hash || url.username || url.password) return reply(400, { error: "invalid_request" });
     const origin = req.headers.get("origin");
     if (origin !== null && origin !== ISSUER && origin !== "https://chatgpt.com") return reply(403, { error: "origin_denied" });
     const token = /^Bearer ([A-Za-z0-9._~-]{20,4096})$/.exec(req.headers.get("authorization") || "")?.[1];

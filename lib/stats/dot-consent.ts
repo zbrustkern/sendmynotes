@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { ADMIN_COOKIE_NAME, getAdminSessionEmail, isAuthorizedAdminEmail } from "../admin-auth";
-import { clientId, issueCode, issuer, redirectUri, resource, scope } from "./dot-oauth";
+import { clientId, issueCode, issuer, isStagingIssuer, redirectUri, resource, scope } from "./dot-oauth";
 import { stagingRuntime } from "./dot-probe";
 
 const cookieName = "__Host-smn-dot-consent";
@@ -62,7 +62,7 @@ export async function authorize(req: NextRequest) {
   const url = new URL(req.url);
   const input = consentQuery(url.searchParams);
   const invalid = () => page(400, "<p>Invalid connection request. Restart from ChatGPT.</p>");
-  if (!input || url.origin !== issuer || url.search.length > 6000 || req.headers.has("authorization")) return invalid();
+  if (!input || !isStagingIssuer(req) || url.search.length > 6000 || req.headers.has("authorization")) return invalid();
   try {
     if (req.method === "GET") {
       if (!(await checkClient())) return page(503, "<p>Client verification unavailable.</p>");
