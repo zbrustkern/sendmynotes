@@ -4,7 +4,7 @@
 
 Supersedes the December 7 review draft. The founder approved ongoing multi-campaign access, automatic slug validation, a reversible Friends & Family control in admin, and net revenue after refunds and disputes. The first experiment supplies the acceptance window. The endpoint continues afterward.
 
-**Status** — Implemented on staging. [Verification and limitations](evidence/SPRINT-0041/REVIEW.md) · [Operator notes](evidence/SPRINT-0041/OPERATIONS.md). Hold production deployment and production credential issuance for founder sign-off. Do not run fulfillment scripts as audit checks.
+**Status** — Verified on staging and approved for production. [Verification and limitations](evidence/SPRINT-0041/REVIEW.md) · [Operator notes](evidence/SPRINT-0041/OPERATIONS.md). Do not run fulfillment scripts as audit checks.
 
 ## Pyramid index
 

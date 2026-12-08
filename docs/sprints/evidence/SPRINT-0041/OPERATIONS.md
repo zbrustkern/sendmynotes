@@ -1,6 +1,6 @@
 # Sprint 0041 operator notes
 
-The staging configuration lives in `apphosting.staging.yaml`. The production configuration is unchanged. Never reuse staging credentials in production. There is no automatic expiry, fixed campaign list or January cutoff.
+The staging configuration lives in `apphosting.staging.yaml`. Production uses `apphosting.yaml` with its own pinned digest. Never reuse staging credentials in production. There is no automatic expiry, fixed campaign list or January cutoff.
 
 ## Before enabling a new environment
 

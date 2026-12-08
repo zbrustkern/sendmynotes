@@ -209,3 +209,17 @@ env:
   - variable: WEDDING_DISPATCH_MODE
     value: auto
     availability: [RUNTIME]
+
+  # Organic attribution and the read-only Muse report.
+  - variable: SOCIAL_CAPTURE_ENABLED
+    value: "true"
+    availability: [RUNTIME]
+  - variable: NEXT_PUBLIC_SOCIAL_CAPTURE_ENABLED
+    value: "true"
+    availability: [BUILD, RUNTIME]
+  - variable: SOCIAL_READER_ENABLED
+    value: "true"
+    availability: [RUNTIME]
+  - variable: MUSE_SOCIAL_KEY_SHA256
+    secret: smn41-production-muse-digest@1
+    availability: [RUNTIME]

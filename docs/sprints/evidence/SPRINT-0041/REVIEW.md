@@ -1,14 +1,16 @@
-# Sprint 0041 verification — staging only
+# Sprint 0041 verification
 
-**December 8, 2026 · Production release held for founder sign-off**
+**December 8, 2026 · Founder approved production after staging verification**
 
-Implementation `0fe909cc3b7b6953a7b2576c7fbedf31ddf798b6` served 100% of staging traffic on `sendmynotes-staging-build-2026-12-08-001`. Verified staging coverage began at `2026-12-08T18:32:29.083Z` (12:32 p.m. Chicago). Main remained at `99a2830`. No production rollout, credential or production verification was performed.
+Implementation `0fe909cc3b7b6953a7b2576c7fbedf31ddf798b6` served 100% of staging traffic on `sendmynotes-staging-build-2026-12-08-001`. Verified staging coverage began at `2026-12-08T18:32:29.083Z` (12:32 p.m. Chicago). The production baseline was `99a2830`.
+
+Staging build `sendmynotes-staging-build-2026-12-08-002` served revision `a78677c` at 100%. Rechecked authorization, dates, cache controls, response consistency and the four held test purchases. The December 4–6 historical report excluded nine test purchases, returned null for unmeasured visits and checkout starts, and omitted quote details. Local regression tests covered legacy sample detection inside and outside the checkout window.
 
 [Operator notes and rollback](OPERATIONS.md) · [Sprint plan](../../SPRINT-0041.md)
 
 ## Hosted observations
 
-The staging-only API is `https://sendmynotes-staging--sendmynotes-staging.us-central1.hosted.app/api/stats/social?since=2026-12-07&until=2027-01-05`. The staging credential is separate from any future Muse production credential. Do not use staging counts as experiment results.
+The staging-only API is `https://sendmynotes-staging--sendmynotes-staging.us-central1.hosted.app/api/stats/social?since=2026-12-07&until=2027-01-05`. The staging credential is separate from the Muse production credential. Do not use staging counts as experiment results.
 
 | Check | Observed |
 |---|---|
@@ -39,4 +41,4 @@ The synthetic paid fixture returned 5 visits, 3 starts, 1 remaining paid purchas
 
 - No physical Apple Pay, Link or express wallet transaction was performed. The hosted tests used Stripe's test card. A mobile viewport does not establish Meta in-app or Safari wallet behavior.
 - Paid, refund and dispute arithmetic comes from synthetic fixtures. Test-mode purchases cannot establish real conversion performance. Missing historical post tags and landing receipts remain unrecoverable. Partial-day zeros are intentionally null.
-- No production key was issued or shared. Use impersonal post codes. Free-form slug syntax cannot detect every personal name.
+- Use impersonal post codes. Free-form slug syntax cannot detect every personal name.

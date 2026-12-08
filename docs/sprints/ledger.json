@@ -484,12 +484,12 @@
       "title": "Organic social attribution and read-only reporting for Muse",
       "path": "docs/sprints/SPRINT-0041.md",
       "status": "complete",
-      "release_target": "staging",
+      "release_target": "production",
       "execution_base": "99a2830",
       "updated_at": "2026-12-08",
-      "acceptance_status": "staging_verified_production_held",
+      "acceptance_status": "staging_verified_production_approved",
       "evidence": "docs/sprints/evidence/SPRINT-0041/REVIEW.md",
-      "implementation_commit": "0fe909cc3b7b6953a7b2576c7fbedf31ddf798b6"
+      "implementation_commit": "a78677c7c8d2466b5a0b678ba3e0cc92d71d6b81"
     }
   ]
 }
