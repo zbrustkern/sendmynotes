@@ -32,7 +32,7 @@ import { FeedbackModal } from "./FeedbackModal";
 import { CARD_PRESETS, OCCASIONS, FONT_OPTIONS, CardPreset } from "@/lib/card-presets";
 import { ThematicSentiment } from "@/lib/thematic-sentiment";
 import { MailingAddress, RecipientOccasion, SavedAddress } from "@/lib/types";
-import { trackEvent } from "@/lib/telemetry";
+import { getSessionId, trackEvent } from "@/lib/telemetry";
 import {
   trackGA4ViewItem,
   trackGA4BeginCheckout,
@@ -51,6 +51,7 @@ import { useAuth } from "@/context/AuthContext";
 import { AuthModal } from "./AuthModal";
 import { previewCheckoutPromotion, type CheckoutOfferSource } from "@/lib/checkout-promotion-client";
 import { useDeviceWallet } from "@/lib/device-wallet";
+import { readSocialAttribution } from "@/lib/stats/social-client";
 import { getStoredAttribution } from "./AttributionTracker";
 import Link from "next/link";
 
@@ -509,6 +510,8 @@ export function VendingMachineBuilder(props?: VendingMachineBuilderProps) {
           scheduledSendDate: scheduledSendDate || undefined,
           discountCode: source?.code,
           offerReference: source?.reference,
+          sessionId: getSessionId(),
+          socialAttribution: readSocialAttribution(),
           attribution: getStoredAttribution() || undefined,
           recipientOccasion: recipientOccasion || undefined,
         }),

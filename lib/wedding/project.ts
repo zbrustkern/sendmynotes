@@ -1,3 +1,5 @@
+import { socialCheckoutSnapshot } from "../stats/social-checkout";
+import { safeSocialPath } from "../stats/social-touch";
 import {studioProfile, studioProfileId, type StudioProfileId} from './profiles';
 import { randomInt, randomUUID } from 'node:crypto';
 import { sanitizeAttribution, sanitizeGoogleClientId, sanitizeUrlOrPath } from '../telemetry-schema';
@@ -51,7 +53,7 @@ export function sanitizeWeddingAttribution(raw: unknown): Record<string, unknown
   }
   const referrer = sanitizeUrlOrPath(typeof src.referrer === 'string' ? src.referrer : undefined);
   if (referrer) out.referrer = referrer;
-  const landingPath = sanitizeUrlOrPath(typeof src.landingPath === 'string' ? src.landingPath : undefined);
+  const landingPath = safeSocialPath(src.landingPath);
   if (landingPath) out.landingPath = landingPath;
   const googleClientId = sanitizeGoogleClientId(src.googleClientId);
   if (googleClientId) out.googleClientId = googleClientId;
@@ -65,12 +67,15 @@ export function sanitizeWeddingAttribution(raw: unknown): Record<string, unknown
   return Object.keys(out).length ? out : undefined;
 }
 
-export async function createWeddingProject(deviceId:string,sample=false,options:{attribution?:unknown;founderTest?:boolean;shard?:number;profile?:StudioProfileId}={}) {
+export async function createWeddingProject(deviceId:string,sample=false,options:{attribution?:unknown;socialAttribution?:unknown;founderTest?:boolean;shard?:number;profile?:StudioProfileId}={}) {
   const id=`wp_${randomUUID()}`,actorId=`wa_${randomUUID()}`,session=newWeddingSecret(),at=Date.now();
   const profile=studioProfileId(options.profile), studio=studioProfile(profile);
   const preset=CARD_PRESETS.find(p=>p.id===(profile==='kids'?'preset-bday-balloons-arch':profile==='corporate'?'preset-thinking-misty-pines':'preset-thankyou-botanical'))!;
   const attribution=sanitizeWeddingAttribution(options.attribution);
   const project:WeddingProject={id,profile,revision:1,ownerId:actorId,sharedBody:sample?studio.sampleBody:studio.defaultBody,signOff:sample?studio.sampleSignOff:studio.defaultSignOff,handwriting:studio.suggestedFonts[0],cover:{kind:'preset',id:preset.id,url:preset.imageUrl},returnAddress:{...blankWeddingAddress(),firstName:'',lastName:''},templates:[],purchasedCount:0,activeBatchId:null,householdCount:sample?studio.sampleSize:0,sampleProject:sample,founderTest:options.founderTest===true,writingMode:'shared',createdAt:at,updatedAt:at,expiresAt:at+PROJECT_RETENTION_DAYS*WEDDING_DAY,claimedAt:null,pilotInviteId:null,...(attribution?{attribution}:{})};
+  if (process.env.SOCIAL_CAPTURE_ENABLED === "true") {
+    project.socialAttribution = socialCheckoutSnapshot(options.socialAttribution, Boolean(attribution?.optOut || attribution?.gpc), at);
+  }
   const member:WeddingMember={id:actorId,role:'owner',uid:null,canPay:true,canExport:true,revoked:false,createdAt:at,updatedAt:at};
   const limits=firestoreDb.collection('weddingStartLimits');
   const rateRef=limits.doc(weddingHash(deviceId));
@@ -138,7 +143,8 @@ export async function weddingState(actor:WeddingActor,options:{limit?:number;cur
     }
     // Private object keys belong to trusted server consumers only; UI uses the authorized artwork endpoint.
     const {masterKey: _privateKey,...cover}=project.cover;
-    return {project:{...project,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
+    const {pendingSocialCheckout: _pending, socialAttribution: _social, ...publicProject} = project;
+    return {project:{...publicProject,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
   });
 }
 async function validateCover(tx:Tx,project:WeddingProject) {

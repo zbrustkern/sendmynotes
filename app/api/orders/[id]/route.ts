@@ -153,6 +153,9 @@ export async function GET(
       const purchaseMeasurement = await projectPurchaseMeasurementForOrder(order, order.purchaseMeasurement);
       const orderForResponse = stripPrivateRetention(stripPrivateOrderMedia(order)) as Order & { viewToken?: string };
       delete orderForResponse.viewToken;
+      delete orderForResponse.socialAttribution;
+      delete orderForResponse.checkoutStartedAt;
+      delete orderForResponse.checkoutLineageId;
       const deliveries = order.multiSend ? await listMultiSendDeliveries(order.id) : [];
       return NextResponse.json({
         accessKind: validCheckoutToken ? "checkout" : "admin",

@@ -1,3 +1,4 @@
+import { resolveFamilyDecision } from "@/lib/stats/family-policy";
 import {
   AdminMeasurementReport, ReportChannel, ReportOrderInput, ReportPeriod, ReportRecordMode,
   ReportReconciliationEntry, ReportScope, SourceCoverage, REPORT_TIME_ZONE,
@@ -108,7 +109,7 @@ export function classification(order: ReportOrderInput, sidecar?: ReportReconcil
   if (order.isFounderTest === true || order.isTest === true || order.paymentMode === "stripe_test" || order.paymentMode === "local_mock" || order.purchaseMeasurement?.reason === "test_payment" || sidecar?.classification === "founder_test") return "founder";
   if (order.isComp === true || order.commercialKind === "studio_comp" || sidecar?.classification === "comp") return "comp";
   if (order.origin === "ADMIN_COMP" || order.commercialKind === "admin_comp_balance" || sidecar?.classification === "admin_origin") return "admin";
-  if (sidecar?.classification === "friends_family") return "friends_family";
+  if (resolveFamilyDecision(order.familyDecision, sidecar)) return "friends_family";
   if (sidecar?.classification === "independent_customer") return "customer";
   if (sidecar?.classification === "unresolved") return "unresolved";
   const m = order.purchaseMeasurement;
@@ -211,7 +212,7 @@ export function aggregateMeasurementReport(input: AggregateInput): AdminMeasurem
     if (scope.channel !== "all" && channelFor(order).group !== scope.channel) continue;
     const sidecar = sidecarByOrder.get(order.id);
     let type = classification(order, sidecar);
-    if (sidecar?.classification === "independent_customer" && type !== "customer") exceptions.push({ orderId: order.id, code: "classification_conflict" });
+    if (sidecar?.classification === "independent_customer" && type !== "customer" && type !== "friends_family") exceptions.push({ orderId: order.id, code: "classification_conflict" });
     if (conflictingSidecarIds.has(order.id) || conflictingOrderIds.has(order.id)) { exceptions.push({ orderId: order.id, code: "conflicting_evidence" }); type = "unresolved"; }
     const m = order.purchaseMeasurement;
     const sidecarCapture = sidecar?.classification === "independent_customer" && sidecar.liveMode === true && sidecar.currency === "USD" &&

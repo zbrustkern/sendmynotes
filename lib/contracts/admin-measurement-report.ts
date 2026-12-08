@@ -55,6 +55,7 @@ export interface AdminMeasurementReport {
 }
 
 export interface ReportOrderInput {
+  familyDecision?: import("../stats/family-policy").FamilyDecision;
   id: string;
   sessionId?: string;
   createdAt?: number | string | { seconds?: number; _seconds?: number };

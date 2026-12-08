@@ -47,6 +47,7 @@ import {
   trackMetaInitiateCheckout,
   trackMetaAddPaymentInfo,
 } from "@/lib/meta-ads";
+import { readSocialAttribution } from "@/lib/stats/social-client";
 import { getStoredAttribution } from "@/components/AttributionTracker";
 import { useAuth } from "@/context/AuthContext";
 import { AlertCircle } from "lucide-react";
@@ -1918,6 +1919,7 @@ export function EntryPrototypeClient({
           discountCode: offer?.code,
           offerReference: offer?.reference,
           secondCard: requestedSecondCard,
+          socialAttribution: readSocialAttribution(),
           attribution: getStoredAttribution() || undefined,
           followupLink: getStoredFollowupLink(),
           sessionId: getSessionId(),

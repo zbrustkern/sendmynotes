@@ -131,7 +131,7 @@ export async function createAdminCompOrder(input: AdminCompOrderRequest, actor: 
   const reviewOnly = isReviewOnlyAdminComp();
   const due = quote.customerPayableCents;
   if (due > 0 && due < STRIPE_MINIMUM_USD_CENTS) throw new Error("Positive customer balances below Stripe’s $0.50 minimum cannot be accepted.");
-  const order: Order = {
+  const order: Order & { completedAt?: number } = {
     id: orderId,
     operationId: `admin_comp_${idempotencyDocId.slice(0, 24)}`,
     origin: "ADMIN_COMP",
@@ -160,6 +160,9 @@ export async function createAdminCompOrder(input: AdminCompOrderRequest, actor: 
     viewToken,
     createdAt: now,
     updatedAt: now,
+    // The acceptance transaction completes a verified zero-balance checkout.
+    // Dispatch/hold updates and idempotent retries must retain this original time.
+    ...(due === 0 ? { completedAt: now } : {}),
   };
   const idemRecord = { idempotencyKeyHash: idempotencyDocId, requestHash: digest, orderId, actor, createdAt: now };
   let wasDuplicate = false;

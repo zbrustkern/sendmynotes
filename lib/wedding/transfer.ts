@@ -178,7 +178,10 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
     }
     // A fresh core-owned private project is never exposed until the atomic copy
     // and source fence finish. Failure can leave only an empty expiring project.
-    const fresh=claim.replay?null:await createWeddingProject(account?ownerKey:deviceToken);
+    const fresh=claim.replay?null:await createWeddingProject(account?ownerKey:deviceToken, false, {
+      attribution: req.headers.get("sec-gpc") === "1" ? { gpc: true } : body.attribution,
+      socialAttribution: body.socialAttribution,
+    });
     const session=claim.replay?newWeddingSecret():{token:fresh!.token,id:fresh!.sessionId};
     let adopted:{assetId:string;url:string}|undefined;
     if(!claim.replay&&ownedFront) {
@@ -223,7 +226,12 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
         settings.cover={kind:'upload',id:asset.id,url:`/api/wedding/artwork?id=${asset.id}`,orientation:asset.orientation ?? 'portrait',hash:asset.sha256,masterKey:asset.storageKey};
       }
       const greetingReviewIds=households.filter(r=>r.greetingNeedsReview).map(r=>r.id);
-      tx.update(weddingProjectRef(projectId),{...settings,revision:project.revision+1,householdCount:households.length,updatedAt:Date.now(),paymentReconciliationRequired:false});
+      // The verified unpaid multi-send and its first studio reservation are one checkout.
+      const pending = process.env.SOCIAL_CAPTURE_ENABLED === "true" && prior?.checkoutLineageId && prior.checkoutStartedAt
+        ? { pendingSocialCheckout: { checkoutLineageId: prior.checkoutLineageId, checkoutStartedAt: prior.checkoutStartedAt,
+          socialAttribution: project.socialAttribution?.state === "unknown" ? project.socialAttribution : prior.socialAttribution ?? { state: "unknown" } } }
+        : {};
+      tx.update(weddingProjectRef(projectId),{...settings,...pending,revision:project.revision+1,householdCount:households.length,updatedAt:Date.now(),paymentReconciliationRequired:false});
       if(artworkSource&&ownedFront&&adopted)tx.create(weddingProjectRef(projectId).collection('transferSources').doc('cover'),{version:1,source:artworkSource,ownerUid:account!.uid,sha256:ownedFront.sha256,assetId:adopted.assetId,createdAt:Date.now()});
       for(const row of households)tx.create(weddingProjectRef(projectId).collection('households').doc(row.id),row);
       if(prior)tx.update(firestoreDb.collection('orders').doc(prior.id),{status:'FAILED',fulfillmentStatus:'WEDDING_TRANSFERRED',fulfillmentError:'Prior unpaid payment was canceled before transfer.',updatedAt:Date.now()});

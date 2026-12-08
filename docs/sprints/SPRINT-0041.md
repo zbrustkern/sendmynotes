@@ -1,10 +1,10 @@
 # Sprint 0041 — Organic social attribution and read-only reporting for Muse
 
-**Revision 2 · December 8, 2026 · Codex-only planning handoff · Base `origin/main` at `99a2830`**
+**Revision 3 · December 8, 2026 · Codex-only planning handoff · Base `origin/main` at `99a2830`**
 
 Supersedes the December 7 review draft. The founder approved ongoing multi-campaign access, automatic slug validation, a reversible Friends & Family control in admin, and net revenue after refunds and disputes. The first experiment supplies the acceptance window. The endpoint continues afterward.
 
-**Status** — Plan only. No implementation, key, deployment or production validation is represented here. For independent review, check the source references, work through the fixture and return blockers with file and line evidence. For execution, use a clean branch from fetched main, verify any changes since the baseline, and preserve the dirty `codex/multi-send-staging-20261109` checkout. Do not run fulfillment scripts as audit checks. Production release is a separate decision.
+**Status** — Approved for implementation and staging only. No implementation, key, deployment or production validation is represented here. For independent review, check the source references, work through the fixture and return blockers with file and line evidence. For execution, use a clean branch from fetched main, verify any changes since the baseline, and preserve the dirty `codex/multi-send-staging-20261109` checkout. Do not run fulfillment scripts as audit checks. Production release is a separate decision.
 
 ## Pyramid index
 
@@ -79,7 +79,7 @@ The following are code findings, not production conversion measurements. Recheck
 | `excluded_test_orders`, `excluded_free_orders` | Completed test/mock/founder/sample orders and completed zero-dollar promotional or comp orders respectively. Do not count unpaid drafts. |
 | `excluded_friends_family_orders`, `excluded_other_orders`, `unresolved_orders` | Reviewed friends/family, other excluded commercial activity such as admin-origin purchases, and ambiguous completed purchases awaiting reconciliation. These contribute no revenue. |
 
-For a later friends/family mark, remove gross, net, refunds and disputes for that parent, then recompute its original day. Undo restores the previous classification and recalculates using current evidence.
+For a later friends/family mark, remove gross, net, refunds and disputes for that parent, then recompute its original day. Undo clears the family exclusion and recalculates using current evidence.
 
 Apply mutually exclusive precedence to completed orders — test, free/comp, friends/family, other excluded, unresolved, then eligible. Require trustworthy evidence of independent status under the reviewed policy. Do not infer relationships from names, email or price. Flag conflicting evidence, unmatched refunds and over-refunds for review. Preserve existing financial records.
 
@@ -170,7 +170,7 @@ Define the typed report, synthetic fixtures and separate coverage cutovers. Trac
 - Fix `lib/wedding/refunds.ts:194–207`. The PaymentIntent resolver at `lib/financial-ledger.ts:528–533` discards charge IDs. Use `typeof refund.charge === "string" ? refund.charge : refund.charge?.id` and `occurredAt: refund.created * 1000`. Verify both webhook orders against immutable relationship checks at ledger lines 236–245 and webhook lines 315–390. Preserve strict conflict detection. Flag legacy mismatches for explicit reconciliation.
 - Resolve studio adjustments by `paymentIntentId` → `fact_cap_${paymentIntentId}` → `operationId` (batch ID at `lib/wedding/checkout.ts:1025`). Never depend on studio refund `orderId`. Read captures in range and fetch later corrections using single-field payment-intent `in` queries in groups of at most 30. Filter refund and dispute facts in memory, check mode, currency and provider identity, and deduplicate. Include webhook dispute handling at `app/api/webhooks/stripe/route.ts:398–420`.
 - Set immutable `completedAt` once on successful free/comp completion through `app/api/checkout/complete-free-order/route.ts` and `app/api/admin/comp/orders/route.ts` or their actual completion helper. Pre-cutover only, use `completedAt ?? createdAt` for known completed exclusions with partial coverage. Never use mutable update time.
-- Add a visible **Mark Friends & Family** and **Undo** action in `/admin` for `orders` and `weddingBatches` (`wb_*`). A separate mutation route must use `verifyAdminAuth`, validate target and environment, prevent stale overwrites and atomically audit actor, time, target, before/after and revision. Undo restores prior evidence. Keep the latest classification keyed by typed parent and audit history separate. Preserve existing reviewed decisions and `lib/admin-measurement-report.ts` behavior. Do not flood the capped reader in `lib/admin-measurement-source.ts:11` (`RECONCILIATION_CAP = 100`). Test 101 decisions. Muse cannot invoke this route.
+- Add a visible **Mark Friends & Family** and **Undo** action in `/admin` for `orders` and `weddingBatches` (`wb_*`). A separate mutation route must use `verifyAdminAuth`, validate target and environment, prevent stale overwrites and atomically audit actor, time, target, before/after and revision. A newer admin decision overrides a legacy admin_measurement_reconciliation manifest. An explicit undo is a persisted decision that clears the earlier friends_family exclusion, including legacy marks, without losing independent test, comp or unresolved safeguards. Use server timestamps with admin winning ties. Test mark, undo and replay against older manifests without changing the legacy report contract. Keep the latest classification keyed by typed parent and audit history separate. Preserve existing reviewed decisions and `lib/admin-measurement-report.ts` behavior. Do not flood the capped reader in `lib/admin-measurement-source.ts:11` (`RECONCILIATION_CAP = 100`). Test 101 decisions. Muse cannot invoke this route.
 
 ### 5. Serve the read-only report · 3–4 hours
 

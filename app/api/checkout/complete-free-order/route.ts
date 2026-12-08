@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
           throw new Error("ORDER_NOT_FOUND");
         }
 
-        const existingOrder = orderDoc.data() as Order;
+        const existingOrder = orderDoc.data() as Order & { completedAt?: number };
         if (!existingOrder.viewToken || !constantTimeStringEqual(checkoutToken, existingOrder.viewToken)) {
           throw new Error("ORDER_NOT_FOUND");
         }
@@ -115,9 +115,14 @@ export async function POST(req: NextRequest) {
         });
         if (!redemption.redeemed) throw new Error(redemption.error || "This offer is unavailable.");
 
+        // Checkout completes when the zero balance is accepted, independently
+        // of supplier dispatch, address deferral, or later fulfillment retries.
+        const completedAt = existingOrder.completedAt ?? Date.now();
+
         // Atomically claim DISPATCHING lock on order
         transaction.update(orderRef, {
           status: "DISPATCHING",
+          completedAt,
           dispatchStartedAt: Date.now(),
           customerEmail: finalEmail,
           paymentMethod: "PROMO_CODE",
@@ -130,6 +135,7 @@ export async function POST(req: NextRequest) {
           order: {
             ...existingOrder,
             status: "DISPATCHING",
+            completedAt,
             customerEmail: finalEmail,
             paymentMethod: "PROMO_CODE",
             discountCode: codeToVerify,

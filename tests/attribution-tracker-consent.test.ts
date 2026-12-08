@@ -33,6 +33,7 @@ function harness(enabled = true, path = "/") {
     "react/jsx-runtime": { jsx: () => null },
     "next/navigation": { useSearchParams: () => location.searchParams, usePathname: () => location.pathname },
     "@/lib/wedding/measurement": { isPrivateStudioEntry },
+    "@/lib/stats/social-client": { clearSocialAttribution: () => {}, observeSocialEntry: () => {} },
     "@/lib/telemetry": { getGoogleClientId: () => undefined },
     "@/lib/google-ads": { GA4_MEASUREMENT_ID: "" },
     "@/lib/order-attribution": { mayStoreGoogleClientId: () => false },

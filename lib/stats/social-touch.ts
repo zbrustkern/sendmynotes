@@ -1,0 +1,103 @@
+// This contract is independent of the 90-day ads attribution cache.
+export const SOCIAL_WINDOW_MS = 30 * 86_400_000;
+
+export interface SocialTouch {
+  utmSource: "instagram" | "facebook" | "other";
+  utmMedium: "organic_social" | "other";
+  utmCampaign: string;
+  utmContent: string;
+  landingPath: string;
+  observedAt: number;
+}
+
+export interface SocialAttribution {
+  state: "tagged" | "no_utm" | "unknown" | "other";
+  first?: SocialTouch;
+  last?: SocialTouch;
+  landingPath?: string | null;
+}
+
+const publicPaths = new Set([
+  "/", "/new", "/send", "/thank-you", "/thank-you/wedding", "/thank-you/kids-birthday", "/send/group",
+  "/send/thank-you", "/send/sympathy", "/send/congratulations", "/send/birthday",
+  "/send/anniversary", "/send/get-well", "/send/thinking-of-you",
+]);
+
+export function safeSocialPath(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const path = raw.split(/[?#]/, 1)[0];
+  return publicPaths.has(path) ? path : null;
+}
+
+// Only impersonal publishing codes belong in UTM labels. Never reflect rejected strings.
+export function safeSocialSlug(raw: unknown): string {
+  return typeof raw === "string" && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(raw)
+    && !/\d(?:[_-]*\d){6}|^(?:https?|www)[_-]|^(?:pi|ch|wb|sess|ord|order|cs|re|cus|evt|tok)_|[a-f0-9]{24}/.test(raw)
+    ? raw : "other";
+}
+
+function cleanTouch(raw: unknown, now: number): SocialTouch | undefined {
+  if (!raw || typeof raw !== "object") return;
+  const { utmSource, utmMedium, utmCampaign, utmContent, landingPath, observedAt } = raw as Record<string, unknown>;
+  const path = safeSocialPath(landingPath);
+  if (!path || typeof observedAt !== "number" || !Number.isSafeInteger(observedAt)
+    || observedAt > now + 300_000 || observedAt <= now - SOCIAL_WINDOW_MS) return;
+  if (utmSource === "other" && utmMedium === "other") return otherTouch(path, observedAt);
+  if ((utmSource !== "instagram" && utmSource !== "facebook") || utmMedium !== "organic_social") return;
+  return {
+    utmSource, utmMedium, utmCampaign: safeSocialSlug(utmCampaign), utmContent: safeSocialSlug(utmContent),
+    landingPath: path, observedAt,
+  };
+}
+
+function otherTouch(landingPath: string, observedAt: number): SocialTouch {
+  return { utmSource: "other", utmMedium: "other", utmCampaign: "other", utmContent: "other", landingPath, observedAt };
+}
+
+export function sanitizeSocialAttribution(raw: unknown, now = Date.now()): SocialAttribution {
+  if (!raw || typeof raw !== "object" || !Number.isFinite(now)) return { state: "unknown" };
+  const candidate = raw as Record<string, unknown>;
+  if (candidate.state === "no_utm" && !candidate.first && !candidate.last) {
+    return { state: "no_utm", landingPath: safeSocialPath(candidate.landingPath) };
+  }
+  const last = cleanTouch(candidate.last, now);
+  if (!last || candidate.state !== (last.utmSource === "other" ? "other" : "tagged")) return { state: "unknown" };
+  const first = cleanTouch(candidate.first, now);
+  return {
+    state: last.utmSource === "other" ? "other" : "tagged", first: first && first.observedAt <= last.observedAt ? first : last,
+    last, landingPath: last.landingPath,
+  };
+}
+
+export function socialEntry(
+  url: URL, prior: SocialAttribution, now: number,
+): { snapshot: SocialAttribution; landing?: SocialTouch } | null {
+  const landingPath = safeSocialPath(url.pathname);
+  const query = url.searchParams;
+  if (!landingPath || query.getAll("return").includes("payment") ||
+    ["redirect_status", "payment_intent", "payment_intent_client_secret", "token", "viewToken", "followupRef",
+      "transfer", "transferToken", "secret", "code", "discount", "promo"].some(key => query.has(key)) ||
+    new URLSearchParams(url.hash.slice(1)).has("wedding")) return null;
+
+  const valid = sanitizeSocialAttribution(prior, now);
+  const one = (key: string) => query.getAll(key).length === 1 ? query.get(key) : null;
+  const utmSource = one("utm_source");
+  let last: SocialTouch;
+  if ((utmSource === "instagram" || utmSource === "facebook") && one("utm_medium") === "organic_social") {
+    last = {
+      utmSource, utmMedium: "organic_social", utmCampaign: safeSocialSlug(one("utm_campaign")),
+      utmContent: safeSocialSlug(one("utm_content")), landingPath, observedAt: now,
+    };
+  } else if (["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "gclid", "wbraid", "gbraid", "fbclid"]
+    .some(key => query.has(key))) {
+    // Preserve the role and age of a superseding campaign without copying unrelated fields.
+    last = otherTouch(landingPath, now);
+  } else {
+    return { snapshot: valid.last ? valid : { state: "no_utm", landingPath } };
+  }
+  const tagged = last.utmSource !== "other";
+  return {
+    snapshot: { state: tagged ? "tagged" : "other", first: valid.first ?? last, last, landingPath },
+    ...(tagged ? { landing: last } : {}),
+  };
+}

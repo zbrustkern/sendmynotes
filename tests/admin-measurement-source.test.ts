@@ -106,7 +106,22 @@ async function testV2AttributionIsProjectedWithSessionBinding() {
   assert.ok(db.calls.some((call) => call.includes("metadata.attributionV2")), "source projection explicitly selects V2 telemetry snapshots");
 }
 
+async function testFamilyOverlaysDoNotConsumeManifestCapacity() {
+  const records = Array.from({ length: 101 }, (_, i) => ({ id: "ord_" + i }));
+  const privatePath = "system_config/admin_measurement_reconciliation/entries/report_production";
+  const db = new FakeDb({ records: {
+    orders: records,
+    [privatePath + "/familyCurrent"]: records.map(row => ({ ...row, kind: "order", marked: true, environment: "production", decidedAt: 123, revision: 1 })),
+  } });
+  const result = await readMeasurementSources(null, null, undefined, { db, isMock: false, expectedProject: "sendmynotes-2a417", actualProject: "sendmynotes-2a417", nodeEnv: "test" });
+  assert.equal(result.orders.filter(order => order.familyDecision?.marked).length, 101);
+  assert.equal(result.coverage.reconciliation.status, "complete");
+  assert.equal(result.coverage.reconciliation.count, 0);
+  assert.equal(RECONCILIATION_CAP, 100);
+}
+
 async function main() {
+  await testFamilyOverlaysDoNotConsumeManifestCapacity();
   await testRuntimeGatesBeforeReads();
   await testIndependentCappedReadsNoWrites();
   await testReadFailureAndDeadlineAreLocalToSource();

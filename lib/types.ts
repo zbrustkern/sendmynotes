@@ -1,3 +1,4 @@
+import type { SocialCheckoutFields } from "./stats/social-checkout";
 import type { UploadOrderMaster } from "./upload/contracts";
 import type { AttributionSnapshotV2 } from "./attribution-contract";
 import type { MultiSendParentSnapshot } from "./multi-send/contracts";
@@ -100,7 +101,7 @@ export interface OrderAttribution {
   expiresAt?: number;
 }
 
-export interface Order {
+export interface Order extends SocialCheckoutFields {
   /** Source of a voluntary restart in the original buyer's verified browser session. */
   secondCardSourceOrderId?: string;
   secondCardMode?: 'offer' | 'baseline';

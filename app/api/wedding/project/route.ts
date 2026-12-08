@@ -33,7 +33,7 @@ export async function POST(req:Request) {
       // Retrying the initial request with its cookie resumes the existing project.
       if(weddingCookie(req)&&body.new!==true){try{return weddingJson(await weddingState(await requireWeddingActor(req)));}catch(error){if(!(error instanceof WeddingError)||!['unauthorized','session_expired','not_found'].includes(error.code))throw error;}}
       const device=weddingCookie(req,WEDDING_DEVICE_COOKIE)||newWeddingSecret().token;
-      const created=await createWeddingProject(device,body.sample===true,{attribution:req.headers.get("sec-gpc")==="1"?{gpc:true}:body.attribution,founderTest:isWeddingFounderCohortRequest(req)||isFounderDevice(req),profile:requestStudio(req)}),actor=await requireWeddingActor(withSession(req,created.token));
+      const created=await createWeddingProject(device,body.sample===true,{socialAttribution:body.socialAttribution,attribution:req.headers.get("sec-gpc")==="1"?{gpc:true}:body.attribution,founderTest:isWeddingFounderCohortRequest(req)||isFounderDevice(req),profile:requestStudio(req)}),actor=await requireWeddingActor(withSession(req,created.token));
       const response=weddingJson({...await weddingState(actor),projectCreated:true,testActivity:Boolean(actor.founderCohort||actor.pilot||isFounderDevice(req))},201);setWeddingCookie(response,created.token,studioSessionCookie(req));setWeddingCookie(response,device,WEDDING_DEVICE_COOKIE);return response;
     }
     if(body.action==='redeem'){

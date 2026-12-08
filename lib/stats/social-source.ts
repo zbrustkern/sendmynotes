@@ -1,0 +1,241 @@
+import type { Firestore, Query } from "firebase-admin/firestore";
+import { readFamilyEvidence } from "./family-decisions";
+import { validFamilyParent } from "./family-policy";
+import {
+  eventTime,
+  parentId,
+  type Evidence,
+  type Fact,
+  type Landing,
+  type Parent,
+  type Range,
+} from "./social-report";
+
+const parentFields = [
+  "createdAt",
+  "completedAt",
+  "checkoutStartedAt",
+  "checkoutLineageId",
+  "socialAttribution",
+  "attribution.utmSource",
+  "attribution.utmMedium",
+  "attribution.utmCampaign",
+  "attribution.utmContent",
+  "attribution.capturedAt",
+  "attribution.landingPath",
+  "attribution.optOut",
+  "attribution.gpc",
+  "paymentMode",
+  "isTest",
+  "sampleBatch",
+  "isFounderTest",
+  "founderTest",
+  "isComp",
+  "paymentMethod",
+  "origin",
+  "status",
+  "amountInCents",
+  "finalAmountInCents",
+  "stripePaymentId",
+  "paymentIntentId",
+  "capturedCents",
+  "commercialKind",
+  "purchaseMeasurement.reason",
+  "purchaseMeasurement.refundStatus",
+  "refundedAmountInCents",
+  "refundedCents",
+  "refundStatus",
+  "disputeStatus",
+];
+const factFields = [
+  "factType",
+  "provider",
+  "providerObjectId",
+  "paymentIntentId",
+  "operationId",
+  "orderId",
+  "commercialKind",
+  "amountCents",
+  "currency",
+  "livemode",
+  "occurredAt",
+  "providerCaptureEventAt",
+  "providerRefundStatus",
+  "providerRelationshipStatus",
+];
+const SOURCE_CAP = 4000;
+const PARENT_CAP = 1200;
+const CORRECTION_CAP = 2400;
+async function bounded(query: Query, cap = SOURCE_CAP) {
+  const snap = await query.limit(cap + 1).get();
+  if (snap.size > cap) throw Error("source cap");
+  return snap.docs;
+}
+export async function loadSocialEvidence(range: Range): Promise<Evidence> {
+  const { assertSafeRuntime } = await import("../admin-measurement-source");
+  const { firestoreDb } = await import("../firebase-admin");
+  assertSafeRuntime();
+  return readEvidence(range, firestoreDb, readFamilyEvidence);
+}
+export async function readEvidence(
+  range: Range,
+  db: Firestore,
+  decisions: typeof readFamilyEvidence,
+): Promise<Evidence> {
+  const deadline = Date.now() + 12000;
+  const check = () => {
+    if (Date.now() > deadline) throw Error("deadline");
+  };
+  const period = (collection: string, field: string) =>
+    db
+      .collection(collection)
+      .where(field, ">=", range.start)
+      .where(field, "<", range.end);
+  const parents = new Map<string, Parent>();
+  const facts = new Map<string, Fact>();
+  const config = await db
+    .collection("system_config")
+    .doc("social_reporting")
+    .get();
+  if (config.data()?.disabled === true) throw Error("disabled");
+  const cutovers = config.data() ?? {};
+  const [visits, observed, verified, orders, batches, completed, legacy] =
+    await Promise.all([
+      bounded(
+        period("social_landing_sessions", "receivedAt").select(
+          "receivedAt",
+          "utmSource",
+          "utmMedium",
+          "utmCampaign",
+          "utmContent",
+          "landingPath",
+        ),
+      ),
+      bounded(period("financial_facts", "occurredAt").select(...factFields)),
+      bounded(
+        period("financial_facts", "providerCaptureEventAt").select(
+          ...factFields,
+        ),
+      ),
+      bounded(
+        period("orders", "checkoutStartedAt").select(...parentFields),
+        PARENT_CAP,
+      ),
+      bounded(
+        period("weddingBatches", "checkoutStartedAt").select(...parentFields),
+        PARENT_CAP,
+      ),
+      bounded(
+        period("orders", "completedAt").select(...parentFields),
+        PARENT_CAP,
+      ),
+      !cutovers.orders || range.start < cutovers.orders
+        ? bounded(
+            period("orders", "createdAt").select(...parentFields),
+            PARENT_CAP,
+          )
+        : [],
+    ]);
+  for (const d of [...orders, ...completed, ...legacy])
+    parents.set(d.id, { ...d.data(), kind: "order", id: d.id } as Parent);
+  for (const d of batches)
+    parents.set(d.id, { ...d.data(), kind: "batch", id: d.id } as Parent);
+  const intents = new Set<string>();
+  const missing = new Set<string>();
+  for (const d of [...observed, ...verified]) {
+    const f = d.data() as Fact;
+    if (
+      f.factType !== "capture" ||
+      eventTime(f) < range.start ||
+      eventTime(f) >= range.end
+    )
+      continue;
+    if (!f.providerObjectId || d.id !== "fact_cap_" + f.providerObjectId)
+      throw Error("invalid capture");
+    facts.set(d.id, f);
+    intents.add(f.providerObjectId);
+    const id = parentId(f);
+    if (
+      id &&
+      !parents.has(id) &&
+      validFamilyParent(id.startsWith("wb_") ? "batch" : "order", id)
+    )
+      missing.add(id);
+  }
+  if (parents.size + missing.size > PARENT_CAP || intents.size > PARENT_CAP)
+    throw Error("parent cap");
+  // Capture may be days after checkout. Fetch exact parents outside the start window.
+  const ids = [...missing];
+  for (let i = 0; i < ids.length; i += 100) {
+    check();
+    const refs = ids
+      .slice(i, i + 100)
+      .map((id) =>
+        db
+          .collection(id.startsWith("wb_") ? "weddingBatches" : "orders")
+          .doc(id),
+      );
+    for (const d of await db.getAll(...refs, { fieldMask: parentFields })) {
+      if (d.exists)
+        parents.set(d.id, {
+          ...d.data(),
+          id: d.id,
+          kind: d.id.startsWith("wb_") ? "batch" : "order",
+        } as Parent);
+    }
+  }
+  const keys = [...intents];
+  let remaining = CORRECTION_CAP;
+  for (let i = 0; i < keys.length; i += 30) {
+    check();
+    // No date predicate here. Refunds and disputes restate the earlier capture.
+    const changes = await bounded(
+      db
+        .collection("financial_facts")
+        .where("paymentIntentId", "in", keys.slice(i, i + 30))
+        .select(...factFields),
+      remaining,
+    );
+    remaining -= changes.length;
+    for (const d of changes) facts.set(d.id, d.data() as Fact);
+  }
+  check();
+  const family = await decisions(
+    [...parents.values()].map(({ kind, id }) => ({ kind, id })),
+  );
+  for (const p of parents.values()) {
+    const e = family.get(p.id);
+    p.family = e?.family;
+    p.legacy = e?.legacy?.classification;
+    if (e?.legacy) {
+      const rev = e.legacy;
+      p.reviewedRefundStatus = rev.refundStatus;
+      p.reviewedDispute = rev.disputeStatus === "disputed";
+      p.refundedAmountInCents = Math.max(
+        p.refundedAmountInCents ?? 0,
+        rev.refundedAmountInCents ?? 0,
+      );
+      if (
+        rev.classification === "independent_customer" &&
+        ((rev.paymentIntentId &&
+          rev.paymentIntentId !== (p.stripePaymentId ?? p.paymentIntentId)) ||
+          (rev.amountInCents != null &&
+            rev.amountInCents !==
+              (p.capturedCents ?? p.finalAmountInCents ?? p.amountInCents)) ||
+          rev.liveMode === false ||
+          (rev.currency && rev.currency.toLowerCase() !== "usd"))
+      )
+        p.legacy = "unresolved";
+    }
+  }
+  return {
+    parents: [...parents.values()],
+    facts: [...facts.values()],
+    landings: visits.map((d) => d.data() as Landing),
+    cutovers: {
+      sessions: cutovers.sessions,
+      checkout_starts: cutovers.checkout_starts,
+      orders: cutovers.orders,
+    },
+  };
+}

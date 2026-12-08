@@ -1,4 +1,5 @@
 import "server-only";
+import type { FamilyDecision } from "@/lib/stats/family-policy";
 import * as admin from "firebase-admin";
 import { FieldPath } from "firebase-admin/firestore";
 import { firestoreDb, isFirestoreMock } from "@/lib/firebase-admin";
@@ -85,8 +86,24 @@ export async function readMeasurementSources(startUtc: string | null, endUtc: st
   const ordersTask = (async () => {
     const db = testOptions?.db ?? firestoreDb;
     const fields = ["createdAt", "sessionId", "amountInCents", "stripePaymentId", "paymentMode", "paymentMethod", "isTest", "isFounderTest", "isComp", "origin", "commercialKind", "purchaseMeasurement", "refundStatus", "refundedAmountInCents", "disputeStatus", "campaignId", "source", "attribution.utmSource", "attribution.utmMedium", "attribution.utmCampaign", "attribution.gclid", "attribution.wbraid", "attribution.gbraid", "attribution.fbclid", "attribution.attributionV2"];
-    const snap: any = await timed(db.collection("orders").select(...fields).orderBy(FieldPath.documentId()).limit(ORDER_CAP + 1).get(), testOptions?.deadlineMs ?? DEADLINE_MS);
-    return { rows: snap.docs.slice(0, ORDER_CAP).map((doc: any) => { const data = doc.data() ?? {}; return { id: doc.id, ...data, attribution: normalizeAttribution(data?.attribution, data?.sessionId), sessionId: safeSessionKey(data?.sessionId) }; }), coverage: boundedSourceCoverage(snap.size, ORDER_CAP) };
+    // Private admin decisions have their own bounded overlay and never consume legacy manifest slots.
+    const env = (testOptions?.expectedProject ?? expectedProject()) === "sendmynotes-staging" ? "staging" : "production";
+    const family = db.collection(REPORT_PRIVATE_COLLECTION_PATH).doc(`report_${env}`).collection("familyCurrent");
+    const [snap, decisions] = await timed(Promise.all([
+      db.collection("orders").select(...fields).orderBy(FieldPath.documentId()).limit(ORDER_CAP + 1).get(),
+      family.where("kind", "==", "order").select("kind", "id", "marked", "environment", "decidedAt", "revision").limit(ORDER_CAP + 1).get(),
+    ]), testOptions?.deadlineMs ?? DEADLINE_MS);
+    if (decisions.size > ORDER_CAP) throw new Error("Family decision coverage exceeded.");
+    const byId = new Map<string, FamilyDecision>();
+    for (const doc of decisions.docs) {
+      const decision = doc.data() as FamilyDecision;
+      if (decision.kind !== "order" || !decision.id || decision.environment !== env ||
+          typeof decision.marked !== "boolean" || !Number.isFinite(decision.decidedAt) || byId.has(decision.id)) {
+        throw new Error("Invalid family decision.");
+      }
+      byId.set(decision.id, decision);
+    }
+    return { rows: snap.docs.slice(0, ORDER_CAP).map((doc: any) => { const data = doc.data() ?? {}; return { id: doc.id, ...data, familyDecision: byId.get(doc.id), attribution: normalizeAttribution(data?.attribution, data?.sessionId), sessionId: safeSessionKey(data?.sessionId) }; }), coverage: boundedSourceCoverage(snap.size, ORDER_CAP) };
   })();
   const telemetryTask = (async () => {
     const db = testOptions?.db ?? firestoreDb;

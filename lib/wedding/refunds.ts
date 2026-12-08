@@ -194,10 +194,11 @@ export async function applyWeddingRefund(refund: Stripe.Refund) {
     await recordPaymentRefundFact({
       refundId: refund.id,
       paymentIntentId: job.paymentIntentId,
-      chargeId: resolvePaymentIntentReference(refund.charge),
+      chargeId: typeof refund.charge === "string" ? refund.charge : refund.charge?.id,
       amountCents: refund.amount,
       currency: refund.currency,
       providerRefundStatus: "succeeded",
+      occurredAt: refund.created * 1000,
       livemode: isLive,
       commercialKind: isLive && !founderTest
         ? hasPromotion

@@ -1,3 +1,5 @@
+import { checkoutLineageKey, checkoutMeasurement, type SocialCheckoutFields } from "../stats/social-checkout";
+import { safeSocialPath } from "../stats/social-touch";
 import { prepareWeddingPromotion, finalizeWeddingPromotion } from "./promotion";
 import type { OfferCounterDelta } from "../offer-balances";
 import { randomUUID } from "node:crypto";
@@ -88,7 +90,7 @@ type Status =
   | "canceling"
   | "canceled"
   | "reconciliation";
-type Batch = {
+type Batch = SocialCheckoutFields & {
   id: string;
   projectId: string;
   actorId: string;
@@ -117,6 +119,7 @@ type Batch = {
   metaCapiSentAt?: number | null;
   studioProfile?: MeasuredStudio;
   founderTest?: boolean;
+  sampleBatch?: boolean;
   asterBlancheReferral?: boolean;
   settledAt?: number;
 };
@@ -235,7 +238,9 @@ function sanitizeWeddingAttribution(raw: unknown): OrderAttribution | undefined 
   const rawSnapshot = input.attributionV2 as { consentState?: unknown } | undefined;
   if (gpc || rawSnapshot?.consentState === "gpc_restricted") return { gpc: true };
   if (optOut || rawSnapshot?.consentState === "denied") return { optOut: true };
+  const landingPath = safeSocialPath(input.landingPath);
   const result: OrderAttribution = {
+    ...(landingPath ? { landingPath } : {}),
     ...(sanitizeAttributionSnapshot(input.attributionV2)
       ? { attributionV2: sanitizeAttributionSnapshot(input.attributionV2) }
       : {}),
@@ -448,7 +453,7 @@ export async function quoteWeddingSelection(
   selection: Selection[],
   reserveHash?: string,
   promotionCode?: string | { issuedId: string },
-  options?: { buyerEmail?: unknown; attribution?: unknown; founderDevice?: boolean },
+  options?: { buyerEmail?: unknown; attribution?: unknown; socialAttribution?: unknown; founderDevice?: boolean },
 ) {
   const runtime = reserveHash !== undefined ? requirePurchasing(Boolean(actor.founderCohort)) : resolveWeddingPaymentRuntime();
   assertRealWeddingSelection(selection.map(row => row.id));
@@ -531,12 +536,17 @@ export async function quoteWeddingSelection(
         "review_quote",
       );
     const now = Date.now();
-    const attribution = sanitizeWeddingAttribution(
-      options?.attribution ?? (project as { attribution?: unknown }).attribution,
-    );
+    // A stored project may predate consent withdrawal or have a different payer.
+    const attribution = sanitizeWeddingAttribution(options?.attribution);
+    const measurement = checkoutMeasurement({
+      key: checkoutLineageKey("studio", actor.projectId, batchId),
+      now, raw: options?.socialAttribution, prior: project.pendingSocialCheckout,
+      restricted: Boolean(attribution?.gpc || attribution?.optOut || actor.actorId !== project.ownerId),
+    });
     const expiresAt = Math.min(now + HOUR, savedPlan?.expiresAt ?? Infinity);
     const batch: Batch = {
       id: batchId,
+      ...measurement,
       projectId: actor.projectId,
       actorId: actor.actorId,
       status: "preparing",
@@ -554,9 +564,10 @@ export async function quoteWeddingSelection(
       paymentMode: runtime!.paymentMode,
       storageEnv: runtime!.storageEnv,
       studioProfile: resolveWeddingBatchStudio({}, project),
+      sampleBatch: hasWeddingSampleLines(quote),
       founderTest: Boolean(project.founderTest || actor.founderCohort || actor.pilot || options?.founderDevice),
       asterBlancheReferral: !attribution?.optOut && !attribution?.gpc &&
-        isAsterBlancheReferral(project.attribution ?? (attribution as Record<string, unknown> | undefined)),
+        Boolean(attribution) && isAsterBlancheReferral(project.attribution ?? (attribution as Record<string, unknown> | undefined)),
       coverOrientation: project.cover.orientation || "portrait",
       dispatchMode: configuredDispatchMode(),
       ...(buyerEmail ? { buyerEmail } : {}),
@@ -568,6 +579,8 @@ export async function quoteWeddingSelection(
     }
     tx.create(weddingBatchRef(batchId), batch);
     tx.update(ref, {
+      // Cancellation and expiry release the payment lock but keep this pending start.
+      ...(measurement.checkoutLineageId ? { pendingSocialCheckout: measurement } : {}),
       activeBatchId: batchId,
       activeHouseholdIds: selection.map((s) => s.id),
       activePricePlanCount: savedPlan ? selection.length : 0,
@@ -980,6 +993,7 @@ export async function settleWeddingIntent(pi: Stripe.PaymentIntent) {
     await finalizeWeddingPromotion(tx, b, "consume", pi.id);
     tx.update(ref, {
       ...clearLock,
+      ...(p.pendingSocialCheckout ? { pendingSocialCheckout: null } : {}),
       purchasedCount: b.quote.previouslyPurchased + b.quote.count,
       ...(b.quote.savedPlan && savedPlan ? {pricePlan: {...savedPlan, spentIds: [...savedPlan.spentIds, ...b.quote.lines.map(l => l.householdId)]}} : {}),
       paidHouseholds,

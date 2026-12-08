@@ -50,6 +50,10 @@ await withSafeTestHarness(async () => {
   assert.equal(await verifyMultiSendCheckoutOwner(ownedCheckout, ownerKey, "owned-order"), true);
   assert.equal(await verifyMultiSendCheckoutOwner(ownedCheckout, multiSendCheckoutOwnerKey({ checkoutId: ownedCheckout, userId: "verified-account-two" }), "owned-order"), false, "different authenticated account cannot use another account's group");
 
+  env.SOCIAL_CAPTURE_ENABLED = "true";
+  payload.socialAttribution = { state: "tagged", last: {
+    utmSource: "facebook", utmMedium: "organic_social", utmCampaign: "weekly", utmContent: "intro", landingPath: "/send", observedAt: Date.now(),
+  } };
   const created = await POST(request(payload));
   assert.equal(created.status, 200);
   const cookie = guestCookie(created, checkoutId);
@@ -78,6 +82,11 @@ await withSafeTestHarness(async () => {
   const replaced = await POST(request(changed, cookie));
   assert.equal(replaced.status, 200, "owner can replace a pending snapshot with its prior order capability");
   const replacement = await replaced.json();
+  const replacementParent = await getOrderById(replacement.orderId);
+  assert.ok(order?.checkoutLineageId);
+  assert.equal(replacementParent?.checkoutLineageId, order.checkoutLineageId);
+  assert.equal(replacementParent?.checkoutStartedAt, order.checkoutStartedAt);
+  assert.equal(replacementParent?.socialAttribution?.last?.utmContent, "intro");
   assert.notEqual(replacement.orderId, first.orderId, "a changed greeting receives a distinct immutable order snapshot");
   assert.equal((await getOrderById(first.orderId))?.status, "FAILED", "previous unpaid parent is retired before replacement");
 

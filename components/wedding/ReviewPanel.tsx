@@ -1,4 +1,5 @@
 "use client";
+import { readSocialAttribution } from "@/lib/stats/social-client";
 import { useState, useEffect, useRef } from "react";
 import { loadStripe } from "@stripe/stripe-js";
 import {
@@ -542,6 +543,7 @@ export function ReviewPanel({
       offerReference: offerReference || undefined,
       buyerEmail: trimmedEmail,
       attribution: readWeddingAttributionPayload(),
+      socialAttribution: readSocialAttribution(),
     });
     if (reserved.reservationCreated && reserved.batchId && reserved.studioProfile && reserved.currency) {
       trackWeddingReservation({

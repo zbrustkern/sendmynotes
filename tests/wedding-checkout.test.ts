@@ -320,6 +320,48 @@ async function main() {
       assert.equal(paidCalls, 0);
       await C.cancelWeddingBatch(actor, reserved.batchId);
     }
+    {
+      process.env.SOCIAL_CAPTURE_ENABLED = "true";
+      const { actor, sel, ref } = await setup(2);
+      const link = { utmSource: "instagram", utmMedium: "organic_social", utmCampaign: "weekly", utmContent: "intro", landingPath: "/thank-you", observedAt: Date.now() };
+      const options = { attribution: { ...link, landingPath: "/thank-you?token=strip" }, socialAttribution: { state: "tagged", last: link } };
+      const firstSelection = sel.slice(0, 1);
+      const { quote } = await C.quoteWeddingSelection(actor, firstSelection);
+      const initial = await C.quoteWeddingSelection(actor, firstSelection, quote.id, undefined, options);
+      assert.ok("batchId" in initial);
+      const original = (await C.weddingBatchRef(initial.batchId).get()).data()!;
+      assert.ok(original.checkoutLineageId);
+      assert.equal(original.socialAttribution.last.utmContent, "intro");
+      assert.equal(original.attribution.landingPath, "/thank-you");
+      assert.equal(original.attribution.utmContent, "intro");
+      await C.cancelWeddingBatch(actor, initial.batchId);
+      const renewed = await C.quoteWeddingSelection(actor, firstSelection, quote.id, undefined, options);
+      assert.ok("batchId" in renewed);
+      const retry = (await C.weddingBatchRef(renewed.batchId).get()).data()!;
+      assert.notEqual(renewed.batchId, initial.batchId);
+      assert.equal(retry.checkoutLineageId, original.checkoutLineageId);
+      assert.equal(retry.checkoutStartedAt, original.checkoutStartedAt);
+      assert.equal(retry.sampleBatch, false);
+      await C.advanceWeddingPreparation(actor, renewed.batchId);
+      await C.issueWeddingIntent(actor, renewed.batchId);
+      const issued = (await C.weddingBatchRef(renewed.batchId).get()).data()!;
+      const pi = intents.get(issued.paymentIntentId)!;
+      pi.status = "succeeded";
+      pi.amount_received = pi.amount;
+      await C.settleWeddingIntent(pi);
+      assert.equal((await ref.get()).data()?.pendingSocialCheckout, null);
+      await ref.update({ attribution: link, socialAttribution: options.socialAttribution });
+      const otherSelection = sel.slice(1);
+      const otherQuote = await C.quoteWeddingSelection(actor, otherSelection);
+      const next = await C.quoteWeddingSelection(actor, otherSelection, otherQuote.quote.id);
+      assert.ok("batchId" in next);
+      const separate = (await C.weddingBatchRef(next.batchId).get()).data()!;
+      assert.notEqual(separate.checkoutLineageId, original.checkoutLineageId);
+      assert.equal(separate.attribution, undefined);
+      assert.deepEqual(separate.socialAttribution, { state: "unknown" });
+      await C.cancelWeddingBatch(actor, next.batchId);
+      delete process.env.SOCIAL_CAPTURE_ENABLED;
+    }
     const receipts = [];
     // A small project should complete after one scheduler pass while the larger
     // one still has work. Neither job has a live dispatcher or physical-mail path.

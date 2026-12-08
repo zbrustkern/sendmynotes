@@ -22,6 +22,9 @@ export interface WeddingProject {
   pilotInviteId?: string|null; recoveryInviteId?: string|null; deletedAt?: number;
   paymentReconciliationRequired?: boolean; paidHouseholds?: Record<string,string>;
   attribution?: Record<string, unknown>;
+  /** Private server snapshots. Excluded from weddingState. */
+  socialAttribution?: import("../stats/social-touch").SocialAttribution;
+  pendingSocialCheckout?: import("../stats/social-checkout").SocialCheckoutFields | null;
   sampleProject?: boolean;
   founderTest?: boolean;
   measuredProgress?: {

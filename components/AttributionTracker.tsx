@@ -4,7 +4,8 @@ import { isPrivateStudioEntry } from "@/lib/wedding/measurement";
 import { useEffect, useRef, Suspense } from "react";
 import { useSearchParams, usePathname } from "next/navigation";
 import { OrderAttribution } from "@/lib/types";
-import { getGoogleClientId } from "@/lib/telemetry";
+import { getGoogleClientId, isFounderDevice } from "@/lib/telemetry";
+import { clearSocialAttribution, observeSocialEntry } from "@/lib/stats/social-client";
 import { GA4_MEASUREMENT_ID } from "@/lib/google-ads";
 import { mayStoreGoogleClientId } from "@/lib/order-attribution";
 import { trackMetaPageView, getMetaBrowserCookie, buildMetaFbcString } from "@/lib/meta-ads";
@@ -30,6 +31,7 @@ function currentAttributionConsent(): ReturnType<typeof resolveConsentState> {
 }
 
 function clearCapturedV2(consentState: "denied" | "gpc_restricted"): void {
+  clearSocialAttribution(consentState === "denied");
   // The restricted capture path clears both dedicated storage and its private
   // memory fallback without reading identity or collecting new evidence.
   void captureAttributionSnapshotV2({ url: "/", pathname: "/", documentEntry: false, consentState })
@@ -257,6 +259,7 @@ function AttributionTrackerInner() {
   const isFirstRender = useRef(true);
   const legacyDocumentEntry = useRef(true);
   const v2DocumentEntry = useRef(true);
+  const socialDocumentEntry = useRef(true);
 
   useEffect(() => {
     if (!followupReference || typeof window === "undefined") return;
@@ -484,6 +487,16 @@ function AttributionTrackerInner() {
       console.warn("[Attribution Tracker] Non-fatal capture notice:", e);
     }
   }, [acquisitionCaptureBlocked, searchParams, pathname]);
+
+  useEffect(() => {
+    const isDocumentEntry = socialDocumentEntry.current;
+    socialDocumentEntry.current = false;
+    if (process.env.NEXT_PUBLIC_SOCIAL_CAPTURE_ENABLED !== "true") return;
+    const consent = currentAttributionConsent();
+    const restricted = consent === "denied" || consent === "gpc_restricted";
+    observeSocialEntry(isDocumentEntry, isPrivateTrackingPath, consent,
+      !restricted && isDocumentEntry && !isPrivateTrackingPath && isFounderDevice());
+  }, [isPrivateTrackingPath, pathname, searchParams]);
 
   useEffect(() => {
     const isDocumentEntry = v2DocumentEntry.current;

@@ -1,5 +1,6 @@
 "use client";
 
+import { FamilyControl } from "./FamilyControl";
 import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import {
@@ -202,6 +203,7 @@ export function OrderJourneyDrawer({
         </div>
       </div>
 
+      <FamilyControl key={orderId} kind="order" id={orderId} />
       {/* 2. FOUR INDEPENDENT STATE PILLARS (SPRINT-0007-AC02) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-stone-50 p-3.5 rounded-2xl border border-stone-200/80">
         {/* Pillar 1: Payment State */}

@@ -24,6 +24,7 @@ import { isOperationalControlPaused } from "@/lib/operational-controls";
 import { resolveOperationId, operationMetadata, withOperationId } from "@/lib/operation-diagnostics";
 import { normalizeCountryCode, validateMailingAddress, getEnabledDestination, authorizeInternationalCheckout, isStagingInternationalPreview, isProductionInternationalEnabled } from "@/lib/mailing-destinations";
 import { ORDER_PRICE_VERSION } from "@/lib/order-pricing";
+import { checkoutLineageKey, checkoutMeasurement } from "@/lib/stats/social-checkout";
 import { prepareCheckoutOrderAttribution } from "@/lib/order-attribution";
 import { getFeatureFlags } from "@/lib/feature-flags";
 import { composeRecipientMessage, normalizedMailingAddressKey, resolveGreeting, validateMultiSendInput } from "@/lib/multi-send/contracts";
@@ -33,14 +34,17 @@ async function retirePriorCheckout(req: NextRequest, proof: unknown, userId: str
   if (!proof || typeof proof !== "object" || !("orderId" in proof) || !("viewToken" in proof) ||
       typeof proof.orderId !== "string" || !/^order_[a-f0-9]{32}$/.test(proof.orderId) || typeof proof.viewToken !== "string") return;
   const order = await getOrderById(proof.orderId);
-  if (!order || order.isComp || !constantTimeStringEqual(proof.viewToken, order.viewToken) || (order.userId && order.userId !== userId) || order.status === "FAILED") return;
+  if (!order || order.isComp || !constantTimeStringEqual(proof.viewToken, order.viewToken) || (order.userId && order.userId !== userId)) return;
   if (userId && !order.userId && order.secondCardSourceOrderId) {
     const session = await readSecondCardSession(req);
     if (session?.sourceOrderId !== order.secondCardSourceOrderId) return;
   }
+  if (order.status === "FAILED") {
+    return ["CHECKOUT_REPLACED", "OFFER_QUOTE_EXPIRED", "OFFER_RESERVATION_RELEASED"].includes(order.fulfillmentStatus || "") ? order : undefined;
+  }
   if (!order.multiSend) {
     await retireCheckoutOrder(order, "removed");
-    return;
+    return order;
   }
   if (!allowMultiSend) return;
   const checkoutId = order.multiSend.checkoutId;
@@ -52,6 +56,7 @@ async function retirePriorCheckout(req: NextRequest, proof: unknown, userId: str
   try {
     await retireCheckoutOrder(order, "removed");
     await resetMultiSendCheckoutAfterCanceledReplacement(checkoutId, lease, order.id);
+    return order;
   } catch (error) {
     await finishMultiSendCheckout(checkoutId, lease);
     throw error;
@@ -194,12 +199,14 @@ export async function POST(req: NextRequest) {
       const claim = await claimMultiSendCheckout({ checkoutId: multiSend.checkoutId, contentRevision: requestContentHash, orderId, ownerKey, replaces: body.replaces });
       if (!claim.claimed || !claim.leaseId) return NextResponse.json({ error: claim.code === "MULTI_SEND_REPLACEMENT_PROOF_REQUIRED" ? "Review edits requires the previous checkout capability." : "Another checkout update is already in progress or needs support.", code: claim.code || "MULTI_SEND_CHECKOUT_BUSY" }, { status: claim.code === "MULTI_SEND_OWNER_MISMATCH" ? 403 : 409 });
       activeMultiSendClaim = { checkoutId: multiSend.checkoutId, leaseId: claim.leaseId, previousOrderId: claim.previousOrderId };
+      let predecessor: Order | undefined;
       if (claim.previousOrderId) {
         const prior = await getOrderById(claim.previousOrderId);
         if (!prior || (prior.userId && prior.userId !== accountAssociation.userId)) throw new CheckoutResumeError("The previous checkout could not be verified.");
         try {
           await retireCheckoutOrder(prior, "removed");
           activeMultiSendClaim.oldRetired = true;
+          predecessor = prior;
         } catch (error) {
           if (!(error instanceof CheckoutResumeError) || !error.order) throw error;
           await blockMultiSendCheckout(multiSend.checkoutId, claim.leaseId);
@@ -208,7 +215,7 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: "The previous payment may have completed. Reopening its order so you can view the latest status.", code: "MULTI_SEND_LATE_PAYMENT", orderId: prior.id, viewToken: prior.viewToken, orderPath }, { status: 409 });
         }
       } else {
-        await retirePriorCheckout(req, body.replaces, accountAssociation.userId, false);
+        predecessor = await retirePriorCheckout(req, body.replaces, accountAssociation.userId, false);
       }
       const contentRevision = requestContentHash;
       const basket = checkoutPromotionBasket({ workflow: "multisend", revision: contentRevision, ownerUid, recipients: checkedAddresses.map(({ id }) => ({ id, countryCode: "US" })) });
@@ -265,6 +272,11 @@ export async function POST(req: NextRequest) {
         finalAmountInCents: quote.totalCents, quote, paymentMethod: "STRIPE", isFounderTest: req.cookies.get("smn_founder_device")?.value === "1",
         isTest: paymentMode !== "live", paymentMode, ...(typeof body.sessionId === "string" ? { sessionId: body.sessionId } : {}),
         ...(batchAttribution ? { attribution: batchAttribution } : {}),
+        ...checkoutMeasurement({
+          key: checkoutLineageKey("multi", ownerKey, multiSend.checkoutId),
+          now: checkoutStartedAt, raw: body.socialAttribution, prior: predecessor,
+          restricted: Boolean(batchAttribution?.gpc || batchAttribution?.optOut || req.headers.get("sec-gpc") === "1"),
+        }),
         ...(batchFollowupObservation ? { postPurchaseLinkObservation: batchFollowupObservation } : {}),
         ...(body.occasion ? { occasion: body.occasion } : {}),
         ...(body.recipientOccasion ? { recipientOccasion: body.recipientOccasion as RecipientOccasion } : {}),
@@ -393,15 +405,20 @@ export async function POST(req: NextRequest) {
     const binding = checkoutBinding(body.checkoutDraftKey, snapshot);
     const priorBinding = binding && await binding.get();
     let seed = priorBinding?.data()?.orderId ? priorBinding.data() as CheckoutSeed : undefined;
-    if (binding && seed && await clearClosedCheckoutBinding(binding, seed)) seed = undefined;
+    let retiredId: string | undefined = priorBinding?.data()?.retiredOrderId;
+    if (binding && seed && await clearClosedCheckoutBinding(binding, seed)) {
+      retiredId = seed.orderId;
+      seed = undefined;
+    }
     if (!priorBinding?.exists && binding && body.previousCheckout) {
       const previous = await legacyCheckoutSeed(body.previousCheckout, snapshot);
       if (previous) seed = await claimCheckout(binding, previous);
     }
     const revision = binding?.id || crypto.randomUUID();
     const basket = checkoutPromotionBasket({ workflow: "single", revision, ownerUid, recipients: [{ id: "card", countryCode: normalizedCountry }] });
+    let predecessor: Order | undefined;
     if (!seed) {
-      await retirePriorCheckout(req, body.replaces, accountAssociation.userId, true);
+      predecessor = await retirePriorCheckout(req, body.replaces, accountAssociation.userId, true);
       const result = await checkoutPromotionDecision({ req, code, reference, basket, durable: true, sessionId, secondCard, useSecondCardOffer });
       if (!result.valid) return NextResponse.json({ error: result.error, reason: result.reason, price: result.price }, { status: 400 });
       seed = await claimCheckout(binding, checkoutSeed(operationId, result.quote || null));
@@ -468,6 +485,11 @@ export async function POST(req: NextRequest) {
       if (!reservation.reserved) return NextResponse.json({ error: reservation.error || "This offer is unavailable.", reason: "exhausted" }, { status: 409 });
     }
 
+    // Expiry can clear a binding even when the browser lost the original response.
+    if (!predecessor && retiredId && process.env.SOCIAL_CAPTURE_ENABLED === "true") {
+      const retired = await getOrderById(retiredId).catch(() => null);
+      if (retired?.checkoutRevision === revision && retired.status === "FAILED") predecessor = retired;
+    }
     // Construct and persist draft Order to Firestore
     const orderRecord: Order & Record<string, unknown> = {
       id: orderId,
@@ -511,6 +533,11 @@ export async function POST(req: NextRequest) {
       listPriceCents: CARD_FLAT_RATE_CENTS,
       isFounderTest,
       ...(attribution ? { attribution } : {}),
+      ...checkoutMeasurement({
+        key: checkoutLineageKey("single", accountAssociation.userId || "guest", binding ? body.checkoutDraftKey : orderId),
+        now: checkoutStartedAtServerMs, raw: body.socialAttribution, prior: predecessor,
+        restricted: snapshot.privacyRestricted,
+      }),
       ...(postPurchaseLinkObservation ? { postPurchaseLinkObservation } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(experienceVersion ? { experienceVersion } : {}),

@@ -84,6 +84,33 @@ async function run() {
     assert.equal(fresh.status, 200);
     assert.notEqual(fresh.data.quoteId, a.data.quoteId);
   }
+  process.env.SOCIAL_CAPTURE_ENABLED = "true";
+  const checkpoint = randomBytes(24).toString("hex");
+  const link = { utmSource: "instagram", utmMedium: "organic_social", utmCampaign: "future", utmContent: "bio", landingPath: "/", observedAt: Date.now() };
+  const tagged = { checkoutDraftKey: checkpoint, socialAttribution: { state: "tagged", first: link, last: link } };
+  const started = await post(tagged);
+  assert.equal(started.status, 200);
+  const parent = (await getOrderById(started.data.orderId))!;
+  assert.match(parent.checkoutLineageId!, /^[a-f0-9]{64}$/);
+  assert.ok(parent.checkoutStartedAt);
+  assert.equal(parent.socialAttribution?.last?.utmContent, "bio");
+  const resumedSocial = await post({ ...tagged, socialAttribution: undefined });
+  assert.equal(resumedSocial.data.paymentIntentId, started.data.paymentIntentId);
+  const edited = await post({ ...tagged, handwrittenNote: "Edited synthetic test", replaces: { orderId: parent.id, viewToken: parent.viewToken },
+    socialAttribution: { state: "tagged", last: { ...link, utmContent: "new_post" } } });
+  assert.equal(edited.status, 200);
+  const replacement = (await getOrderById(edited.data.orderId))!;
+  assert.notEqual(replacement.id, parent.id);
+  assert.equal(replacement.checkoutLineageId, parent.checkoutLineageId);
+  assert.equal(replacement.checkoutStartedAt, parent.checkoutStartedAt);
+  assert.deepEqual(replacement.socialAttribution, parent.socialAttribution);
+  const freshCard = await post({ ...tagged, checkoutDraftKey: randomBytes(24).toString("hex") });
+  assert.notEqual((await getOrderById(freshCard.data.orderId))?.checkoutLineageId, parent.checkoutLineageId);
+  const privateEdit = await post({ ...tagged, handwrittenNote: "Restricted edit", replaces: { orderId: replacement.id, viewToken: replacement.viewToken } }, { "sec-gpc": "1" });
+  assert.equal(privateEdit.status, 200);
+  const suppressed = await getOrderById(privateEdit.data.orderId);
+  assert.equal(suppressed?.checkoutLineageId, parent.checkoutLineageId);
+  assert.deepEqual(suppressed?.socialAttribution, { state: "unknown" });
   const details = { errorCategory: "validation_error", errorCode: "incomplete_number", message: "private free text", cardNumber: "0000" };
   assert.deepEqual(sanitizeMetadata("payment_failed", details).sanitized, { errorCategory: "validation_error", errorCode: "incomplete_number" });
   assert.equal(sanitizeMetadata("payment_failed", {errorCode: "4242424242424242"}).sanitized.errorCode, undefined);

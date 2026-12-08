@@ -2,7 +2,7 @@
 
 import { clearSecondCardIntent, startSecondCard, type RestartMode } from "@/lib/second-card-restart";
 import { checkoutOrderPath } from "../../lib/order-tracking-links";
-import { checkoutDraftKey } from "../../lib/checkout-draft-client";
+import { checkoutDraftKey, clearCheckoutDraftKey } from "../../lib/checkout-draft-client";
 import React, { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
 import { Step1CardSelection } from "./Step1CardSelection";
@@ -11,7 +11,7 @@ import { Step3EnvelopeAddressing, AddressData, MailingOption, isInternationalCou
 import { Step4ReviewAndPayment, AppliedDiscountInfo } from "./Step4ReviewAndPayment";
 import { Step5Confirmation } from "./Step5Confirmation";
 import { CARD_PRESETS, OCCASIONS, CardPreset } from "@/lib/card-presets";
-import { trackEvent } from "@/lib/telemetry";
+import { getSessionId, trackEvent } from "@/lib/telemetry";
 import {
   trackGA4ViewItem,
   trackGA4BeginCheckout,
@@ -26,6 +26,7 @@ import {
   trackMetaAddPaymentInfo,
 } from "@/lib/meta-ads";
 import { useAuth } from "@/context/AuthContext";
+import { readSocialAttribution } from "@/lib/stats/social-client";
 import { getStoredAttribution } from "@/components/AttributionTracker";
 import { Feather, ShieldCheck, AlertCircle } from "lucide-react";
 import { evaluateCheckoutInitTransition } from "@/lib/payment-mode";
@@ -96,6 +97,8 @@ export function TargetPurchaseExperience(props?: TargetPurchaseExperienceProps) 
   const [customerEmail, setCustomerEmail] = useState<string>("");
   const customerEmailEdited = React.useRef(false);
   const [paymentInFlight, setPaymentInFlight] = useState(false);
+  // Address changes clear the displayed order before the replacement request.
+  const replacement = React.useRef<{ orderId: string; viewToken: string } | undefined>(undefined);
   const [orderId, setOrderId] = useState<string>("");
   const [viewToken, setViewToken] = useState<string | null>(null);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
@@ -364,6 +367,7 @@ export function TargetPurchaseExperience(props?: TargetPurchaseExperienceProps) 
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({
           checkoutDraftKey: checkoutDraftKey("target"),
+          ...(replacement.current ? { replaces: replacement.current } : {}),
           occasion,
           frontImageUrl: selectedCardUrl,
           printedMessage: "",
@@ -392,6 +396,8 @@ export function TargetPurchaseExperience(props?: TargetPurchaseExperienceProps) 
           contactPolicyVersion: 1,
           userId: user?.uid,
           discountCode: discountCodeToUse,
+          sessionId: getSessionId(),
+          socialAttribution: readSocialAttribution(),
           attribution: getStoredAttribution() || undefined,
         }),
       });
@@ -421,6 +427,7 @@ export function TargetPurchaseExperience(props?: TargetPurchaseExperienceProps) 
         throw new Error("Your checkout total changed. Please retry checkout and reapply your code.");
       }
 
+      replacement.current = data.orderId && data.viewToken ? { orderId: data.orderId, viewToken: data.viewToken } : undefined;
       setOrderId(data.orderId);
       setViewToken(data.viewToken || null);
       if (data.viewToken && typeof window !== "undefined") {
@@ -499,6 +506,8 @@ export function TargetPurchaseExperience(props?: TargetPurchaseExperienceProps) 
 
   // Payment Success
   const handlePaymentSuccess = (completedOrderId: string, returnedViewToken?: string | null) => {
+    replacement.current = undefined;
+    clearCheckoutDraftKey("target");
     clearSecondCardIntent();
     setOrderId(completedOrderId);
     if (returnedViewToken) setViewToken(returnedViewToken);

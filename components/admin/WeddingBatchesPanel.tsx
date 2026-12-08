@@ -1,5 +1,6 @@
 "use client";
 
+import { FamilyControl } from "./FamilyControl";
 import { StudioMeasurementPanel } from "./StudioMeasurementPanel";
 import GroupPricePlan from "./GroupPricePlan";
 import React, { useCallback, useEffect, useState } from "react";
@@ -431,6 +432,7 @@ export function WeddingBatchesPanel() {
 
                 {isExpanded && (
                   <div className="pt-3 border-t border-stone-100 space-y-2">
+                    <FamilyControl key={b.batchId} kind="batch" id={b.batchId} />
                     {!detail ? (
                       <p className="text-xs text-stone-500">Loading card deliveries…</p>
                     ) : (

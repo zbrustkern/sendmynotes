@@ -104,8 +104,8 @@ export function readWeddingAttributionPayload(): Record<string, unknown> | null 
     if (stored?.gpc) return { gpc: true };
     if (stored?.optOut) return { optOut: true };
     if (!stored) return null;
-    const { utmSource, utmMedium, utmCampaign, fbp, fbc, fbclid } = stored;
-    return { utmSource, utmMedium, utmCampaign, fbp, fbc, fbclid };
+    const { utmSource, utmMedium, utmCampaign, utmContent, landingPath, fbp, fbc, fbclid } = stored;
+    return { utmSource, utmMedium, utmCampaign, utmContent, landingPath, fbp, fbc, fbclid };
   } catch {
     return null;
   }

@@ -1,6 +1,8 @@
 "use client";
+import { readSocialAttribution } from "@/lib/stats/social-client";
 import { useState } from "react";
 import type { DraftState } from "@/lib/draft/types";
+import { readWeddingAttributionPayload } from "@/lib/wedding/attribution-client";
 import { previousCheckoutProof } from "@/lib/checkout-draft-client";
 import { authHeaders, errorMessage } from "./client";
 export function markWeddingTransferAttempt(checkoutId: string) {
@@ -77,6 +79,8 @@ export function TransferToWedding({
           draft,
           previousCheckout,
           paymentAttempted: attempted,
+          attribution: readWeddingAttributionPayload(),
+          socialAttribution: readSocialAttribution(),
           ...(replacement
             ? { coverResolution: { presetId: "preset-thankyou-botanical" } }
             : {}),

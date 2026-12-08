@@ -1,4 +1,5 @@
 "use client";
+import { readSocialAttribution } from "@/lib/stats/social-client";
 import Link from "next/link";
 import {flatCardRate} from '@/lib/wedding-pricing';
 import {dollars} from './client';
@@ -375,6 +376,7 @@ export function WeddingWorkspace({
         sample,
         new: Boolean(state),
         attribution: readWeddingAttributionPayload(),
+        socialAttribution: readSocialAttribution(),
       });
       if (fragment.current) {
         await mutate("redeem", { token: fragment.current });
