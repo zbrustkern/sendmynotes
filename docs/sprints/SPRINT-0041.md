@@ -4,7 +4,7 @@
 
 Supersedes the December 7 review draft. The founder approved ongoing multi-campaign access, automatic slug validation, a reversible Friends & Family control in admin, and net revenue after refunds and disputes. The first experiment supplies the acceptance window. The endpoint continues afterward.
 
-**Status** — Approved for implementation and staging only. No implementation, key, deployment or production validation is represented here. For independent review, check the source references, work through the fixture and return blockers with file and line evidence. For execution, use a clean branch from fetched main, verify any changes since the baseline, and preserve the dirty `codex/multi-send-staging-20261109` checkout. Do not run fulfillment scripts as audit checks. Production release is a separate decision.
+**Status** — Implemented on staging. [Verification and limitations](evidence/SPRINT-0041/REVIEW.md) · [Operator notes](evidence/SPRINT-0041/OPERATIONS.md). Hold production deployment and production credential issuance for founder sign-off. Do not run fulfillment scripts as audit checks.
 
 ## Pyramid index
 
@@ -87,7 +87,7 @@ Use the actual event day for the visit, start and capture respectively. Assign e
 
 ## API contract
 
-**Planned endpoint.** No endpoint or credential is provisioned by this plan.
+**Staging verified.** Production remains on hold.
 
 ```http
 GET /api/stats/social?since=2026-12-07&until=2027-01-05

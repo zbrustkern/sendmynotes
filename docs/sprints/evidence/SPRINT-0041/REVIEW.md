@@ -1,0 +1,39 @@
+# Sprint 0041 verification — staging only
+
+**December 8, 2026 · Production release held for founder sign-off**
+
+Implementation `0fe909cc3b7b6953a7b2576c7fbedf31ddf798b6` served 100% of staging traffic on `sendmynotes-staging-build-2026-12-08-001`. Verified staging coverage began at `2026-12-08T18:32:29.083Z` (12:32 p.m. Chicago). Main remained at `99a2830`. No production rollout, credential or production verification was performed.
+
+[Operator notes and rollback](OPERATIONS.md) · [Sprint plan](../../SPRINT-0041.md)
+
+## Hosted observations
+
+The staging-only API is `https://sendmynotes-staging--sendmynotes-staging.us-central1.hosted.app/api/stats/social?since=2026-12-07&until=2027-01-05`. The staging credential is separate from any future Muse production credential. Do not use staging counts as experiment results.
+
+| Check | Observed |
+|---|---|
+| Authorization | Missing and invalid credentials returned 401. The staging report bearer was rejected by the family mutation API with 403. |
+| Methods and dates | HEAD, OPTIONS and POST returned 405. Duplicate dates and a range longer than 31 days returned 400. February 2027 returned 200. All checked responses were private and no-store. |
+| Read consistency | Identical authorized reads before fixtures. The requested experiment interval correctly reported partial coverage. |
+| Browser landings | Synthetic mobile-width Chromium on both sources and all five destinations. Ten distinct link rows, ten sessions. Reloading the first page for each source emitted no extra receipt. Browser storage retained the first path and updated the last. |
+| Ordinary purchase | One synthetic $9 USD Stripe-test capture, held without mailing or receipt email. The customer response omitted private measurement fields. |
+| Group, wedding and kids | One two-recipient $18 USD Stripe-test capture in each studio. All six studio cards remained held awaiting manual release. No buyer email was supplied. |
+| Reconciliation | Read only the measurement and hold fields for those four synthetic parents. All four retained first and last source, campaign, post and landing path, with four distinct checkout lineages. The same rows in the report showed four excluded test purchases and no credited purchases or revenue. |
+
+## Local evidence
+
+TypeScript, Next.js build and whitespace checks passed. The consolidated matrix covered 24 focused suites. Multi-send required a rerun with `ALLOW_LOCAL_MOCK_PAYMENTS=true`. It passed with the mock adapter. Tests used local data or injected adapters.
+
+- Measurement — social-report, social-family, social-capture, attribution-classifier, attribution-capture, order-attribution-v2, attribution-tracker-consent, attribution-checkout-route, journey-identity-fallback.
+- Purchase flows — checkout-resume, multi-send-checkout-route, wedding-checkout, wedding-transfer, wedding-scale-rate-limit, wedding-attribution-ux, wedding-studio-measurement.
+- Financial evidence — free-comp-completion-evidence, studio-refund-evidence, wedding-provider-refund-receipt, free-order-safety, admin-comp-adversarial.
+- Admin compatibility — admin-measurement-report, admin-measurement-reconciliation-store, admin-measurement-source.
+
+The synthetic paid fixture returned 5 visits, 3 starts, 1 remaining paid purchase, $36 gross, 2 refunded parents, $29 refunds and $7 net. Marking the refunded studio parent Friends & Family left $9 gross, 1 refunded parent, $2 refunds and $7 net. Additional checks covered disputed money, missing adjustment evidence, partial cutover days, both daylight-saving transitions, a future series, retry deduplication, credential revocation, 101 admin decisions and precedence over a replayed older manifest.
+
+## Limits
+
+- The signed-in admin button was not exercised on hosted staging. Auth denial was checked there. Mark, undo, audit history, version conflicts and manifest precedence were tested using isolated fixtures. Before release, use a signed-in staging admin to mark and undo a held ordinary order and studio batch, then reload each detail. Their test status must remain excluded.
+- No physical Apple Pay, Link or express wallet transaction was performed. The hosted tests used Stripe's test card. A mobile viewport does not establish Meta in-app or Safari wallet behavior.
+- Paid, refund and dispute arithmetic comes from synthetic fixtures. Test-mode purchases cannot establish real conversion performance. Missing historical post tags and landing receipts remain unrecoverable. Partial-day zeros are intentionally null.
+- No production key was issued or shared. Use impersonal post codes. Free-form slug syntax cannot detect every personal name.
