@@ -143,3 +143,6 @@ env:
   - variable: DOT_PROBE_KEY_SHA256
     secret: smn42-dot-probe-pepper@1
     availability: [RUNTIME]
+  - variable: DOT_MCP_ENABLED
+    value: "true"
+    availability: [RUNTIME]

@@ -1,0 +1,10 @@
+import { oauthRevoke, rejectOAuthMethod } from '@/lib/stats/dot-oauth';
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const POST = oauthRevoke;
+export const GET = rejectOAuthMethod;
+export const HEAD = rejectOAuthMethod;
+export const OPTIONS = rejectOAuthMethod;
+export const PUT = rejectOAuthMethod;
+export const PATCH = rejectOAuthMethod;
+export const DELETE = rejectOAuthMethod;
