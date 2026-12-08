@@ -26,6 +26,15 @@ test("consent only accepts pinned ChatGPT client, redirect, resource and scope w
   assert.equal(consentQuery(query), null);
 });
 
+test("ChatGPT locale is optional, bounded and never changes the grant", () => {
+  const q = new URLSearchParams({ ...parameters, scope, ui_locales: "en-US" });
+  assert.deepEqual(consentQuery(q), { challenge, state: "test-return" });
+  q.append("ui_locales", "en-US");
+  assert.equal(consentQuery(q), null);
+  q.set("ui_locales", "en-US&admin");
+  assert.equal(consentQuery(q), null);
+});
+
 test("staging consent binds query to browser, rejects cross-site and unauthenticated POST, denies safely", async () => {
   const old = { ...process.env };
   const original = global.fetch;

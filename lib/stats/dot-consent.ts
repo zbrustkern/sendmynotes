@@ -22,7 +22,7 @@ function page(status: number, html: string, cookie?: string) {
 }
 
 const params = new Set(["client_id", "redirect_uri", "state", "scope", "resource", "response_type",
-  "code_challenge", "code_challenge_method", "response_mode", "prompt"]);
+  "code_challenge", "code_challenge_method", "response_mode", "prompt", "ui_locales"]);
 
 export function consentQuery(query: URLSearchParams) {
   if ([...query.keys()].some(key => !params.has(key) || query.getAll(key).length !== 1)) return null;
@@ -34,6 +34,7 @@ export function consentQuery(query: URLSearchParams) {
       query.get("code_challenge_method") !== "S256" ||
       (query.has("response_mode") && query.get("response_mode") !== "query") ||
       (query.has("prompt") && query.get("prompt") !== "consent") ||
+      (query.has("ui_locales") && !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}$/.test(query.get("ui_locales")!)) ||
       !scopes.has(scope) || [...scopes].some(s => s !== scope && s !== "offline_access") ||
       !/^[A-Za-z0-9_-]{43}$/.test(challenge) ||
       Buffer.from(challenge, "base64url").toString("base64url") !== challenge ||
