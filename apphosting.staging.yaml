@@ -135,3 +135,11 @@ env:
   - variable: MUSE_SOCIAL_KEY_SHA256
     secret: smn41-staging-muse-digest@1
     availability: [RUNTIME]
+
+  # Sprint 0042 connection proof. Synthetic only, gated by a private expiring record.
+  - variable: DOT_PROBE_ENABLED
+    value: "true"
+    availability: [RUNTIME]
+  - variable: DOT_PROBE_KEY_SHA256
+    secret: smn42-dot-probe-pepper@1
+    availability: [RUNTIME]
