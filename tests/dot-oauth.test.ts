@@ -43,6 +43,24 @@ async function main() {
   tokens = await grant(); records.get('system_config/dot_probe').grantEpoch++;
   assert.equal(await oauth.verifyAccess(tokens.access_token), false);
   assert.equal((await oauth.token(refreshRequest(tokens.refresh_token))).status, 400);
+  const replacement = await grant();
+  assert(await oauth.verifyAccess(replacement.access_token));
+  assert.equal(await oauth.verifyAccess(tokens.access_token), false);
+  assert.equal((await oauth.token(refreshRequest(tokens.refresh_token))).status, 400);
+  const config = records.get('system_config/dot_probe');
+  const second = hash('second-account@example.invalid');
+  await assert.rejects(oauth.issueCode(challenge, second), { code: 'access_denied' });
+  config.founderHash = second;
+  assert.equal(await oauth.verifyAccess(replacement.access_token), false);
+  assert.equal((await oauth.token(refreshRequest(replacement.refresh_token))).status, 400);
+  config.founderHash = subject;
+  for (const field of ['audience', 'client', 'scope', 'subject']) {
+    const record = records.get('dot_probe_oauth/' + hash(replacement.access_token));
+    const original = record[field];
+    record[field] = 'wrong';
+    assert.equal(await oauth.verifyAccess(replacement.access_token), false);
+    record[field] = original;
+  }
   tokens = await grant(); records.get('system_config/dot_probe').disabled = true;
   assert.equal(await oauth.verifyAccess(tokens.access_token), false);
   assert.equal((await oauth.token(refreshRequest(tokens.refresh_token))).status, 503);
