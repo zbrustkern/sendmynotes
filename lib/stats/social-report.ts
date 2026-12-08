@@ -75,7 +75,6 @@ export interface Parent {
   paymentIntentId?: string;
   capturedCents?: number;
   commercialKind?: string;
-  quote?: { lines?: { householdId?: string }[] };
   purchaseMeasurement?: { reason?: string; refundStatus?: string };
   refundedAmountInCents?: number;
   refundedCents?: number;
@@ -174,8 +173,7 @@ function test(p: Parent) {
     p.paymentMode === "local_mock" ||
     p.legacy === "founder_test" ||
     p.commercialKind === "founder_test" ||
-    p.purchaseMeasurement?.reason === "test_payment" ||
-    p.quote?.lines?.some((x) => x.householdId?.startsWith("sample_"))
+    p.purchaseMeasurement?.reason === "test_payment"
   );
 }
 function base(

@@ -33,6 +33,11 @@ async function main() {
     }
   }
 
+  for (const parameter of ["code", "discount", "promo"]) {
+    const privateLink = tagged();
+    privateLink.searchParams.set(parameter, "test");
+    assert.equal(socialEntry(privateLink, unknown, now), null);
+  }
   const a = socialEntry(tagged(), unknown, now)!;
   const b = socialEntry(tagged("/thank-you", "facebook", "second_post"), a.snapshot, now + 1)!;
   const direct = socialEntry(new URL("/", origin), b.snapshot, now + 2)!;

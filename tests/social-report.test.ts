@@ -350,7 +350,7 @@ async function verify() {
     system_config: { social_reporting: cutovers },
     social_landing_sessions: { visit: evidence.landings[0] },
     orders: { one: { ...one, checkoutStartedAt: window.start - 1 } },
-    weddingBatches: { wb_batch: batch },
+    weddingBatches: { wb_batch: { ...batch, sampleBatch: false } },
     financial_facts: {
       fact_cap_pi_one: a,
       fact_cap_pi_wb_batch: b,
@@ -362,9 +362,17 @@ async function verify() {
     exists: !!store[c][id],
     data: () => store[c][id],
   });
+  let quoteReads = 0;
   const db = {
-    getAll: async (...refs: any[]) =>
-      refs.slice(0, -1).map((r) => doc(r.c, r.id)),
+    getAll: async (...refs: any[]) => {
+      const mask = refs.pop().fieldMask;
+      if (mask.includes("quote.lines")) {
+        assert.deepEqual(mask, ["quote.lines"]);
+        assert(refs.every((r) => r.c === "weddingBatches"));
+        quoteReads += refs.length;
+      }
+      return refs.map((r) => doc(r.c, r.id));
+    },
     collection: (c: string) => {
       const checks: ((v: any) => boolean)[] = [];
       return {
@@ -395,6 +403,44 @@ async function verify() {
     totals(socialReport(window, data).rows),
     [1, 1, 2, 36, 1, 1, 35, 0],
   );
+  assert.equal(quoteReads, 0, "modern batches need no line reads");
+  for (const start of [t, window.start - 1]) {
+    const old = { ...batch, checkoutStartedAt: start, socialAttribution: undefined };
+    store.weddingBatches.wb_batch = old;
+    const legacyDb = {
+      ...db,
+      getAll: async (...args: any[]) => {
+        const docs = await db.getAll(...args);
+        if (!args.at(-1).fieldMask.includes("quote.lines")) return docs;
+        return docs.map((d) => ({
+          ...d,
+          data: () => ({
+            quote: { lines: [{ householdId: "sample_private" }] },
+          }),
+        }));
+      },
+    };
+    const legacy = await readEvidence(
+      window,
+      legacyDb as never,
+      async () => new Map(),
+    );
+    const reduced = socialReport(window, legacy);
+    assert.equal(
+      legacy.parents.find((p) => p.kind === "batch")?.sampleBatch,
+      true,
+    );
+    assert(!JSON.stringify([legacy, reduced]).includes("sample_private"));
+    assert.equal(
+      Reflect.get(
+        reduced.rows.find((r) => r.bucket === "unknown")!,
+        "excluded_test_orders",
+      ),
+      1,
+    );
+    assert.deepEqual(totals(reduced.rows), [1, 0, 1, 9, 1, 1, 8, 0]);
+  }
+  assert.equal(quoteReads, 2);
   console.log(
     "Social report, Chicago boundaries, corrections, evidence reads, endpoint and privacy passed",
   );

@@ -184,6 +184,31 @@ export async function readEvidence(
         } as Parent);
     }
   }
+  // Materialize only the sample flag for old studio records, including those
+  // fetched by capture outside the checkout window. Never retain quote data.
+  const legacyBatches = [...parents.values()].filter(
+    (p) => p.kind === "batch" && typeof p.sampleBatch !== "boolean",
+  );
+  for (let i = 0; i < legacyBatches.length; i += 30) {
+    check();
+    const refs = legacyBatches
+      .slice(i, i + 30)
+      .map((p) => db.collection("weddingBatches").doc(p.id));
+    for (const doc of await db.getAll(...refs, {
+      fieldMask: ["quote.lines"],
+    })) {
+      const parent = parents.get(doc.id);
+      if (!parent || !doc.exists) throw Error("missing legacy batch");
+      const lines = doc.data()?.quote?.lines;
+      if (Array.isArray(lines) && lines.length) {
+        parent.sampleBatch = lines.some(
+          (line) =>
+            typeof line?.householdId === "string" &&
+            line.householdId.startsWith("sample_"),
+        );
+      }
+    }
+  }
   const keys = [...intents];
   let remaining = CORRECTION_CAP;
   for (let i = 0; i < keys.length; i += 30) {

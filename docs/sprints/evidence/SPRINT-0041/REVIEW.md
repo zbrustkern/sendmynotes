@@ -20,6 +20,10 @@ The staging-only API is `https://sendmynotes-staging--sendmynotes-staging.us-cen
 | Group, wedding and kids | One two-recipient $18 USD Stripe-test capture in each studio. All six studio cards remained held awaiting manual release. No buyer email was supplied. |
 | Reconciliation | Read only the measurement and hold fields for those four synthetic parents. All four retained first and last source, campaign, post and landing path, with four distinct checkout lineages. The same rows in the report showed four excluded test purchases and no credited purchases or revenue. |
 
+## Hosted admin follow-up
+
+Using the existing signed-in session on `staging.sendmynotes.com/admin`, opened Journey for the held December 8 ordinary test order and Inspect Cards for a held two-card Stripe test batch. For each, clicked Mark Friends & Family, refreshed and reopened to verify persistence, clicked Undo, then refreshed and reopened again to verify restoration. Both ended unmarked. The report still excluded all four test purchases and credited no paid orders or revenue. No dispatch, retry or release was triggered.
+
 ## Local evidence
 
 TypeScript, Next.js build and whitespace checks passed. The consolidated matrix covered 24 focused suites. Multi-send required a rerun with `ALLOW_LOCAL_MOCK_PAYMENTS=true`. It passed with the mock adapter. Tests used local data or injected adapters.
@@ -33,7 +37,6 @@ The synthetic paid fixture returned 5 visits, 3 starts, 1 remaining paid purchas
 
 ## Limits
 
-- The signed-in admin button was not exercised on hosted staging. Auth denial was checked there. Mark, undo, audit history, version conflicts and manifest precedence were tested using isolated fixtures. Before release, use a signed-in staging admin to mark and undo a held ordinary order and studio batch, then reload each detail. Their test status must remain excluded.
 - No physical Apple Pay, Link or express wallet transaction was performed. The hosted tests used Stripe's test card. A mobile viewport does not establish Meta in-app or Safari wallet behavior.
 - Paid, refund and dispute arithmetic comes from synthetic fixtures. Test-mode purchases cannot establish real conversion performance. Missing historical post tags and landing receipts remain unrecoverable. Partial-day zeros are intentionally null.
 - No production key was issued or shared. Use impersonal post codes. Free-form slug syntax cannot detect every personal name.

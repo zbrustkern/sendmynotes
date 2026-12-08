@@ -14,6 +14,8 @@ The staging configuration lives in `apphosting.staging.yaml`. The production con
 
 Use `GET /api/stats/social?since=YYYY-MM-DD&until=YYYY-MM-DD` over HTTPS with an Authorization bearer header. Use at most 31 Chicago days and examine all three coverage objects before comparing days. Re-read previous periods to include late adjustments. A null is an unmeasured value. Campaign output is already net of refunds and disputes. Do not subtract them twice. When a fully refunded purchase appears, gross and refund amounts can be positive while paid orders and net are zero.
 
+**Keep promo codes off Muse links.** The tracker intentionally skips URLs containing `code`, `discount` or `promo` to protect private links. These URLs record no new organic session or touch, even with valid UTMs. Use the four UTMs alone, for example `https://sendmynotes.com/?utm_source=instagram&utm_medium=organic_social&utm_campaign=first_30_days&utm_content=bio`.
+
 Use impersonal lowercase campaign and post codes up to 48 characters. Separate words with underscores or hyphens. Do not put a name or any private information in a URL. Syntax checks cannot identify every human name that looks like a valid slug. Rejected labels share the reserved value `other`.
 
 Expand an order or studio batch in `/admin` to mark or undo Friends & Family. A newer admin action takes priority over an earlier manifest, including explicit undo. Admin wins a timestamp tie. A genuinely later reviewed manifest wins over an older admin action. Reload on a version conflict. Test, complimentary and unresolved safeguards still apply. Family changes never alter payment or mailing.
