@@ -487,7 +487,8 @@
       "release_target": "production",
       "execution_base": "99a2830",
       "updated_at": "2026-12-08",
-      "acceptance_status": "staging_verified_production_approved",
+      "acceptance_status": "production_verified",
+      "release_commit": "d7af3fd93b3340511ff95055c1ef6e503f35f79c",
       "evidence": "docs/sprints/evidence/SPRINT-0041/REVIEW.md",
       "implementation_commit": "a78677c7c8d2466b5a0b678ba3e0cc92d71d6b81"
     }

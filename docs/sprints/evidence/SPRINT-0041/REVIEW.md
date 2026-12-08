@@ -8,7 +8,15 @@ Staging build `sendmynotes-staging-build-2026-12-08-002` served revision `a78677
 
 [Operator notes and rollback](OPERATIONS.md) · [Sprint plan](../../SPRINT-0041.md)
 
-## Hosted observations
+## Production verification
+
+Production revision `sendmynotes-build-2026-12-08-001` served commit `d7af3fd93b3340511ff95055c1ef6e503f35f79c` on 100% of traffic. Each of the five public pages returned 200. Mobile-width Chromium loaded production HTML and scripts and verified first and last touches across the five paths with synthetic query strings and telemetry intercepted locally.
+
+The disabled reader returned 503 with valid credentials. After confirming capture flags, release configuration set the three reliable coverage boundaries to `2026-12-08T21:03:35.888Z` (3:03:35 p.m. Chicago on December 8). The December 7–January 5 window has partial coverage. Treat the earlier gap as unmeasured.
+
+The [production report](https://sendmynotes.com/api/stats/social?since=2026-12-07&until=2027-01-05) returned 200 with the production bearer. Missing and invalid credentials returned 401. HEAD and OPTIONS returned 405. A duplicate date returned 400. The February 2027 query returned 200. Responses used private, no-store caching. At release the experiment query returned an empty row set, consistent with independent reads of landing receipts, tagged checkout starts, free completions and financial facts. Populated row checks used staging and synthetic fixtures.
+
+## Staging observations
 
 The staging-only API is `https://sendmynotes-staging--sendmynotes-staging.us-central1.hosted.app/api/stats/social?since=2026-12-07&until=2027-01-05`. The staging credential is separate from the Muse production credential. Do not use staging counts as experiment results.
 
