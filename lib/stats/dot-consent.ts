@@ -8,7 +8,8 @@ const cookieName = "__Host-smn-dot-consent";
 const protections = {
   "Cache-Control": "private, no-store",
   "Content-Security-Policy": "default-src 'none'; form-action 'self' https://chatgpt.com; frame-ancestors 'none'; base-uri 'none'",
-  "Referrer-Policy": "no-referrer",
+  // Keep Origin on same-site form POSTs for CSRF validation. Never forward query parameters.
+  "Referrer-Policy": "strict-origin",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "X-Robots-Tag": "noindex",

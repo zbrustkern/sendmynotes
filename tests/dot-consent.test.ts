@@ -49,7 +49,7 @@ test("staging consent binds query to browser, rejects cross-site and unauthentic
     };
     const page = await authorize(new NextRequest(url));
     assert.equal(page.status, 200);
-    assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(page.headers.get("referrer-policy"), "strict-origin");
     const cookie = page.headers.get("set-cookie")!.split(";")[0];
     const csrf = (await page.text()).match(/name="csrf" value="([a-f0-9]+)"/)![1];
     function submit(choice: string, endpoint = url, origin = issuer) {
@@ -58,6 +58,7 @@ test("staging consent binds query to browser, rejects cross-site and unauthentic
         cookie, origin, "content-length": String(body.length), "content-type": "application/x-www-form-urlencoded",
       }}));
     }
+    assert.equal((await submit("allow", url, "null")).status, 400);
     assert.equal((await submit("allow", url, "https://untrusted.example")).status, 400);
     assert.equal((await submit("allow", url.replace("test-return", "altered"))).status, 400);
     assert.equal((await submit("allow")).status, 403);
