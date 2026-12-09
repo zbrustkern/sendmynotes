@@ -496,12 +496,13 @@
       "id": "SPRINT-0042",
       "title": "SendMyNotes business health for ChatGPT Dot",
       "path": "docs/sprints/SPRINT-0042.md",
-      "status": "in-progress",
+      "status": "complete",
       "updated_at": "2026-12-08",
-      "release_target": "staging",
-      "acceptance_status": "staging_verified_pending_founder_review",
+      "release_target": "production",
+      "acceptance_status": "production_on_demand_verified",
+      "release_commit": "14b0ff6fdedb308abfac83778a64b0de25032a70",
       "implementation_commit": "0a1995f7e2cba9cb5898f706c41d14330c7c59ec",
-      "evidence": "docs/sprints/evidence/SPRINT-0042/HARDENING.md"
+      "evidence": "docs/sprints/evidence/SPRINT-0042/PRODUCTION.md"
     }
   ]
 }
