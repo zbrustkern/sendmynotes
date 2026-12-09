@@ -11,15 +11,21 @@ runConfig:
 # Environment variables and Cloud Secret Manager bindings
 # Secrets are managed via Google Cloud Secret Manager and never committed to git.
 env:
-  # Dot stays disabled until separate production secrets, indexes and founder sign-off.
+  # Dot also requires the revocable, expiring production founder grant.
   - variable: DOT_REPORT_ENVIRONMENT
     value: "production"
     availability: [RUNTIME]
   - variable: DOT_REPORT_ENABLED
-    value: "false"
+    value: "true"
+    availability: [RUNTIME]
+  - variable: DOT_REPORT_KEY_SHA256
+    secret: smn42-production-report-verifier@1
+    availability: [RUNTIME]
+  - variable: DOT_REPORT_INTERNAL_KEY
+    secret: smn42-production-report-internal@1
     availability: [RUNTIME]
   - variable: DOT_MCP_ENABLED
-    value: "false"
+    value: "true"
     availability: [RUNTIME]
   - variable: FIREBASE_PROJECT_ID
     value: sendmynotes-2a417

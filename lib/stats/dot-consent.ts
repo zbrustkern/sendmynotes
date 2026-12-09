@@ -110,7 +110,7 @@ export async function authorize(req: NextRequest) {
     if (form.get("choice") === "deny") redirect.searchParams.set("error", "access_denied");
     else if (form.get("choice") === "allow") {
       const email = getAdminSessionEmail(req.cookies.get(ADMIN_COOKIE_NAME)?.value || "");
-      if (!email || !isAuthorizedAdminEmail(email)) return page(403, "<p>Sign in to staging admin and restart the connection.</p>");
+      if (!email || !isAuthorizedAdminEmail(email)) return page(403, "<p>Sign in to the matching SendMyNotes admin account and restart the connection.</p>");
       const subject = createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
       redirect.searchParams.set("code", await issueCode(input.challenge, subject));
     } else return invalid();
@@ -119,6 +119,6 @@ export async function authorize(req: NextRequest) {
       "Set-Cookie": cookieName + "=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
     } });
   } catch {
-    return page(403, "<p>Connection unavailable. Check the staging account and restart from ChatGPT.</p>");
+    return page(403, "<p>Connection unavailable. Check the SendMyNotes admin account and restart from ChatGPT.</p>");
   }
 }
