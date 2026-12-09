@@ -137,6 +137,9 @@ env:
     availability: [RUNTIME]
 
   # Sprint 0042 staging reports. Access requires the expiring founder configuration.
+  - variable: DOT_REPORT_ENVIRONMENT
+    value: "staging"
+    availability: [RUNTIME]
   - variable: DOT_REPORT_ENABLED
     value: "true"
     availability: [RUNTIME]

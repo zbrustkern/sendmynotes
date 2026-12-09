@@ -1,6 +1,14 @@
 {
   "indexes": [
     {
+      "collectionGroup": "weddingBatches",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "completedCount", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "telemetry_events_v2",
       "queryScope": "COLLECTION",
       "fields": [
@@ -469,6 +477,17 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "dot_reporting_oauth", "fieldPath": "ttlAt", "ttl": true, "indexes": [] },
+    {
+      "collectionGroup": "deliveries",
+      "fieldPath": "status",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "DESCENDING", "queryScope": "COLLECTION" },
+        { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    },
     { "collectionGroup": "business_health_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     {
       "collectionGroup": "deliveries",

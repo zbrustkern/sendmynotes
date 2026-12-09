@@ -53,14 +53,14 @@ const coverageItem = exact({
 const periodCoverage = exact(fields("sales cards_purchased by_product by_purchase_channel gross_aov_cents sessions sessions_by_channel checkout_starts converted_sessions conversion_bps payment_failed_events buyers returning_buyers returning_buyer_bps stripe_fees_cents supplier_cost_cents contribution_cents contribution_margin_bps ad_spend_cents", coverageItem));
 const attention = oneOf("unresolved_orders","missing_count","count_mismatch","dispute_exposure","rejected","uncertain","refund_pending","missing_manifest","overdue","payment_verification_failed","dead_letter","open_incidents","probe_unknown","operations_incomplete","previous_unavailable");
 const report = exact({
-  schema_version: v => v === 1, environment: oneOf("staging"), timezone: oneOf("America/Chicago"),
+  schema_version: v => v === 1, environment: oneOf("staging", "production"), timezone: oneOf("America/Chicago"),
   generated_at: iso, as_of: iso, current: period, previous: nullable(period), operations_now: operations,
   coverage: exact({ current: periodCoverage, previous: nullable(periodCoverage),
     operations_now: exact(fields("orders batches deliveries refunds obligations outbox incidents probe", coverageItem)) }),
   attention_codes: v => Array.isArray(v) && v.length <= 20 && v.every(attention) && new Set(v).size === v.length,
 });
-export function safeReport(value: unknown, since: string, until: string): boolean {
-  if (!report(value)) return false;
+export function safeReport(value: unknown, since: string, until: string, environment: "staging" | "production" = "staging"): boolean {
+  if (!report(value) || (value as {environment: unknown}).environment !== environment) return false;
   const data = value as {current:{since:string;until:string;in_progress:boolean};previous:unknown};
   return data.current.since === since && data.current.until === until &&
     (!data.current.in_progress || data.previous === null);

@@ -1,6 +1,6 @@
 import { Timestamp, type Firestore, type Query, type DocumentSnapshot, type Transaction } from "firebase-admin/firestore";
 
-// Every scan has a single-field filter. Firestore's snapshot cursor includes the document
+// Open-state scans avoid historical drafts and completed batches. Firestore's snapshot cursor includes the document
 // path as a tie breaker, including when many studios have the same dueAt.
 export const OPERATION_CAPS = { orders: 2000, batches: 2000, deliveries: 4000, refunds: 2000, outbox: 2000, incidents: 2000 };
 const orderStatuses = ["PAYMENT_RECEIVED", "AWAITING_RECIPIENT_ADDRESS", "DISPATCHING", "DISPATCH_UNCERTAIN", "PROCESSING_HANDWRYTTEN", "QUEUED_FOR_FULFILLMENT", "PAYMENT_VERIFICATION_FAILED", "FAILED"];
@@ -222,8 +222,11 @@ async function snapshot(db: Firestore, tx: Transaction, asOf: Date, deadlineMs: 
   const [orders,batches,children,jobs,queue,incidents,probe,controls] = await Promise.all([
     source("orders",[ordinary.where("status","in",orderStatuses),ordinary.where("fulfillmentStatus","in",multiStatuses)],orderFields),
     source("batches",[studios.where("dispatchStatus","in",batchStatuses),studios.where("status","==","reconciliation"),
-      studios.where("dueAt",">",0),studios.where("status","==","held")],batchFields),
-    source("deliveries",[db.collectionGroup("deliveries").where("state","in",openStates)],childFields),
+      // Settlement precedes the first manifest chunk. After that, held children
+      // (including legacy status-only rows) or an open dispatch state identify the batch.
+      studios.where("status","==","held").where("completedCount","==",0)],batchFields),
+    source("deliveries",[db.collectionGroup("deliveries").where("state","in",openStates),
+      db.collectionGroup("deliveries").where("status","==","held")],childFields),
     source("refunds",[db.collection("weddingRefunds").where("status","in",["reserved","pending"])],["status","batchId","householdId","createdAt","batchFounderTest","batchPaymentMode"]),
     source("outbox",[db.collection("transactional_outbox").where("status","in",["pending","leased","failed","dead_letter"])],["status"]),
     source("incidents",[db.collection("system_incidents").where("resolved","==",false)],["severity"]),

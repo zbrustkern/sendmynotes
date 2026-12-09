@@ -20,7 +20,7 @@ function fixture(rows: Data, fail?: string) {
     constructor(public path: string, public group = false) {}
     where(field:string,op:string,value:any) {
       const copy = new Query(this.path,this.group);
-      copy.match = row=>op === "in" ? value.includes(row[field]) : op === "==" ? value === row[field] : row[field] > value;
+      copy.match = row=>this.match(row) && (op === "in" ? value.includes(row[field]) : op === "==" ? value === row[field] : row[field] > value);
       return copy;
     }
     select(...names:string[]) { this.fields = names; return this; }
@@ -193,4 +193,24 @@ test("timeout interrupts an outstanding source read",async()=>{
   const result=await readBusinessOperations(db,date,Date.now()+10);
   assert.equal(result.coverage.deliveries.reason,"deadline");
   assert.equal(result.operations_now.obligations,null);
+});
+
+test("closed studio history cannot exhaust the open backlog cap", async () => {
+  const rows:Data = {
+    "weddingBatches/unstarted":{status:"held", completedCount:0, quote:{count:3}, createdAt:old},
+    "weddingBatches/legacy":{status:"held", completedCount:1, quote:{count:1}, createdAt:old},
+    "weddingBatches/legacy/deliveries/one":{status:"held",holdReason:"awaiting_release"},
+    "weddingBatches/finished":{status:"held",dispatchStatus:"complete",completedCount:1},
+    "weddingBatches/finished/deliveries/bad":{state:"rejected",updatedAt:old},
+  };
+  for (let i=0; i<OPERATION_CAPS.batches+10; i++) {
+    rows["weddingBatches/history"+i] = {status:"held",dispatchStatus:"complete",completedCount:1,dueAt:old};
+    rows["weddingBatches/draft"+i] = {status:"awaiting_payment",completedCount:0,dueAt:old};
+  }
+  const f = fixture(rows), r = await f.run();
+  assert(!f.reads.some(path => /history|draft/.test(path)));
+  assert.equal(r.coverage.batches.status,"complete");
+  assert.equal(r.operations_now.obligations?.missing_manifest.cards,3);
+  assert.equal(r.operations_now.obligations?.authorized_hold.cards,1);
+  assert.equal(r.operations_now.obligations?.rejected.cards,1);
 });

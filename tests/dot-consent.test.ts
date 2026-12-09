@@ -1,9 +1,10 @@
+const issuer = "https://staging.sendmynotes.com", resource = issuer + "/mcp";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { NextRequest } from "next/server";
 import { authorize, consentQuery } from "../lib/stats/dot-consent";
-import { issuer, clientId, redirectUri, resource, scope } from "../lib/stats/dot-oauth";
+import { clientId, redirectUri, scope } from "../lib/stats/dot-oauth";
 
 const challenge = createHash("sha256").update("synthetic").digest("base64url");
 const parameters = {

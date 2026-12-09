@@ -1,6 +1,8 @@
 import { safeReport } from "./business-health-schema";
-import { probeRange, stagingRuntime } from "./dot-probe";
-import { issuer as ISSUER, isStagingIssuer, resource as RESOURCE, scope as SCOPE } from "./dot-oauth";
+import { probeRange } from "./dot-probe";
+import { dotRuntime, matchesIssuer } from "./dot-runtime";
+import { admitPublic, throttled } from "./dot-throttle";
+import { scope as SCOPE } from "./dot-oauth";
 
 type Env = Record<string, string | undefined>;
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -11,11 +13,12 @@ function reply(status: number, body: unknown, extra = {}) {
   return Response.json(body, { status, headers: { ...headers, ...extra } });
 }
 export function enabled(env: Env) {
-  return stagingRuntime(env) && env.DOT_REPORT_ENABLED === "true" && env.DOT_MCP_ENABLED === "true";
+  return !!dotRuntime(env) && env.DOT_REPORT_ENABLED === "true" && env.DOT_MCP_ENABLED === "true";
 }
 export function protectedResource(env: Env = process.env) {
   if (!enabled(env)) return reply(503, { error: "report_unavailable" });
-  return reply(200, { resource: RESOURCE, authorization_servers: [ISSUER], scopes_supported: [SCOPE], bearer_methods_supported: ["header"] });
+  const { issuer } = dotRuntime(env)!;
+  return reply(200, { resource: issuer + "/mcp", authorization_servers: [issuer], scopes_supported: [SCOPE], bearer_methods_supported: ["header"] });
 }
 export function rejectMcpMethod() { return reply(405, { error: "method_not_allowed" }, { Allow: "POST" }); }
 // Limit streamed input rather than trusting Content-Length supplied by the caller.
@@ -37,7 +40,7 @@ async function body(req: Request): Promise<unknown> {
   } finally { clearTimeout(timer); reader.releaseLock(); }
 }
 const tool = {
-  name: "get_business_health", description: "Read aggregate staging sales, exclusions, coverage and current operations for a Chicago date range.",
+  name: "get_business_health", description: "Read aggregate sales, exclusions, coverage and current operations for a Chicago date range.",
   inputSchema: { type: "object", properties: { since: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, until: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, required: ["since", "until"], additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 };
@@ -47,11 +50,13 @@ export function mcpHandler(deps: {
 }, env: Env = process.env, clock: () => number = Date.now) {
   return async (req: Request): Promise<Response> => {
     if (!enabled(env)) return reply(503, { error: "report_unavailable" });
+    const { issuer: ISSUER, environment } = dotRuntime(env)!;
     const url = new URL(req.url);
-    if (!isStagingIssuer(req) || url.pathname !== "/mcp" || url.search || url.hash || url.username || url.password) return reply(400, { error: "invalid_request" });
+    if (!matchesIssuer(req, ISSUER) || url.pathname !== "/mcp" || url.search || url.hash || url.username || url.password) return reply(400, { error: "invalid_request" });
     const origin = req.headers.get("origin");
     if (origin !== null && origin !== ISSUER && origin !== "https://chatgpt.com") return reply(403, { error: "origin_denied" });
     const token = /^Bearer ([A-Za-z0-9._~-]{20,4096})$/.exec(req.headers.get("authorization") || "")?.[1];
+    if (!admitPublic(token ? "mcp" : "anonymous")) return throttled();
     try {
       if (!token || !await deps.verifyAccess(token)) return reply(401, { error: "unauthorized" }, {
         "WWW-Authenticate": `Bearer resource_metadata="${ISSUER}/.well-known/oauth-protected-resource/mcp", scope="${SCOPE}"`,
@@ -83,7 +88,7 @@ export function mcpHandler(deps: {
     switch (msg.method) {
       case "initialize":
         if (!keys(params, ["protocolVersion", "capabilities", "clientInfo"]) || typeof params.protocolVersion !== "string" || !object(params.capabilities) || !object(params.clientInfo)) return error(-32602, "invalid_params");
-        return result({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: "sendmynotes-staging-business-health", version: "1.0.0" } });
+        return result({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: "sendmynotes-" + environment + "-business-health", version: "1.0.0" } });
       case "ping": return keys(params, []) ? result({}) : error(-32602, "invalid_params");
       case "tools/list": return keys(params, []) ? result({ tools: [tool] }) : error(-32602, "invalid_params");
       case "tools/call": {
@@ -94,7 +99,7 @@ export function mcpHandler(deps: {
           const response = await deps.readReport(since, until);
           if (!response.ok) throw Error();
           const data: unknown = await response.json();
-          if (!safeReport(data, since, until)) throw Error();
+          if (!safeReport(data, since, until, environment)) throw Error();
           return result({ content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false });
         } catch { return result({ content: [{ type: "text", text: "report_unavailable" }], isError: true }); }
       }

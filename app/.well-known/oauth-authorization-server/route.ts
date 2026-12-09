@@ -1,15 +1,17 @@
-import { issuer, scope } from "@/lib/stats/dot-oauth";
-import { stagingRuntime } from "@/lib/stats/dot-probe";
+import { scope } from "@/lib/stats/dot-oauth";
+import { dotRuntime } from "@/lib/stats/dot-runtime";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export function GET() {
   const headers = { "Cache-Control": "private, no-store" };
-  if (!stagingRuntime(process.env) || process.env.DOT_REPORT_ENABLED !== "true" ||
+  const binding = dotRuntime();
+  if (!binding || process.env.DOT_REPORT_ENABLED !== "true" ||
       process.env.DOT_MCP_ENABLED !== "true") {
     return new Response(null, { status: 404, headers });
   }
+  const { issuer } = binding;
   return Response.json({
     issuer,
     authorization_endpoint: issuer + "/api/dot/oauth/authorize",

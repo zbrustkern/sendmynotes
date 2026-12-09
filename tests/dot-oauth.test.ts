@@ -1,6 +1,7 @@
+const issuer = "https://staging.sendmynotes.com", resource = issuer + "/mcp";
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createDotOAuth, issuer, clientId, redirectUri, resource } from '../lib/stats/dot-oauth';
+import { createDotOAuth, clientId, redirectUri } from '../lib/stats/dot-oauth';
 import type { ProbeStore } from '../lib/stats/dot-probe';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const env = { NODE_ENV: 'production', FIREBASE_PROJECT_ID: 'sendmynotes-staging', K_SERVICE: 'sendmynotes-staging', DOT_REPORT_ENABLED: 'true', DOT_MCP_ENABLED: 'true' };
@@ -8,7 +9,9 @@ let now = 1000000;
 const subject = hash('synthetic@example.invalid');
 const records = new Map<string, any>([['system_config/dot_reporting', { disabled: false, expiresAt: now + 86400000, founderHash: subject, grantEpoch: 1 }]]);
 let tail = Promise.resolve();
-const db = { projectId: 'sendmynotes-staging', doc: (path: string) => ({ path }), runTransaction: async (fn: any) => {
+let lastReadOnly = false;
+const db = { projectId: 'sendmynotes-staging', doc: (path: string) => ({ path }), runTransaction: async (fn: any, opts: {readOnly: boolean}) => {
+  lastReadOnly = opts.readOnly;
   const task = tail.then(async () => {
     const pending: (() => void)[] = [];
     const result = await fn({ get: async (ref: any) => ({ data: () => records.get(ref.path) }), create: (ref: any, value: any) => pending.push(() => { assert(!records.has(ref.path)); records.set(ref.path, value); }), update: (ref: any, value: any) => pending.push(() => records.set(ref.path, { ...records.get(ref.path), ...value })) });
@@ -30,10 +33,17 @@ async function main() {
   assert.equal((await oauth.token(codeRequest(code, { resource: issuer + '/other' }))).status, 400);
   let res = await oauth.token(codeRequest(code)); let tokens = await res.json();
   assert(await oauth.verifyAccess(tokens.access_token));
+  assert.equal(lastReadOnly, true);
   assert.equal(tokens.expires_in, 240);
+  const docs = [...records.values()].filter(r => r.kind);
+  assert.deepEqual(docs.map(r => r.kind).sort(), ["access", "code", "family", "refresh"]);
+  for (const doc of docs) {
+    assert(doc.ttlAt instanceof Date);
+    assert.equal(doc.ttlAt.getTime(), doc.expiresAt + 3600000);
+  }
   assert.equal((await oauth.token(codeRequest(code))).status, 400);
   now += 240001; assert.equal(await oauth.verifyAccess(tokens.access_token), false);
-  res = await oauth.token(refreshRequest(tokens.refresh_token)); const rotated = await res.json(); assert.equal(res.status, 200); assert(await oauth.verifyAccess(rotated.access_token));
+  res = await oauth.token(refreshRequest(tokens.refresh_token)); const rotated = await res.json(); assert.equal(res.status, 200); assert.equal(lastReadOnly, false); assert(await oauth.verifyAccess(rotated.access_token));
   assert.equal((await oauth.token(refreshRequest(tokens.refresh_token))).status, 400);
   assert.equal(await oauth.verifyAccess(rotated.access_token), false);
   assert.equal((await oauth.token(refreshRequest(rotated.refresh_token))).status, 400);

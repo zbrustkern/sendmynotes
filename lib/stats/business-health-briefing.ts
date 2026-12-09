@@ -50,7 +50,7 @@ export function trendEligible(current?: TrendInput | null, previous?: TrendInput
 export function briefingOutcome(plan: NonNullable<ReturnType<typeof planBriefing>>,
   reads: { daily?: unknown; weekly?: unknown } = {}) {
   function snapshot(window: Window, data: unknown) {
-    if (!safeReport(data, window.since, window.until)) return null;
+    if (!safeReport(data, window.since, window.until, plan.environment)) return null;
     const result = data as { environment: string; current: { in_progress: boolean }; operations_now: { as_of: string } };
     return result.environment === plan.environment && !result.current.in_progress ? result.operations_now.as_of : null;
   }
