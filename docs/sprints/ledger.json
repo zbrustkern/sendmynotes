@@ -500,8 +500,8 @@
       "updated_at": "2026-12-08",
       "release_target": "staging",
       "acceptance_status": "staging_verified_pending_founder_review",
-      "implementation_commit": "e4a5796b14dd0759fcd4e1b11f3741859fdf3a76",
-      "evidence": "docs/sprints/evidence/SPRINT-0042/STAGING.md"
+      "implementation_commit": "0a1995f7e2cba9cb5898f706c41d14330c7c59ec",
+      "evidence": "docs/sprints/evidence/SPRINT-0042/HARDENING.md"
     }
   ]
 }

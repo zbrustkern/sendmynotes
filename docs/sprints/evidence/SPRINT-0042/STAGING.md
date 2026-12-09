@@ -1,5 +1,7 @@
 # Business health staging review
 
+**Update** — See [the subsequent hardening and production checklist](HARDENING.md) for the current staging revision, environment controls and completed secondary account cleanup.
+
 December 8, 2026 • Scope limited to SendMyNotes staging
 
 ## What to review
