@@ -216,14 +216,10 @@ async function runTests() {
       const pageResult = await SendCatalogPage({ searchParams: Promise.resolve(params) });
       verify(!!pageResult && React.isValidElement(pageResult), `SendCatalogPage resolves for ${label}`);
       const suspenseChild = (pageResult as React.ReactElement<{ children: React.ReactNode }>).props.children;
-      const routerChild = suspenseChild as React.ReactElement<{
-        initialStep?: string;
-        initialCoverUrl?: string;
-        initialHandwrittenNote?: string;
-        initialOccasion?: string;
-        scenarioTitle?: string;
-        initialIsV3?: boolean;
-      }>;
+      const routerChild = React.Children.toArray(suspenseChild).find(
+        (child): child is React.ReactElement<React.ComponentProps<typeof ExperienceRouter>> =>
+          React.isValidElement(child) && child.type === ExperienceRouter
+      );
       verify(
         routerChild?.type === ExperienceRouter,
         `${label} renders ExperienceRouter studio on /send`

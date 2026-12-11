@@ -1,6 +1,8 @@
 // Preload with NODE_OPTIONS=--require to deny SDK transports, not just fetch.
 // Local emulator/test endpoints remain available on loopback.
 const net = require('node:net');
+const path = require('node:path');
+const os = require('node:os');
 const http = require('node:http');
 const https = require('node:https');
 const tls = require('node:tls');
@@ -52,6 +54,11 @@ const socketConnect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function guardedSocket(...args) {
   const normalized = Array.isArray(args[0]) ? args[0] : args;
   const target = typeof normalized[0] === 'number' ? {host: typeof normalized[1] === 'string' ? normalized[1] : 'localhost'} : normalized[0];
+  // The tsx CLI communicates with its child over a local, per-user IPC socket.
+  const socketPath = typeof target === 'string' ? target : target?.path;
+  if (typeof socketPath === 'string' && !target?.port && typeof process.getuid === 'function' &&
+      path.dirname(socketPath) === path.join(os.tmpdir(), 'tsx-' + process.getuid()) &&
+      /^\d+\.pipe$/.test(path.basename(socketPath))) return socketConnect.apply(this, args);
   if (!allowed(target)) throw denied(target, 'socket.connect');
   return socketConnect.apply(this, args);
 };
