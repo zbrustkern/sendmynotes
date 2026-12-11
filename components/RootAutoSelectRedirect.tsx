@@ -1,5 +1,6 @@
 "use client";
 
+import { campaignEntryUrl } from "@/lib/card-entry-links";
 import { useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -44,7 +45,7 @@ export function RootAutoSelectRedirect() {
     if (isAuto) {
       const effectiveQuery = searchParams?.toString() || windowQuery;
       const params = new URLSearchParams(effectiveQuery);
-      router.replace(`/send?${params.toString()}`);
+      router.replace(campaignEntryUrl(params));
     }
   }, [searchParams, router]);
 

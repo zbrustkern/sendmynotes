@@ -198,12 +198,12 @@ export function VendingMachineBuilder(props?: VendingMachineBuilderProps) {
     }
   }, [props?.scenarioSlug]);
 
-  // Hydrate card state from URL search parameters (Supports AI Agents & Direct Deep Links)
+  // Links may select public options. The sender enters personal details in the form.
   useEffect(() => {
     if (!searchParams) return;
     let didPrefill = false;
 
-    // 1. Occasion
+    // Occasion
     const occasionParam = searchParams.get("occasion");
     if (occasionParam) {
       const match = OCCASIONS.find(
@@ -215,24 +215,7 @@ export function VendingMachineBuilder(props?: VendingMachineBuilderProps) {
       }
     }
 
-    // 2. Printed Greeting Sentiment
-    const printedParam = searchParams.get("printed") || searchParams.get("greeting");
-    if (printedParam) {
-      setPrintedGreeting(printedParam);
-      didPrefill = true;
-    }
-
-    // 3. Handwritten Inking Message
-    const noteParam =
-      searchParams.get("note") ||
-      searchParams.get("message") ||
-      searchParams.get("handwritten");
-    if (noteParam) {
-      setHandwrittenNote(noteParam);
-      didPrefill = true;
-    }
-
-    // 4. Robotic Pen Style
+    // Pen style
     const fontParam = searchParams.get("font") || searchParams.get("fontId");
     if (fontParam) {
       if (["1", "2", "3", "4"].includes(fontParam)) {
@@ -251,63 +234,7 @@ export function VendingMachineBuilder(props?: VendingMachineBuilderProps) {
       }
     }
 
-    // 5. Cover Image or Prompt
-    const coverParam = searchParams.get("cover");
-    if (coverParam) {
-      setCoverUrl(coverParam);
-      didPrefill = true;
-    }
-    const promptParam = searchParams.get("prompt");
-    if (promptParam) {
-      setCustomPrompt(promptParam);
-      didPrefill = true;
-    }
-
-    // 6. Recipient Address
-    const to = searchParams.get("to") || searchParams.get("toName");
-    const toFirst = searchParams.get("toFirst");
-    const toLast = searchParams.get("toLast");
-    const toStreet =
-      searchParams.get("toStreet") ||
-      searchParams.get("street1") ||
-      searchParams.get("street");
-    const toStreet2 = searchParams.get("toStreet2") || searchParams.get("street2");
-    const toCity = searchParams.get("toCity") || searchParams.get("city");
-    const toState = searchParams.get("toState") || searchParams.get("state");
-    const toZip = searchParams.get("toZip") || searchParams.get("zip");
-
-    if (to || toFirst || toLast || toStreet || toCity || toState || toZip) {
-      didPrefill = true;
-      setRecipient((prev) => {
-        let fName = prev.firstName;
-        let lName = prev.lastName;
-        if (to) {
-          const parts = to.trim().split(/\s+/);
-          if (parts.length === 1) {
-            fName = parts[0];
-            lName = "";
-          } else {
-            fName = parts[0];
-            lName = parts.slice(1).join(" ");
-          }
-        }
-        if (toFirst) fName = toFirst;
-        if (toLast) lName = toLast;
-
-        return {
-          ...prev,
-          firstName: fName,
-          lastName: lName,
-          street1: toStreet || prev.street1,
-          street2: toStreet2 || prev.street2,
-          city: toCity || prev.city,
-          state: toState ? toState.toUpperCase() : prev.state,
-          zip: toZip || prev.zip,
-        };
-      });
-    }
-
-    // 7. Step Navigation
+    // Step navigation
     const stepParam = searchParams.get("step");
     if (stepParam) {
       const s = parseInt(stepParam, 10);
@@ -316,7 +243,7 @@ export function VendingMachineBuilder(props?: VendingMachineBuilderProps) {
       }
     }
 
-    // 8. Discount & Promo Voucher Codes
+    // Discount code
     const promoParam =
       searchParams.get("discount") ||
       searchParams.get("code") ||
@@ -332,10 +259,7 @@ export function VendingMachineBuilder(props?: VendingMachineBuilderProps) {
     if (didPrefill) {
       setIsPrefilledFromUrl(true);
       trackEvent("agent_url_prefilled", 1, {
-        occasion: occasionParam,
-        hasPrinted: !!printedParam,
-        hasNote: !!noteParam,
-        hasRecipient: !!to || !!toStreet,
+        occasion: OCCASIONS.find((item) => item.toLowerCase() === occasionParam?.toLowerCase()),
       });
     }
   }, [searchParams]);
@@ -753,7 +677,7 @@ export function VendingMachineBuilder(props?: VendingMachineBuilderProps) {
             <div className="flex items-center gap-2.5">
               <Sparkles className="w-4 h-4 text-amber-700 shrink-0" />
               <p className="text-xs sm:text-sm font-medium">
-                Card details pre-loaded via assistant link. Feel free to review or customize below!
+                Review your card selections below.
               </p>
             </div>
             <button

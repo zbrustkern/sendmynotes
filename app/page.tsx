@@ -1,3 +1,4 @@
+import { campaignEntryUrl } from "@/lib/card-entry-links";
 import React, { Suspense } from "react";
 import { WeddingEntry } from "@/components/wedding/WeddingLink";
 import { redirect } from "next/navigation";
@@ -36,7 +37,7 @@ export default async function Home({ searchParams }: PageProps) {
         value.forEach((v) => params.append(key, v));
       }
     }
-    redirect(`/send?${params.toString()}`);
+    redirect(campaignEntryUrl(params));
   }
 
   const isV3 = await isReworkV3Enabled({ searchParams: resolvedParams });

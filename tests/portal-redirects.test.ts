@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { cardShortcuts } from "../lib/card-entry-links";
 import nextConfig from "../next.config";
 import sitemap from "../app/sitemap";
 import { OCCASION_ALIASES, OCCASION_METADATA } from "../lib/seo-scenarios";
 
 async function runPortalRedirectTests() {
   assert.equal(typeof nextConfig.redirects, "function", "next.config.ts must export redirects()");
-  const redirects = await nextConfig.redirects!();
+  const redirects = [...await nextConfig.redirects!(), ...Array.from(cardShortcuts, ([source, destination]) => ({ source, destination, permanent: false }))];
 
   const bySource = new Map<string, { destination: string; permanent: boolean }>();
   for (const rule of redirects) {
