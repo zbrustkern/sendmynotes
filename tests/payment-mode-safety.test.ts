@@ -405,7 +405,7 @@ async function runPaymentModeSafetyTests() {
     const testOrder: Order = {
       id: testOrderId,
       stripePaymentId: `pi_test_${testOrderId}`,
-      customerEmail: "buyer@example.com",
+      customerEmail: "",
       frontImageUrl: "https://example.com/cover.jpg",
       printedMessage: "Happy Day",
       handwrittenNote: "All the best",
@@ -448,7 +448,7 @@ async function runPaymentModeSafetyTests() {
             status: "succeeded",
             livemode: false,
             metadata: { orderId: testOrderId },
-            receipt_email: "buyer@example.com",
+            receipt_email: null,
           },
         },
       }),

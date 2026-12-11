@@ -1,4 +1,6 @@
 import assert from "assert";
+import { mock } from "node:test";
+import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
 import { getResendApiKey, getResendClient, resend } from "@/lib/email/resend";
 import {
   sendDeferredAddressReceiptEmail,
@@ -13,11 +15,15 @@ console.log("=================================================");
 async function runTests() {
   // Test 1: Helper utility retrieves key from GSM or env fallback and caches in memory
   console.log("\n--- 1. Testing Resend API Key Retrieval & In-Memory Caching ---");
+  const lookup = mock.method(SecretManagerServiceClient.prototype, "accessSecretVersion", async () => [
+    { payload: { data: Buffer.from("re_mock_ci_fixture") } },
+  ]);
   const key1 = await getResendApiKey();
-  console.log("Key retrieval result:", key1 ? `${key1.slice(0, 5)}...` : "(none)");
+  assert.equal(key1, "re_mock_ci_fixture");
 
   // Call a second time - should hit the cache immediately
   const key2 = await getResendApiKey();
+  assert.equal(lookup.mock.callCount(), 1);
   assert.strictEqual(key1, key2, "Second retrieval must return identical cached key");
   console.log("✅ PASS: In-memory key caching verified");
 

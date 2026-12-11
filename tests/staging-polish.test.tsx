@@ -150,8 +150,8 @@ verify(
 );
 
 verify(
-  htmlDavid.includes("text-[17px] sm:text-[19px] leading-relaxed"),
-  "Handwriting font size is enlarged by ~15%-20% (text-[17px] sm:text-[19px] leading-relaxed)"
+  htmlDavid.includes('data-font-id="hwDavid"') && htmlDavid.includes("font-size:22px") && htmlDavid.includes("Thinking of you and wishing you the happiest birthday!"),
+  "The shared desktop preview renders the note in Casual David at its initial 22px size"
 );
 
 // -----------------------------------------------------------------------------
