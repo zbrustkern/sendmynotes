@@ -4,10 +4,7 @@ Read [the canonical project brief](docs/CANONICAL_PROJECT_BRIEF.md) and
 [the canonical product specifications](docs/CANONICAL_PRODUCT_SPECS.md) before
 planning, designing, implementing, or writing customer-facing copy.
 
-These documents record the founder's October 11 decisions and November 9, 2026 updates and supersede
-conflicting statements in older proposals and factory documents. Preserve the
-distinction between founder decisions, verified integration facts, and unresolved
-supplier facts. Do not turn a hypothesis into a measured result or a product claim.
+Use the [current operating status](docs/PROJECT_STATUS_2026-12-11.md) for feature availability and outstanding decisions, and the [release notes](docs/RELEASES.md) for deployment evidence and closeout. The canonical documents supersede conflicting proposals. Preserve founder decisions, verified integration facts and unresolved supplier questions as distinct evidence.
 
 The audience is personal senders. The priority is a thoughtful gesture made
 seamless. Aster & Blanche is the recipient-facing stationery identity; its removal

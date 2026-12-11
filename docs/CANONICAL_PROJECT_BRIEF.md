@@ -1,6 +1,7 @@
 # Send My Notes: canonical project brief
 
-**Established October 11, 2026; founder-confirmed business update November 9, 2026.**
+**Established October 11, 2026. Reviewed December 11, including November 30 studio decisions.**
+See the [December operating status and open questions](PROJECT_STATUS_2026-12-11.md) and [release history](RELEASES.md).
 **Read first.** This is the current source of truth for audience, positioning,
 brand roles, commercial baseline, payment evidence, and use of photography.
 Product claims are governed by [canonical product specifications](CANONICAL_PRODUCT_SPECS.md).
@@ -45,7 +46,7 @@ effect on clicks or sales.
 At that review, the displayed domain did not establish the actual configured destination URL,
 UTMs, campaign optimization event, outbound clicks, landing-page views, or
 placement spend. Those were unknown in the October 11 preview review. See the dated
-[current business and release status](PROJECT_STATUS_2026-11-09.md) for newer evidence. Do not infer an ad destination from an
+[November 9 business and release snapshot](PROJECT_STATUS_2026-11-09.md) for newer evidence. Do not infer an ad destination from an
 unrelated professional thank-you route in the old dashboard.
 
 ## Measurement rules

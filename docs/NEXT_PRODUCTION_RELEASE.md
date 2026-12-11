@@ -1,4 +1,6 @@
-# Next production release
+# November 18 production release checklist
+
+Historical checklist. Use [release notes](RELEASES.md) for current promotions and the [December status](PROJECT_STATUS_2026-12-11.md) for the personal multi-send acceptance checkpoint.
 
 ## Shipped November 18, 2026
 

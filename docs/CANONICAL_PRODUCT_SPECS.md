@@ -1,6 +1,6 @@
 # Send My Notes: canonical product specifications
 
-**Updated November 9, 2026.** October 11 API verification is retained; November 9 founder confirmation, supplier receipts and current supplier pages update the facts. Companion to the
+**Reviewed December 11, 2026.** October 11 API verification is retained; November 9 founder confirmation, supplier receipts and current supplier pages update the facts. Companion to the
 [canonical project brief](CANONICAL_PROJECT_BRIEF.md).
 
 Use this table for customer copy, preview geometry, payment descriptions, and
@@ -26,7 +26,7 @@ does not claim the current storefront has been corrected.
 | Preparation time | Supplier general guidance: aim to complete in **1–2 business days**, dependent on queue and order size. | No verified 2 PM ET cutoff or same-day guarantee for this integration. |
 | Transit time | Supplier FAQ: typically **2–7 business days domestically**, may take longer. | Separate transit from preparation; estimate rather than guarantee. Another supplier article gives 1–5 days, so the FAQ's broader window is the interim guidance. |
 | Tracking | Order/fulfillment status is supported; actual tracking depends on service and returned data. | Do not promise tracked delivery or confirmed receipt for every stamped letter. |
-| Single-card customer price | Current configured base price **$9 USD**, including mailing. | `CARD_FLAT_RATE_CENTS = 900`; supplied ads also say $9 including mailing. Existing discounts can alter payable amount. |
+| Single-card customer price | Regular domestic single **$9 USD**, including mailing. Eligible international destinations add **$5**. | [Server pricing](../lib/order-pricing.ts) sets the 900-cent base and 500-cent upgrade. Applicable discounts and the private repeat offer can change the payable amount. Studio pricing appears below. |
 | Actual supplier charge | **$4.88 per single domestic card**, including **$3.75 card + $0.82 postage + $0.31 tax** in the reviewed orders. | Founder confirmation November 9 and actual Handwrytten order receipts dated November 4 and 7. These are actual observed charges, not catalog estimates; recheck if destination, taxes, pricing or product changes. |
 | Stripe fee | **$0.56 on an undiscounted $9.00 single-card charge.** | Founder-confirmed November 9. Do not apply this fixed amount to discounted, international or multi-card payments. |
 | Single-card contribution | **$3.56 / 39.6%** after the confirmed supplier and Stripe charges. | Arithmetic: $9.00 − $4.88 − $0.56. Before advertising, generation/hosting/support costs and refunds; not net profit. |
