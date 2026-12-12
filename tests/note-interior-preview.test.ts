@@ -6,7 +6,7 @@ assert.equal(resolvePreviewMessage('  Dear Alex  ', '  Happy birthday.\n\nLove,\
 assert.equal(resolvePreviewMessage('', '   '), '');
 assert.equal(resolvePreviewMessage('  ', '  Note with\n\ninternal blanks  '), 'Note with\n\ninternal blanks');
 const step2 = resolveStep2PreviewMessage(' Dear Pat ', 'Hello.\n\nStill thinking of you.', ' Love,\nRae ');
-assert.equal(step2, 'Dear Pat \n\nHello.\n\nStill thinking of you.\n\n Love,\nRae');
+assert.equal(step2, 'Dear Pat\n\nHello.\n\nStill thinking of you.\n\nLove,\nRae');
 assert.equal(resolveStep2PreviewMessage('', '', ''), '');
 assert.equal(ALL_FONT_CANDIDATES.length, 5);
 for (const id of ['hwDavid', 'hwChase', 'hwKate', 'hwAdam', 'hwWill']) {

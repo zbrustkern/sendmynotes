@@ -1078,7 +1078,7 @@ export function parseScenarioNote(rawNote: string): {
   // Ensure bodyNote has zero leftover brackets
   let cleanBody = bodyParagraphs.join("\n\n");
   if (cleanBody.includes("[") && cleanBody.includes("]")) {
-    cleanBody = cleanBody.replace(/\[.*?\]/g, "").replace(/\s+/g, " ").trim();
+    cleanBody = cleanBody.replace(/\[.*?\]/g, "").replace(/[ \t]+/g, " ").trim();
   }
 
   return {

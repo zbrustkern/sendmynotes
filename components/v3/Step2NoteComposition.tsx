@@ -16,7 +16,7 @@ import { Sheet } from "@/components/flow/Sheet";
 import { CardPreview } from "@/components/CardPreview";
 import { NoteInteriorPreview } from "@/components/NoteInteriorPreview";
 import { resolveHandwritingStyle, resolveStep2PreviewMessage } from "@/lib/note-preview";
-import { formatTwoLineSignOff, normalizeSignOffText } from "@/lib/multi-send/contracts";
+import { formatTwoLineSignOff } from "@/lib/multi-send/contracts";
 
 export interface StarterPrompt {
   label: string;
@@ -646,8 +646,7 @@ export function Step2NoteComposition({
                 data-testid="note-signoff-input"
                 value={signOff}
                 onChange={(e) => {
-                  const parts = e.target.value.replace(/\r\n?/g, "\n").split("\n");
-                  const nextVal = parts.length <= 2 ? parts.join("\n") : `${parts[0]}\n${parts.slice(1).join(" ")}`;
+                  const nextVal = e.target.value;
                   const projected = resolveStep2PreviewMessage(salutation, bodyNote, nextVal);
                   if (projected.length <= MAX_CHARS) {
                     onChangeSignOff(nextVal);

@@ -395,6 +395,7 @@ async function main() {
         scenario.batchId,
         line.householdId,
       );
+      assert.ok(card.card.note.endsWith("\n\nWith love,\nSam and Alex"));
       await large.ref.update({
         sharedBody: "Newest wording",
         cover: { kind: "preset", id: "replacement", url: "/replacement.png" },

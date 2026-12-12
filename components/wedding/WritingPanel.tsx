@@ -1125,7 +1125,7 @@ function RowWriter({
             <textarea
               aria-label="Your words"
               rows={4}
-              value={fields.body}
+              value={draft.value.bodyOverride ?? fields.body}
               onChange={(e) =>
                 draft.update({ ...draft.value, bodyOverride: e.target.value })
               }
@@ -1135,7 +1135,7 @@ function RowWriter({
             Personal sign-off
             <textarea
               rows={2}
-              value={fields.signOff}
+              value={draft.value.signOffOverride ?? fields.signOff}
               onChange={(e) =>
                 draft.update({
                   ...draft.value,

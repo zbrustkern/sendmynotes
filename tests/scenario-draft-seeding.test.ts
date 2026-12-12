@@ -35,6 +35,8 @@ assert(mapScenarioFontId(undefined) === "hwDavid", "Default font is 'hwDavid'");
 
 // --- 2. Test Parsing and Pre-seeding Across All 12 Canonical Scenarios ---
 console.log("\n--- 2. Testing Parsing & Character Limits Across All Scenarios ---");
+const multiline = parseScenarioNote("Dear Lee,\n\nThanks for [gift] today.\nIt meant a lot.\n\nSee you soon.\n\nWarmly,\nSam");
+assert(multiline.bodyNote === "Thanks for today.\nIt meant a lot.\n\nSee you soon.", "Removing a template placeholder preserves line and paragraph breaks");
 const scenarios = getAllScenarios();
 assert(scenarios.length >= 12, `Verified ${scenarios.length} canonical scenarios exist`);
 

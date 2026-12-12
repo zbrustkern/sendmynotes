@@ -69,6 +69,13 @@ try {
     await page.goBack();
     assert.equal(await signOff.inputValue(), multiline ? 'Warmly,\nSammy' : 'Warmly, Sammy');
     await greeting.fill('Hey, birthday kid!');
+    if (multiline) {
+      await signOff.fill('\nUntil next time,\nSammy');
+      await signOff.blur();
+      assert.equal(await signOff.inputValue(), 'Until next time,\nSammy');
+      const preview = page.locator('[data-note-preview-text]').first();
+      assert.ok((await preview.textContent()).endsWith('\n\nUntil next time,\nSammy'));
+    }
     await signOff.fill('Love, me');
     await continueToAddress.click();
     await page.reload();

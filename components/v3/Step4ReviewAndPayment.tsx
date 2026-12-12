@@ -866,7 +866,7 @@ function InnerPaymentForm({
                   <div
                     data-testid="step4-note-preview-text"
                     style={{ color: "#1B3B6F" }}
-                    className={`text-[#1B3B6F] text-xs leading-relaxed whitespace-pre-wrap line-clamp-6 ${fontClass || "font-David"}`}
+                    className={`text-[#1B3B6F] text-xs leading-relaxed max-h-52 overflow-y-auto whitespace-pre-wrap break-words ${fontClass || "font-David"}`}
                   >
                     {combinedPreviewMessage || "Your personal note written in real ballpoint ink..."}
                   </div>

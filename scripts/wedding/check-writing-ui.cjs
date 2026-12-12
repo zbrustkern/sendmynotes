@@ -128,9 +128,20 @@ if (
     await page.setViewportSize({ width: 1280, height: 850 });
     await capture("writing-desktop");
     await page.getByRole("button", { name: "Write personal wording" }).click();
-    await page
-      .getByLabel("Your words", { exact: true })
-      .fill("Thank you for the blue bowl. We used it for lemon pasta.");
+    const bodyField = page.getByLabel("Your words", { exact: true });
+    await bodyField.fill("Thank you for the blue bowl.");
+    await bodyField.press("Enter");
+    await bodyField.press("Enter");
+    await bodyField.pressSequentially("We used it for lemon pasta.");
+    const closingField = page.getByLabel("Personal sign-off");
+    await closingField.fill("With love,");
+    await closingField.press("Enter");
+    await closingField.pressSequentially("Alex and Jamie");
+    const expectedBody = "Thank you for the blue bowl.\n\nWe used it for lemon pasta.";
+    assert.equal(await bodyField.inputValue(), expectedBody);
+    assert.equal(await closingField.inputValue(), "With love,\nAlex and Jamie");
+    assert.ok((await page.getByLabel("Live folded A2 card preview").textContent())
+      .endsWith(expectedBody + "\n\nWith love,\nAlex and Jamie"));
     await page.getByText("0 of 1 notes approved").waitFor();
     await page.getByRole("button", { name: "Approve & next" }).click();
     await page.getByText("1 of 1 notes approved").waitFor();
@@ -166,7 +177,7 @@ if (
       .waitFor();
     assert.equal(
       await page.getByLabel("Your words", { exact: true }).inputValue(),
-      "Thank you for the blue bowl. We used it for lemon pasta.",
+      expectedBody,
     );
     run.push("private resume");
     await page

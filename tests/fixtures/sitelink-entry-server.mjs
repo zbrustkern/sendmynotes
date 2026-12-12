@@ -20,7 +20,7 @@ const mocks = {
   "@/components/v3/Step5Confirmation": `exports.Step5Confirmation = () => null;`,
 };
 
-await build({absWorkingDir:root,stdin:{contents:`
+await build({absWorkingDir:root,define:{'process.env':'{}'},stdin:{contents:`
 import React from 'react'; import {createRoot} from 'react-dom/client';
 import {EntryPrototypeClient} from './app/preview/entry/client';
 import {getScenario,getScenariosByOccasion} from './lib/seo-scenarios';
