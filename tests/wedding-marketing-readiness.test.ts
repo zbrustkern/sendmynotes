@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { isFirestoreMock, firestoreDb } from "../lib/firebase-admin";
+import { GET, POST } from "../app/api/wedding/project/route";
+import { weddingAddressReady, resolveWeddingNote, weddingWordingIssues, WEDDING_DAY, type WeddingHousehold, type WeddingProject } from "../lib/wedding/domain";
+import { CHRISTMAS_PATH, entryProfile, studioProfileFromPath } from "../lib/wedding/profiles";
+import { untouchedSample } from "../lib/wedding/examples";
+import { getStudioPageMetadata } from "../lib/wedding/metadata";
+import { isPrivateStudioEntry, measuredStudioFromPath } from "../lib/wedding/measurement";
+import { safeSocialPath, socialEntry } from "../lib/stats/social-touch";
+import { weddingHash } from "../lib/wedding/hash";
+import { WEDDING_DEVICE_COOKIE } from "../lib/wedding/server";
+import { flatCardRate } from "../lib/wedding-pricing";
+
+const jar=new Map<string,string>();
+async function call(profile:string, body?:Record<string,unknown>, status=200) {
+  const request = new Request("https://studio.test/api/wedding/project", {
+    method:body?"POST":"GET",headers:{origin:"https://studio.test",host:"studio.test","x-smn-studio":profile,
+      cookie:Array.from(jar,([k,v])=>k+"="+v).join("; ")},
+    ...(body?{body:JSON.stringify(body)}:{})
+  });
+  const res=await (body?POST(request):GET(request));
+  const data=await res.json();
+  assert.equal(res.status,status,JSON.stringify({status:res.status,code:data.code,error:data.error}));
+  for(const {name,value} of res.cookies.getAll()) jar.set(name,value);
+  return data as {project:WeddingProject;households:WeddingHousehold[];link:string;code:string;projectCreated?:boolean};
+}
+
+async function run(){
+  assert.ok(isFirestoreMock && process.env.SMN_TEST_DATA_DIR && process.env.NODE_ENV==="test");
+  const occasion="christmas-thank-you";
+  assert.equal(studioProfileFromPath(CHRISTMAS_PATH),"corporate");
+  assert.equal(measuredStudioFromPath(CHRISTMAS_PATH),"corporate");
+  assert.equal(measuredStudioFromPath(CHRISTMAS_PATH+"/address"),"unknown");
+  assert.equal(safeSocialPath(CHRISTMAS_PATH+"/other"),null);
+  const url=new URL("https://sendmynotes.com"+CHRISTMAS_PATH+"?utm_source=instagram&utm_medium=organic_social&utm_campaign=christmas&utm_content=scarf");
+  assert.equal(socialEntry(url,{state:"unknown"},Date.now())?.landing?.landingPath,CHRISTMAS_PATH);
+  for(const param of ["code","discount","promo","token","return=payment","payment_intent_client_secret"]){
+    const blocked=new URL(url.href+"&"+param);
+    assert.equal(socialEntry(blocked,{state:"unknown"},Date.now()),null);
+  }
+  assert.ok(isPrivateStudioEntry(CHRISTMAS_PATH,new URLSearchParams("return=payment")));
+  assert.ok(isPrivateStudioEntry(CHRISTMAS_PATH,new URLSearchParams(),"#wedding=private"));
+  assert.equal(getStudioPageMetadata("corporate",occasion).alternates?.canonical, url.origin+CHRISTMAS_PATH);
+  assert.equal(getStudioPageMetadata("corporate").alternates?.canonical,url.origin+"/send/group");
+  assert.deepEqual([5,8,10,11,12,20,25,26,50,99,100].map(n=>n*flatCardRate(n)),[4500,7200,9000,8250,9000,15000,18750,18200,35000,69300,65000]);
+  const create={action:"create",new:true,sample:true};
+  const list=await call("wedding",create,201);
+  assert.equal(list.households.length,100);
+  assert.ok(untouchedSample(list.project,list.households));
+  for(const [i,row] of list.households.entries()){
+    const note=resolveWeddingNote(list.project,row);
+    assert.ok(note.startsWith("Dear "+row.insideName+","));
+    assert.ok(note.endsWith(list.project.signOff));
+    assert.deepEqual(weddingWordingIssues(list.project,row),[],row.id);
+    if(!i)assert.match(note,/linen napkins/);else assert.doesNotMatch(note,/napkins/);
+    if(i===1)assert.match(note,/Priya,[\s\S]*blue serving bowl/);
+    if(i===6)assert.match(note,/Aunt June,[\s\S]*garden trowel/);
+  }
+  assert.equal(list.households[1].address.country,"GB");
+  assert.ok(weddingAddressReady(list.households[2]));
+  assert.equal(list.households[6].address.address1,"");
+  assert.ok(!untouchedSample({...list.project,revision:2},list.households));
+  assert.ok(!untouchedSample({...list.project,cover:{...list.project.cover,kind:"upload"}},list.households));
+  assert.ok(!untouchedSample(list.project,[{...list.households[0],id:"real"},...list.households.slice(1)]));
+  const kids=await call("kids",create,201);
+  assert.notEqual(kids.households[0].bodyOverride,kids.households[1].bodyOverride);
+  assert.doesNotMatch(resolveWeddingNote(kids.project,kids.households[0]),/grass on this card/);
+  for(const row of kids.households) assert.deepEqual(weddingWordingIssues(kids.project,row),[]);
+  const demo=await call("corporate",{...create,occasion},201);
+  assert.equal(demo.project.cover.id,"preset-thankyou-laurel");
+  assert.equal(demo.households.length,5);
+  assert.equal(new Set(demo.households.map(r=>r.bodyOverride)).size,5);
+  for(const row of demo.households) assert.deepEqual(weddingWordingIssues(demo.project,row),[]);
+  const plain=await call("wedding",{...create,sample:false},201);
+  assert.equal(plain.households.length,0);
+  assert.equal(plain.project.sharedBody,entryProfile("wedding").defaultBody);
+  const real=await call("corporate",{...create,sample:false,occasion},201);
+  assert.equal(real.households.length,0);
+  assert.equal(real.project.occasion,occasion);
+  assert.doesNotMatch(real.project.sharedBody,/scarf|picnic/);
+  const blocked=await call("kids",create,429);
+  assert.equal(blocked.code,"project_rate_limit");
+  assert.equal((await call("kids")).project.id,kids.project.id);
+  const retry=await call("corporate",{action:"create"});
+  assert.equal(retry.project.id,real.project.id);
+  assert.equal(retry.projectCreated,undefined);
+  await call("corporate",{action:"saveProject",revision:real.project.revision,patch:{occasion:"other"}},400);
+  const invite=await call("corporate",{action:"invite",kind:"device"});
+  assert.ok(invite.link.startsWith("/send/group#wedding="));
+  const deviceId=jar.get(WEDDING_DEVICE_COOKIE)!;
+  const original=new Map(jar);
+  jar.clear();
+  const resumed=await call("corporate",{action:"redeem",token:invite.link.split("=")[1]});
+  assert.equal(resumed.project.occasion,occasion);
+  assert.equal(resumed.project.id,real.project.id);
+  jar.clear();
+  for(const [key,value] of original)jar.set(key,value);
+  await firestoreDb.collection("weddingStartLimits").doc(weddingHash(deviceId)).update({expiresAt:Date.now()-WEDDING_DAY});
+  const group=await call("corporate",create,201);
+  assert.equal(group.project.occasion,undefined);
+  assert.equal(group.project.cover.id,"preset-thinking-misty-pines");
+  assert.equal(group.households.length,50);
+  await call("wedding",{...create,occasion},400);
+  await call("corporate",{...create,occasion:"invalid"},400);
+  console.log("PASS samples, private switches, prices, Christmas routing, immutable occasion, recovery, device limit and expiry");
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

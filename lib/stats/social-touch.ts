@@ -18,7 +18,7 @@ export interface SocialAttribution {
 }
 
 const publicPaths = new Set([
-  "/", "/new", "/send", "/thank-you", "/thank-you/wedding", "/thank-you/kids-birthday", "/send/group",
+  "/", "/new", "/send", "/thank-you", "/thank-you/wedding", "/thank-you/kids-birthday", "/send/group", "/send/group/christmas-thank-you",
   "/send/thank-you", "/send/sympathy", "/send/congratulations", "/send/birthday",
   "/send/anniversary", "/send/get-well", "/send/thinking-of-you",
 ]);

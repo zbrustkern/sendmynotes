@@ -23,7 +23,7 @@ async function main() {
   assert.equal(isFirestoreMock, true);
   const { POST } = await import("../app/api/telemetry/social/route");
 
-  for (const path of ["/", "/thank-you", "/thank-you/wedding", "/thank-you/kids-birthday", "/send/group"]) {
+  for (const path of ["/", "/thank-you", "/thank-you/wedding", "/thank-you/kids-birthday", "/send/group","/send/group/christmas-thank-you"]) {
     for (const source of ["instagram", "facebook"]) {
       const url = tagged(path, source);
       url.searchParams.append("fbclid", "ignored");

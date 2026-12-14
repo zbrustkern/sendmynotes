@@ -253,14 +253,16 @@ async function main() {
     const res = await ProjectRoute.POST(createReq);
     assert.equal(res.status, 201);
     const data = await res.json();
-    assert.equal(data.project.attribution.utmSource, 'meta');
-    assert.equal(data.project.attribution.utmMedium, 'paid_social');
-    assert.equal(data.project.attribution.utmCampaign, 'wedding_launch');
-    assert.equal(data.project.attribution.fbclid, 'IwAR123456');
-    assert.equal(data.project.attribution.gclid, 'Cj0KCQ_test');
-    assert.equal(data.project.attribution.referrer, 'https://l.instagram.com/');
-    assert.equal(data.project.attribution.landingPath, '/thank-you/wedding');
-    assert.equal(data.project.attribution.unexpectedSecret, undefined);
+    assert.equal(Object.hasOwn(data.project, 'attribution'), false);
+    const stored = (await firestoreDb.collection('weddingProjects').doc(data.project.id).get()).data()!;
+    assert.equal(stored.attribution.utmSource, 'meta');
+    assert.equal(stored.attribution.utmMedium, 'paid_social');
+    assert.equal(stored.attribution.utmCampaign, 'wedding_launch');
+    assert.equal(stored.attribution.fbclid, 'IwAR123456');
+    assert.equal(stored.attribution.gclid, 'Cj0KCQ_test');
+    assert.equal(stored.attribution.referrer, 'https://l.instagram.com/');
+    assert.equal(stored.attribution.landingPath, '/thank-you/wedding');
+    assert.equal(stored.attribution.unexpectedSecret, undefined);
 
     const gpcReq = new Request(`${origin}/api/wedding/project`, {
       method: 'POST',
@@ -273,7 +275,9 @@ async function main() {
     const gpcRes = await ProjectRoute.POST(gpcReq);
     assert.equal(gpcRes.status, 201);
     const gpcData = await gpcRes.json();
-    assert.deepEqual(gpcData.project.attribution, { gpc: true });
+    assert.equal(Object.hasOwn(gpcData.project, 'attribution'), false);
+    const gpcStored = (await firestoreDb.collection('weddingProjects').doc(gpcData.project.id).get()).data()!;
+    assert.deepEqual(gpcStored.attribution, { gpc: true });
     assert.ok(await weddingState(await requireWeddingActor(
       new Request(`${origin}/api/wedding/project`, {
         headers: { cookie: gpcRes.headers.get('set-cookie')?.split(';')[0] || '' },

@@ -1,3 +1,5 @@
+import { scarfNote } from "./examples";
+
 export type StudioProfileId = 'corporate' | 'wedding' | 'kids';
 
 export type StudioTrustItem = {
@@ -61,10 +63,10 @@ export const STUDIO_PROFILES = {
     label: 'Wedding thank-yous', path: '/thank-you/wedding', heading: 'Your wedding thank\u2011yous, written in real pen and ink.',
     description: 'Upload your wedding photo, import your guest and gift list, and personalize each note. We address, stamp and mail the cards for you.',
     hubSummary: 'Upload your wedding photo, import your guest and gift list, and write together with your partner.',
-    supportEmail: 'weddings@sendmynotes.com',
+    supportEmail: 'support@sendmynotes.com',
     start: 'Start my thank-you cards', artwork: 'wedding photo', artworkLabel: 'Upload your wedding photo', list: 'guest and gift list', recipient: 'guest', collaborator: 'partner', detail: 'Gift or gesture', sampleSize: 100,
     defaultBody: 'Your kindness means so much to us as we begin this new chapter. We wanted to send you a personal thank-you and let you know how much we appreciate you.', defaultSignOff: 'With love,',
-    suggestedFonts: ['hwAnita','hwChase','hwWill'], sampleBody: 'Thank you for celebrating with us and for the thoughtful linen napkins. We think of you every time we set the table.', sampleSignOff: 'With love,\nAlex & Jamie',
+    suggestedFonts: ['hwAnita','hwChase','hwWill'], sampleBody: 'Thank you for celebrating with us. It meant so much to have you there as we started our life together.', sampleSignOff: 'With love,\nAlex & Jamie',
     context: 'A wedding thank-you from the sender or couple. Use only the supplied gift, gesture and memory.',
     trustItems: [
       {
@@ -91,7 +93,7 @@ export const STUDIO_PROFILES = {
       },
       {
         question: 'Can I mail 1 card to myself first for $9?',
-        answer: 'Yes. Start your project for free, design your front, add your own address, and mail 1 card to yourself for $9 before mailing your full list. Each checkout is priced by the cards selected in that order — for example, 100 domestic cards together cost $650 ($6.50 each), while mailing 1 card first ($9) and 99 later ($693) totals $702. Planning 26+ or 100+ cards across batches? Email weddings@sendmynotes.com to ask about a rate-lock code for your guest count.',
+        answer: 'Yes. Start your project for free, design your front, add your own address, and mail 1 card to yourself for $9 before mailing your full list. Each checkout is priced by the cards selected in that order — for example, 100 domestic cards together cost $650 ($6.50 each), while mailing 1 card first ($9) and 99 later ($693) totals $702.',
       },
       {
         question: 'How long do preparation and USPS delivery take?',
@@ -107,7 +109,7 @@ export const STUDIO_PROFILES = {
       },
       {
         question: 'What if a card arrives damaged or there is a problem with my order?',
-        answer: 'Email weddings@sendmynotes.com with your order reference and we will make it right. You can also review our return policy anytime in the footer below.',
+        answer: 'Email support@sendmynotes.com with your order reference and we will make it right. You can also review our return policy anytime in the footer below.',
       },
     ] as readonly StudioFaqItem[],
   },
@@ -167,4 +169,25 @@ export function studioProfileFromPath(path: string): StudioProfileId {
   if(path === '/send/group' || path.startsWith('/send/group/')) return 'corporate';
   if(path === '/thank-you/kids-birthday' || path.startsWith('/thank-you/kids-birthday/')) return 'kids';
   return 'wedding';
+}
+
+export const CHRISTMAS_PATH = "/send/group/christmas-thank-you";
+export type GroupOccasion = "christmas-thank-you";
+
+export function entryProfile(profile: unknown, occasion?: GroupOccasion) {
+  if (profile !== "corporate" || occasion !== "christmas-thank-you") return studioProfile(profile);
+  return {
+    ...STUDIO_PROFILES.corporate,
+    label: "Christmas thank-yous",
+    path: CHRISTMAS_PATH,
+    heading: "Christmas thank-yous, taken care of.",
+    description: "Thank the people who made Christmas special. Write a few words about each gift and we’ll mail a handwritten card to everyone on your list.",
+    start: "Send my thank-yous",
+    sampleSize: 5,
+    detail: "Christmas gift or memory",
+    sampleBody: scarfNote,
+    sampleSignOff: "With love,\nMorgan",
+    defaultBody: "Thank you for making Christmas so special. I’m thinking of you and sending lots of love.",
+    defaultSignOff: "With love,",
+  };
 }

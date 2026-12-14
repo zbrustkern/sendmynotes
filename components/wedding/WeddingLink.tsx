@@ -15,7 +15,7 @@ export function WeddingLink({
   const source = useSearchParams();
   const query = new URLSearchParams();
   source?.forEach((value, key) => {
-    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid)$/.test(key))
+    if (/^(utm_(source|medium|campaign|term|content)|gclid|wbraid|gbraid|fbclid)$/.test(key))
       query.set(key, value);
   });
   return (

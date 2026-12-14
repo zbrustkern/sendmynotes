@@ -9,7 +9,7 @@ import {
 } from "@/lib/wedding/artwork-policy";
 import type {FoldedOrientation} from "@/lib/handwrytten-text-policy";
 import {CardFaces,cardFormats} from "./CardFaces";
-import {studioProfile} from '@/lib/wedding/profiles';
+import {entryProfile} from '@/lib/wedding/profiles';
 import { useAuth } from "@/context/AuthContext";
 import { useUploadStudioAccess } from "@/lib/upload/useUploadStudioAccess";
 import {
@@ -70,7 +70,7 @@ export function CardPanel({
   const [orientation,setOrientation] = useState<FoldedOrientation>(savedFormat);
   useEffect(()=>setOrientation(savedFormat),[savedFormat]);
   const sampleNote = state.households[0] ? noteFor(p,state.households[0]) : [p.sharedBody,p.signOff].filter(Boolean).join("\n\n");
-  const profile = studioProfile(p.profile);
+  const profile = entryProfile(p.profile, p.occasion);
   const galleryPresets = studioArtworkPresets(p.profile);
   const { user, loading: authLoading } = useAuth();
   const studio = useUploadStudioAccess(user, authLoading);
@@ -139,6 +139,9 @@ export function CardPanel({
     setFit(crop?.fit || "contain");setZoom(crop?.zoom || 1);setX(crop?.x || 0);setY(crop?.y || 0);setLettering(crop?.lettering?.text || "");setTreatment(crop?.lettering?.treatment || "classic-serif");setModified(false);
   }
   const uploadArtworkFile = (file:File) => work(async()=>{
+    if (/^image\/hei[cf]/i.test(file.type) || (!file.type && /\.hei[cf]$/i.test(file.name))) {
+      throw new Error("This photo is in HEIC format. Save a JPEG copy and choose it here. Your current design is unchanged.");
+    }
     const a = await intake(file,orientation);
     setOriginal(a);setAsset(a);resetControls();
   });
@@ -425,7 +428,7 @@ export function CardPanel({
                 Optional front lettering
                 <input
                   maxLength={40}
-                  placeholder={p.profile === "corporate" ? "A note for you" : p.profile === "kids" ? "Thank you for celebrating!" : "Thank you · Claire & Jordan · Oct 12"}
+                  placeholder={p.occasion ? "A Christmas thank-you" : p.profile === "corporate" ? "A note for you" : p.profile === "kids" ? "Thank you for celebrating!" : "Thank you · Claire & Jordan · Oct 12"}
                   value={lettering}
                   onChange={(e) => {
                     setLettering(e.target.value);
@@ -596,7 +599,7 @@ export function CardPanel({
                         className="wed-font-sample"
                         style={{ fontFamily: font.cssFontFamily }}
                       >
-                        {p.profile === "corporate" ? "Thinking of you" : p.profile === "kids" ? "Thanks for coming!" : "Thank you so much"}
+                        {p.occasion ? "Thank you for Christmas!" : p.profile === "corporate" ? "Thinking of you" : p.profile === "kids" ? "Thanks for coming!" : "Thank you so much"}
                       </span>
                       <span className="wed-font-head">
                         <span className="wed-font-label">
@@ -624,7 +627,7 @@ export function CardPanel({
           className="wed-letter wed-letter-preview"
           style={{ fontFamily: handFont(activeFontId) }}
         >
-          {!p.profile || p.profile === "wedding" ? BRIDAL_SAMPLE_NOTE : `Dear ${p.profile === "kids" ? "Sam" : "Robin"},\n\n${profile.sampleBody}\n\n${profile.sampleSignOff}`}
+          {!p.profile || p.profile === "wedding" ? BRIDAL_SAMPLE_NOTE : `Dear ${p.occasion ? "Aunt Clara" : p.profile === "kids" ? "Sam" : "Robin"},\n\n${profile.sampleBody}\n\n${profile.sampleSignOff}`}
         </pre>
 
         <details id="wed-return-address">

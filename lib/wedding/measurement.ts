@@ -1,4 +1,4 @@
-import { STUDIO_PROFILES, type StudioProfileId } from "./profiles";
+import { CHRISTMAS_PATH, STUDIO_PROFILES, type StudioProfileId } from "./profiles";
 
 export type MeasuredStudio = StudioProfileId | "unknown";
 
@@ -11,6 +11,7 @@ export function measuredStudio(value: unknown): MeasuredStudio {
 }
 
 export function measuredStudioFromPath(path: string): MeasuredStudio {
+  if (path === CHRISTMAS_PATH) return "corporate";
   for (const studio of ["wedding", "corporate", "kids"] as const) {
     if (path === STUDIO_PROFILES[studio].path) return studio;
   }

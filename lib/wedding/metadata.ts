@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import {studioProfile, type StudioProfileId} from "./profiles";
+import {entryProfile, type GroupOccasion, type StudioProfileId} from "./profiles";
 
 export const THANK_YOU_PAGE_TITLE = "Thank-you cards | SendMyNotes";
 export const THANK_YOU_PAGE_DESCRIPTION =
@@ -41,12 +41,14 @@ const previewImages = {
   kids: {url: "/presets/birthday-balloons.jpg", width: 896, height: 1200, alt: "Birthday balloons on a thank-you card"},
 };
 
-export function getStudioPageMetadata(profile: StudioProfileId): Metadata {
-  const studio = studioProfile(profile);
+export function getStudioPageMetadata(profile: StudioProfileId, occasion?: GroupOccasion): Metadata {
+  const studio = entryProfile(profile, occasion);
   const title = profile === "wedding" ? WEDDING_PAGE_TITLE : studio.label + " | SendMyNotes";
   const description = profile === "wedding" ? WEDDING_PAGE_DESCRIPTION : studio.description;
   const canonical = "https://sendmynotes.com" + studio.path;
-  const image = previewImages[profile];
+  const image = profile === "corporate" && occasion === "christmas-thank-you"
+    ? {url: "/presets/thank-you-laurel-wreath.jpg", alt: "Laurel wreath Christmas thank-you card"}
+    : previewImages[profile];
   return {
     title: {absolute: title}, description,
     robots: resolveThankYouRobots(),

@@ -207,7 +207,7 @@ async function testBrowserPurchaseHelper() {
     (globalThis as { window: unknown }).window = {
       fbq: (...args: unknown[]) => fbCalls.push(args),
       gtag: (...args: unknown[]) => gtagCalls.push(args),
-      location: { pathname: "/thank-you/kids-birthday", search: "", hash: "" },
+      location: { hostname: "sendmynotes.com", pathname: "/thank-you/kids-birthday", search: "", hash: "" },
       sessionStorage: {
         getItem: (k: string) => storage.get(k) ?? null,
         setItem: (k: string, v: string) => storage.set(k, v),

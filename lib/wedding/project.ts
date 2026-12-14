@@ -1,6 +1,7 @@
 import { socialCheckoutSnapshot } from "../stats/social-checkout";
 import { safeSocialPath } from "../stats/social-touch";
-import {studioProfile, studioProfileId, type StudioProfileId} from './profiles';
+import {studioExamples} from './examples';
+import {entryProfile, studioProfile, studioProfileId, type StudioProfileId} from './profiles';
 import { randomInt, randomUUID } from 'node:crypto';
 import { sanitizeAttribution, sanitizeGoogleClientId, sanitizeUrlOrPath } from '../telemetry-schema';
 import { sanitizeAttributionSnapshot } from '../attribution-classifier';
@@ -67,12 +68,17 @@ export function sanitizeWeddingAttribution(raw: unknown): Record<string, unknown
   return Object.keys(out).length ? out : undefined;
 }
 
-export async function createWeddingProject(deviceId:string,sample=false,options:{attribution?:unknown;socialAttribution?:unknown;founderTest?:boolean;shard?:number;profile?:StudioProfileId}={}) {
+export async function createWeddingProject(deviceId:string,sample=false,options:{occasion?:unknown;attribution?:unknown;socialAttribution?:unknown;founderTest?:boolean;shard?:number;profile?:StudioProfileId}={}) {
   const id=`wp_${randomUUID()}`,actorId=`wa_${randomUUID()}`,session=newWeddingSecret(),at=Date.now();
-  const profile=studioProfileId(options.profile), studio=studioProfile(profile);
-  const preset=CARD_PRESETS.find(p=>p.id===(profile==='kids'?'preset-bday-balloons-arch':profile==='corporate'?'preset-thinking-misty-pines':'preset-thankyou-botanical'))!;
+  const profile=studioProfileId(options.profile);
+  const occasion = options.occasion;
+  if (occasion !== undefined && (profile !== "corporate" || occasion !== "christmas-thank-you")) {
+    throw new WeddingError("invalid_occasion", "Choose an available studio occasion.");
+  }
+  const studio=entryProfile(profile, occasion);
+  const preset=CARD_PRESETS.find(p=>p.id===(occasion?'preset-thankyou-laurel':profile==='kids'?'preset-bday-balloons-arch':profile==='corporate'?'preset-thinking-misty-pines':'preset-thankyou-botanical'))!;
   const attribution=sanitizeWeddingAttribution(options.attribution);
-  const project:WeddingProject={id,profile,revision:1,ownerId:actorId,sharedBody:sample?studio.sampleBody:studio.defaultBody,signOff:sample?studio.sampleSignOff:studio.defaultSignOff,handwriting:studio.suggestedFonts[0],cover:{kind:'preset',id:preset.id,url:preset.imageUrl},returnAddress:{...blankWeddingAddress(),firstName:'',lastName:''},templates:[],purchasedCount:0,activeBatchId:null,householdCount:sample?studio.sampleSize:0,sampleProject:sample,founderTest:options.founderTest===true,writingMode:'shared',createdAt:at,updatedAt:at,expiresAt:at+PROJECT_RETENTION_DAYS*WEDDING_DAY,claimedAt:null,pilotInviteId:null,...(attribution?{attribution}:{})};
+  const project:WeddingProject={id,profile,...(occasion?{occasion}:{}),revision:1,ownerId:actorId,sharedBody:sample&&profile!=='corporate'?studio.sampleBody:studio.defaultBody,signOff:sample?studio.sampleSignOff:studio.defaultSignOff,handwriting:studio.suggestedFonts[0],cover:{kind:'preset',id:preset.id,url:preset.imageUrl},returnAddress:{...blankWeddingAddress(),firstName:'',lastName:''},templates:[],purchasedCount:0,activeBatchId:null,householdCount:sample?studio.sampleSize:0,sampleProject:sample,founderTest:options.founderTest===true,writingMode:'shared',createdAt:at,updatedAt:at,expiresAt:at+PROJECT_RETENTION_DAYS*WEDDING_DAY,claimedAt:null,pilotInviteId:null,...(attribution?{attribution}:{})};
   if (process.env.SOCIAL_CAPTURE_ENABLED === "true") {
     project.socialAttribution = socialCheckoutSnapshot(options.socialAttribution, Boolean(attribution?.optOut || attribution?.gpc), at);
   }
@@ -92,6 +98,7 @@ export async function createWeddingProject(deviceId:string,sample=false,options:
     tx.set(globalRef,{used:total+weight,expiresAt:(hour+1)*3_600_000});
     tx.set(rateRef,{count:used+1,expiresAt:fresh?at+WEDDING_DAY:rate!.expiresAt});tx.create(weddingProjectRef(id),project);tx.create(weddingProjectRef(id).collection('members').doc(actorId),member);tx.create(weddingSessionRef(session.id),newWeddingSession(id,actorId));
     if (sample) {
+      const examples = studioExamples(profile, !!occasion);
       const gifts = profile==='corporate' ? ['An afternoon by the lake','A family update','A conversation worth continuing'] : profile==='kids' ? ['The watercolor paints','The puzzle','The birthday book'] : ['The linen napkins', 'The blue serving bowl', 'The picnic blanket', 'The recipe book', 'A wedding check', 'The tea set', 'The garden trowel', 'The cake stand'];
       const missingStreet = new Set(profile==='corporate'?[7,40]:profile==='kids'?[7]:[7,40,68,96]);
       const households = weddingProjectRef(id).collection('households');
@@ -108,6 +115,14 @@ export async function createWeddingProject(deviceId:string,sample=false,options:
           address:{...mailing,country,address1:confirmed ? (100+n)+' Example Lane' : '',address2:''},
           addressConfirmed:confirmed, addressEvidence:confirmed ? 'sender_confirmed' : 'unreviewed',
         });
+        const example = examples[n];
+        if (example) {
+          const parts = example.name.split(' ');
+          Object.assign(row, {
+            envelopeName:example.name, firstName:parts.slice(0,-1).join(' '), lastName:parts.at(-1),
+            insideName:example.inside, gift:example.gift, memory:example.memory, bodyOverride:example.body,
+          });
+        }
         tx.create(households.doc(row.id),row);
       }
     }
@@ -143,7 +158,7 @@ export async function weddingState(actor:WeddingActor,options:{limit?:number;cur
     }
     // Private object keys belong to trusted server consumers only; UI uses the authorized artwork endpoint.
     const {masterKey: _privateKey,...cover}=project.cover;
-    const {pendingSocialCheckout: _pending, socialAttribution: _social, ...publicProject} = project;
+    const {attribution: _attribution, pendingSocialCheckout: _pending, socialAttribution: _social, ...publicProject} = project;
     return {project:{...publicProject,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
   });
 }

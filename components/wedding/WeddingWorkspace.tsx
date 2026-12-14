@@ -1,10 +1,11 @@
 "use client";
 import { readSocialAttribution } from "@/lib/stats/social-client";
 import Link from "next/link";
-import {flatCardRate} from '@/lib/wedding-pricing';
-import {dollars} from './client';
-import {studioProfileId, studioProfile, type StudioProfileId} from '@/lib/wedding/profiles';
-import { useCallback, useEffect, useRef, useState } from "react";
+import {entryProfile, studioProfileId, studioProfile, type GroupOccasion, type StudioProfileId} from '@/lib/wedding/profiles';
+import { untouchedSample } from "@/lib/wedding/examples";
+import { StudioExample, MailedPrices } from "./StudioExample";
+import { SampleTour } from "./SampleTour";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AuthModal } from "@/components/AuthModal";
 import { useAuth } from "@/context/AuthContext";
@@ -44,15 +45,19 @@ type APIResult = Record<string, unknown> & Partial<Snapshot>;
 export function WeddingWorkspace({
   purchasingOpen,
   profile = "wedding",
+  occasion,
   founderPreview = false,
   stagingReviewOnly = false,
 }: {
   purchasingOpen: boolean;
   profile?: StudioProfileId;
+  occasion?: GroupOccasion;
   founderPreview?: boolean;
   stagingReviewOnly?: boolean;
 }) {
-  const studio=studioProfile(profile);
+  const landing = entryProfile(profile, occasion);
+  const [tourId,setTourId] = useState<string | null>(null);
+  const starting = useRef(false);
   const [state, setState] = useState<Snapshot | null>(null),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false),
@@ -80,8 +85,9 @@ export function WeddingWorkspace({
       sentTo?: string;
       warning?: string;
     } | null>(null),
-    [estimate, setEstimate] = useState(String(studio.sampleSize)),
+    [estimate, setEstimate] = useState(String(landing.sampleSize)),
     [intl, setIntl] = useState("0");
+  const studio = state && !newStart ? entryProfile(profile,state.project.occasion) : landing;
   const { loading: authLoading } = useAuth();
   const mounted = useRef(true),
     initialized = useRef(false),
@@ -360,41 +366,54 @@ export function WeddingWorkspace({
   }
 
   async function start(sample: boolean) {
+    if (starting.current) return;
+    starting.current = true;
     setBusy(true);
     setError("");
     try {
-      if (state && !synthetic) {
-        if (!returnLink || !returnLinkSaved || !returnInviteId) throw new Error("Save a return link before starting a new project.");
+      if (!(await flushAll())) return;
+      if (state) {
         const current = await weddingRequest<Snapshot>("project");
-        if (current.project.id !== state.project.id || !current.invites?.some(i => i.inviteId === returnInviteId && i.expiresAt > Date.now())) {
+        if (current.project.id !== state.project.id || current.project.activeBatchId || current.actor.role !== "owner") {
+          throw new Error("This project changed. Reopen it before starting another project.");
+        }
+        if (!untouchedSample(current.project,current.households) &&
+            (!returnLink || !returnLinkSaved || !returnInviteId ||
+             !current.invites?.some(i => i.inviteId === returnInviteId && i.expiresAt > Date.now()))) {
+          apply(current);
+          setTourId(null);
+          setNewStart(false);
           setReturnLink(""); setReturnInviteId(""); setReturnLinkSaved(false);
-          throw new Error("This return link is no longer active. Get a new link before switching.");
+          throw new Error("Your changes are saved. Get a return link under Start another project before switching.");
         }
       }
-      if (!(await flushAll())) return;
-      const d = await mutate("create", {
-        sample,
+      const invited = Boolean(fragment.current);
+      const d = await postWedding<APIResult>("project", {
+        action: "create", sample,
         new: Boolean(state),
+        occasion: state && !newStart ? state.project.occasion : occasion,
         attribution: readWeddingAttributionPayload(),
         socialAttribution: readSocialAttribution(),
       });
-      if (fragment.current) {
-        await mutate("redeem", { token: fragment.current });
-        fragment.current = null;
-      }
-      setStep(sample ? 1 : 0);
+      const openTour = sample && d.projectCreated === true && !invited && !paymentReturn.current &&
+        d.project && d.households && untouchedSample(d.project, d.households);
+      setTourId(openTour ? d.project!.id : null);
+      setStep(d.project?.activeBatchId ? 3 : sample ? 1 : 0);
       setNewStart(false);
+      setEditId(null);
+      setReviewNoteId(null);
       setReturnLink("");
       setReturnInviteId("");
       setReturnLinkSaved(false);
       setRecoveryLink(null);
       resetRecoveryEmailUi();
       setRecoveryEmail("");
-      setNotice(
-        sample
-          ? `Exploring ${studio.sampleSize} fictional recipients.`
-          : "Your private card project is ready.",
-      );
+      setNotice(sample || !d.projectCreated ? "" : "Your private card project is ready.");
+      apply(d);
+      if (fragment.current) {
+        await mutate("redeem", { token: fragment.current });
+        fragment.current = null;
+      }
       if (d.projectCreated === true && d.project) {
         trackWeddingFunnelEvent(
           sample ? "wedding_sample_started" : "wedding_project_started",
@@ -409,9 +428,11 @@ export function WeddingWorkspace({
         );
       }
       if (!d.project) await refresh();
+      window.scrollTo(0,0);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
+      starting.current = false;
       setBusy(false);
     }
   }
@@ -433,6 +454,7 @@ export function WeddingWorkspace({
     : null;
   const hasSampleRows = state?.households.some(row => isWeddingSampleHousehold(row.id));
   const synthetic = hasSampleRows && state?.households.every(row => isWeddingSampleHousehold(row.id));
+  const untouched = state && untouchedSample(state.project,state.households);
   const validEstimate =
     /^\d{1,3}$/.test(estimate) &&
     +estimate >= 1 &&
@@ -502,15 +524,10 @@ export function WeddingWorkspace({
                   )}
                 </div>
                 <p className="wed-cta-micro">
-                  Free to design &amp; import your list · Pay only when ready to
-                  mail
+                  Free to start · Pay when you’re ready to mail
                 </p>
               </div>
-              <p className="wed-pricing-bar">
-                Mail one domestic card for <span className="wed-price">{dollars(flatCardRate(1))}</span>.
-                At 100 cards, <span className="wed-price">{dollars(flatCardRate(100))} each</span>.
-                Addressing, postage and tax included.
-              </p>
+              <MailedPrices profile={profile} quantity={studio.sampleSize}/>
               {stagingReviewOnly && (
                 <p className="wed-meta">
                   Staging preview uses test payments and holds orders before
@@ -518,58 +535,7 @@ export function WeddingWorkspace({
                 </p>
               )}
             </div>
-            <div className="wed-hero-gallery">
-              <figure className="wed-hero-figure">
-                <picture>
-                  <source
-                    srcSet="/wedding/hero-handwritten-note.webp"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/wedding/hero-handwritten-note.jpg"
-                    alt="Open folded card with a personal thank-you note written in real blue pen and ink"
-                    className="wed-hero-photo wed-hero-photo-main"
-                    width={960}
-                    height={960}
-                  />
-                </picture>
-                <figcaption className="wed-hero-caption">
-                  Real ballpoint ink from a SendMyNotes card
-                </figcaption>
-              </figure>
-              <div className="wed-hero-card-wrap" data-hero-slot="card-front">
-                {profile === "wedding" ? (
-                  <picture>
-                    <source
-                      srcSet="/wedding/hero-wedding-photo.webp"
-                      type="image/webp"
-                    />
-                    <img
-                      src="/wedding/hero-wedding-photo.jpg"
-                      alt="Example wedding photo card front"
-                      className="wed-hero-card"
-                      width={680}
-                      height={880}
-                    />
-                  </picture>
-                ) : (
-                  <img
-                    src={
-                      profile === "kids"
-                        ? "/presets/birthday-balloons.jpg"
-                        : "/presets/thinking-of-you-misty-pines.jpg"
-                    }
-                    alt="Example illustrated card front"
-                    className="wed-hero-card"
-                    width={340}
-                    height={440}
-                  />
-                )}
-                <span className="wed-hero-badge">
-                  Your {studio.artwork}
-                </span>
-              </div>
-            </div>
+            <StudioExample profile={profile} occasion={occasion}/>
           </section>
           <ul
             className="wed-trust-strip"
@@ -593,10 +559,10 @@ export function WeddingWorkspace({
               </li>
               <li>
                 <strong>
-                  2. {profile === "kids" ? "Add your party guests" : "Import your " + studio.list}
+                  2. {occasion ? "Add a recipient" : profile === "kids" ? "Add your party guests" : "Import your " + studio.list}
                 </strong>
                 <p>
-                  Check the imported names and addresses, then review each note before sending.
+                  {occasion || profile === "kids" ? "Add names and gifts one at a time or import a list. Review each note before sending." : "Check the imported names and addresses, then review each note before sending."}
                 </p>
               </li>
               <li>
@@ -685,13 +651,6 @@ export function WeddingWorkspace({
                 (<span className="wed-price">$693</span>) totals{" "}
                 <span className="wed-price">$702</span>.
               </p>
-              <p className="wed-meta">
-                Planning 26+ or 100+ cards across batches? Email{" "}
-                <a href="mailto:weddings@sendmynotes.com">
-                  weddings@sendmynotes.com
-                </a>{" "}
-                to ask about a rate-lock code for your guest count.
-              </p>
               <div className="wed-actions">
                 <button
                   type="button"
@@ -716,9 +675,17 @@ export function WeddingWorkspace({
             </div>
           </section>
         </>
+      ) : tourId === state.project.id && untouched ? (
+        <SampleTour state={state} busy={busy} action={state.project.occasion ? studio.start : "Start my own project"}
+          start={()=>void start(false)} explore={()=>{setTourId(null); void navigate(1,true);}}/>
       ) : (
         props && (
-          <>
+          <Fragment key={state.project.id}>
+            {occasion && !state.project.occasion && !state.project.activeBatchId && state.actor.role === "owner" && (
+              <p className="wed-notice">Your saved Group project is open. To start Christmas thank-yous, {untouched ?
+                <button onClick={()=>setNewStart(true)}>open the Christmas studio</button> :
+                "save a return link under Start another project below."}</p>
+            )}
             <h1 tabIndex={-1} ref={heading}>
               {tabs[step]}
             </h1>
@@ -947,10 +914,11 @@ export function WeddingWorkspace({
             )}
             {synthetic && (
               <p className="wed-notice">
-                You’re exploring a sample project with fictional recipients.{" "}
-                <button onClick={() => setNewStart(true)}>
-                  Start my own project
-                </button>
+                You’re exploring fictional recipients.{" "}
+                {untouched && state.actor.role === "owner" ? <>
+                  <button disabled={busy} onClick={() => void start(false)}>Start my own project</button>{" "}
+                  <button disabled={busy} onClick={() => void start(true)}>Open a fresh sample</button>
+                </> : "Save your return link below before starting another project."}
               </p>
             )}
             {step === 0 && (
@@ -1016,7 +984,7 @@ export function WeddingWorkspace({
               </p>
             )}
             <SharingPanel {...props} beforeInvite={flushAll} />
-            {!synthetic && !state.project.activeBatchId && state.actor.role === "owner" && (
+            {!untouched && !state.project.activeBatchId && state.actor.role === "owner" && (
               <details className="wed-panel">
                 <summary>Start another project</summary>
                 {returnLink ? <>
@@ -1028,9 +996,13 @@ export function WeddingWorkspace({
                   </>}
                 <button type="button" disabled={busy || !(returnLink && returnLinkSaved)}
                   onClick={() => void start(false)}>Start a new blank project</button>
+                <button type="button" disabled={busy || !(returnLink && returnLinkSaved)}
+                  onClick={() => void start(true)}>Open a fresh sample</button>
+                {occasion !== state.project.occasion && <button type="button" disabled={busy || !(returnLink && returnLinkSaved)}
+                  onClick={() => setNewStart(true)}>Choose {landing.label}</button>}
               </details>
             )}
-          </>
+          </Fragment>
         )
       )}
       {error && (

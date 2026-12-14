@@ -14,6 +14,7 @@ export interface WeddingCover { kind: 'preset'|'upload'; id: string; url: string
 export interface WeddingProject {
   pricePlan?: import("../wedding-pricing").ProjectPricePlan;
   activePricePlanCount?: number;
+  occasion?: import('./profiles').GroupOccasion;
   profile?: import('./profiles').StudioProfileId;
   id: string; revision: number; ownerId: string; sharedBody: string; signOff: string; handwriting: string;
   cover: WeddingCover; returnAddress: WeddingReturnAddress; templates: WeddingTemplate[];

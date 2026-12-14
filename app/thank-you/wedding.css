@@ -1435,3 +1435,54 @@
 .wed-card-face .wed-live-front img { position: absolute; max-width: none; object-fit: fill; }
 .wed-live-lettering { position: absolute; inset: 0; pointer-events: none; }
 .wed-live-lettering svg { display:block; width:100%; height:100%; }
+
+/* Studio examples use the same ink styles and aspect ratio as the editor. */
+.wed-example { margin:0; min-width:0; }
+.wed-example-stage {
+  container-type:inline-size;
+  position:relative; aspect-ratio:1.19; isolation:isolate;
+  background:radial-gradient(ellipse at 42% 24%, #f8f3df, #e8e4ce 90%);
+  border-radius:1.2rem;
+}
+.wed-folded,.wed-sketch,.wed-example-note {
+  position:absolute; background:white; aspect-ratio:17/22;
+  box-shadow:0 1px 0 #ddd8c6, 1px 3px 0 #fffdf5, 1px 4px 0 #c4bdad, 1.1cqw 2.4cqw 4cqw #4b432934;
+}
+.wed-folded img,.wed-folded svg,.wed-sketch svg {display:block;width:100%;height:100%;object-fit:cover}
+.wed-folded {width:48%; left:7%;top:10%;transform:rotate(-9deg)}
+.wed-sketch {width:33%;top:5%;left:5%;transform:rotate(-11deg);box-shadow:0 .8cqw 1.6cqw #4b432932}
+.wed-example-kids .wed-folded {width:36%;left:15%;top:36%;transform:rotate(6deg)}
+.wed-example-note {
+  width:51%;right:5.5%;bottom:7%;padding:5cqw 4cqw;box-sizing:border-box;
+  transform:rotate(5deg);display:flex;flex-direction:column;gap:2.5cqw;
+  font-size:4.05cqw;line-height:1.14;white-space:pre-line;color:#183965;
+  background:linear-gradient(90deg,#efece3,#fffefa 4%,white 90%,#fffefa);
+}
+.wed-example figcaption {text-align:center;font-size:.82rem;color:#506356;margin:.8rem auto 0}
+.wed-example-prices {display:flex;gap:.3rem 1.2rem;flex-wrap:wrap;font-size:1rem}
+.wed-example-prices span {white-space:nowrap}
+.wed-example-prices strong {margin-left:.15rem}
+.wed-tour {display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:1rem 3rem;max-width:890px;margin:2rem auto}
+.wed-tour-copy {align-self:end}
+.wed-tour-controls {align-self:start}
+.wed-tour-proof {grid-column:2;grid-row:1/3;background:#edeadb;padding:1.45rem;border-radius:1rem}
+.wed-tour-proof .wed-card-face,.wed-tour-proof .wed-envelope-proof {margin:auto}
+.wed-tour-proof figure,.wed-tour-proof .wed-face-view {margin:0}
+.wed-tour-proof figcaption {text-align:center}
+.wed-tour h1 {margin:.25em 0;font-size:clamp(2rem,4vw,3rem)}
+.wed-example-label {font-size:.8rem;color:#496454;letter-spacing:.065em;text-transform:uppercase}
+.wed-tour .wed-actions {margin:.35rem 0}
+@media(max-width:760px){
+  .wed-tour {display:flex;flex-direction:column;align-items:stretch;gap:.65rem;margin:.9rem auto}
+  .wed-tour-copy,.wed-tour-controls {align-self:stretch}
+  .wed-tour-proof {padding:.85rem}
+  .wed-tour-proof .wed-card-face {max-width: min(100%, 36svh)}
+  .wed-tour-controls .wed-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:.5rem}
+  .wed-tour .wed-actions button {width:auto}
+}
+
+.wed-tour .wed-inside-lines {font-size:7cqw;line-height:1.16;color:#183965}
+.wed-tour .wed-envelope-return {font-size:1.15rem}
+.wed-transcript {margin:.5rem auto}
+.wed-transcript p {white-space:pre-line}
+.wed-transcript summary {cursor:pointer;text-decoration:underline}

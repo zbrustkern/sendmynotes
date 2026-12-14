@@ -14,6 +14,14 @@ Dates use America/Chicago. The [December status](PROJECT_STATUS_2026-12-11.md) h
 | November 18 | Production release combined checkout retry handling, custom cover gallery, private repeat-buyer reporting and envelope-name fixes. | [Release receipt](sprints/evidence/SPRINT-0032/RELEASE.json) |
 | November 9 | Production attribution and holiday catalog confirmed. Account and follow-up controls were deployed with delivery disabled. | [Dated status](PROJECT_STATUS_2026-11-09.md) |
 
+## Unreleased candidate
+
+| Scope | Proposed change | Verification |
+|---|---|---|
+| Studio samples and pricing | Personal examples and occasion-specific estimates, plus a five-card Christmas entry using the Group checkout. Existing unit prices and personal builder flags are unchanged. | [Sprint 0043 local checks](sprints/evidence/SPRINT-0043/REVIEW.md) |
+| Privacy and attribution | Remove attribution from owner and editor responses. Preserve eligible click IDs and retry individual browser events after safe payment returns. | [Staging and ad verification pending](sprints/evidence/SPRINT-0043/REVIEW.md#remaining-acceptance) |
+| Wedding support | Use the general support contact and remove unverified rate-lock advertising. No promotion setting changes. | [Production readiness inspection](sprints/evidence/SPRINT-0043/REVIEW.md#production-readiness--read-only-inspection) |
+
 ## Maintaining this record
 
 1. The change author drafts one row for each material product, privacy, pricing, reporting or operational change. Describe who experiences it, the affected default, and any canonical section that needs editing.

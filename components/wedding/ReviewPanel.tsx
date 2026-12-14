@@ -1,4 +1,5 @@
 "use client";
+import { EnvelopeProof } from "./CardFaces";
 import { readSocialAttribution } from "@/lib/stats/social-client";
 import { useState, useEffect, useRef } from "react";
 import { loadStripe } from "@stripe/stripe-js";
@@ -1073,24 +1074,7 @@ function CardInspection({ row, project }: { row: Person; project: Project }) {
           <CardFaces orientation={(card ? card.cover.orientation : project.cover.orientation) || "portrait"}
             front={src} note={card?.note ?? noteFor(project,row)}
             font={card?.handwriting || project.handwriting} caption={card?"Purchased card front":"Selected card front"}/>
-          <div
-            className="wed-envelope-proof"
-            aria-label="Illustrative white envelope proof"
-          >
-            <div className="wed-envelope-top">
-              <div className="wed-envelope-return" style={{ fontFamily }}>
-                {returnAddressText}
-              </div>
-              <div className="wed-envelope-stamp" aria-hidden="true">
-                USPS
-                <br />
-                Stamp
-              </div>
-            </div>
-            <div className="wed-envelope-recipient" style={{ fontFamily }}>
-              {recipientAddress}
-            </div>
-          </div>
+          <EnvelopeProof fontFamily={fontFamily} returnAddressText={returnAddressText} recipientAddress={recipientAddress} />
           <p className="wed-meta">
             Illustrative envelope layout · mailed with a real First-Class USPS
             stamp from Phoenix, AZ

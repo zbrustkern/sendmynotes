@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SaveStatus, useWeddingDraft } from "./useWeddingDraft";
 import { useAuth } from "@/context/AuthContext";
-import {studioProfile, type StudioProfileId} from '@/lib/wedding/profiles';
+import {entryProfile, type GroupOccasion, type StudioProfileId} from '@/lib/wedding/profiles';
 import { newWeddingHousehold, weddingAddressReady } from "@/lib/wedding/domain";
 import { validateMailingAddress } from "@/lib/mailing-destinations";
 import type { WeddingImportRow } from "@/lib/wedding/import-contract";
@@ -139,9 +139,10 @@ export function PeoplePanel(
     signIn,
     stagingReviewOnly = false,
   } = props;
-  const studio=studioProfile(state.project.profile);
+  const studio=entryProfile(state.project.profile, state.project.occasion);
+  const manualFirst = state.project.profile === "kids" || !!state.project.occasion;
   const [adding, setAdding] = useState(false),
-    [importing, setImporting] = useState(() => state.households.length === 0 && state.project.profile !== "kids"),
+    [importing, setImporting] = useState(() => state.households.length === 0 && !manualFirst),
     [focusPaste, setFocusPaste] = useState(false),
     [search, setSearch] = useState(""),
     [issuesOnly, setIssuesOnly] = useState(false);
@@ -226,11 +227,11 @@ export function PeoplePanel(
   return (
     <>
       <div className="wed-actions">
-        {state.project.profile === "kids" && (
+        {manualFirst && (
           <button className="wed-primary" onClick={newRow}>Add a recipient</button>
         )}
         <button
-          className={state.project.profile === "kids" ? undefined : "wed-primary"}
+          className={manualFirst ? undefined : "wed-primary"}
           onClick={() => {
             setFocusPaste(false);
             setImporting(true);
@@ -247,7 +248,7 @@ export function PeoplePanel(
         >
           Paste from spreadsheet
         </button>
-        {state.project.profile !== "kids" && <button onClick={newRow}>Add a recipient</button>}
+        {!manualFirst && <button onClick={newRow}>Add a recipient</button>}
       </div>
       {importing && (
         <section className="wed-panel">
@@ -393,6 +394,7 @@ export function PeoplePanel(
                 }
               }
               profile={state.project.profile}
+              occasion={state.project.occasion}
               register={formSave}
               existing={!!source}
               locked={!!editedRow && locked(editedRow)}
@@ -464,6 +466,7 @@ export function PeoplePanel(
 
 function PersonForm({
   profile,
+  occasion,
   row,
   existing,
   locked = false,
@@ -472,6 +475,7 @@ function PersonForm({
   register,
 }: {
   profile?:StudioProfileId;
+  occasion?:GroupOccasion;
   row: Person;
   existing: boolean;
   locked?: boolean;
@@ -633,9 +637,9 @@ function PersonForm({
           Greeting name looks right
         </label>}
         <label>
-          {studioProfile(profile).detail}
+          {entryProfile(profile, occasion).detail}
           <input
-            placeholder={profile === "corporate" ? "A memory, occasion or detail to include" : profile === "kids" ? "A present or a party memory" : "Linen napkins or honeymoon fund"}
+            placeholder={occasion ? "A red scarf or Christmas dinner" : profile === "corporate" ? "A memory, occasion or detail to include" : profile === "kids" ? "A present or a party memory" : "Linen napkins or honeymoon fund"}
             value={form.gift}
             onChange={(e) => edit({ gift: e.target.value })}
           />
