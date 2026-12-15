@@ -4,7 +4,7 @@
 
 **Decision for Friday** — Aim for a Christmas organic preview on verified channels. Protect the Wedding demo fix and the shared privacy repair first. Defer the reusable configuration work. Keep Wedding paid acquisition on hold pending its January checks.
 
-**Execution update · December 14.** Local implementation and automated verification are complete. [Evidence and outstanding acceptance checks](evidence/SPRINT-0043/REVIEW.md) record the verified scope. Hosted staging, physical iPhone testing and release approval remain open. The original acceptance criteria below are the test plan, not a release sign-off.
+**Execution update · December 14.** The corrected candidate is on hosted staging. [Sprint 0044 evidence and iPhone matrix](evidence/SPRINT-0044/REVIEW.md) supersede the earlier [local verification](evidence/SPRINT-0043/REVIEW.md) for staging status. Physical checkout, recovery, reporting and release approval remain open.
 
 ## Pyramid index
 

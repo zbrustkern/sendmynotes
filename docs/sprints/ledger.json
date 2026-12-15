@@ -511,16 +511,23 @@
       "status": "active",
       "execution_base": "4523274",
       "updated_at": "2026-12-14",
-      "acceptance_status": "local_verified_hosted_and_device_pending",
-      "evidence": "docs/sprints/evidence/SPRINT-0043/REVIEW.md"
+      "acceptance_status": "staging_samples_verified_checkout_and_device_pending",
+      "evidence": "docs/sprints/evidence/SPRINT-0043/REVIEW.md",
+      "staging_commit": "f12a62b4dd58d77a0a539462d56040534a80453e",
+      "staging_evidence": "docs/sprints/evidence/SPRINT-0044/REVIEW.md"
     },
     {
       "id": "SPRINT-0044",
       "title": "Studio attribution and staging corrections",
       "path": "docs/sprints/SPRINT-0044.md",
-      "status": "in_progress",
+      "status": "complete",
       "execution_base": "0f8ba0b",
-      "updated_at": "2026-12-14"
+      "updated_at": "2026-12-14",
+      "release_target": "staging",
+      "acceptance_status": "staging_verified_device_matrix_in_sprint_0043",
+      "implementation_commit": "f12a62b4dd58d77a0a539462d56040534a80453e",
+      "staging_revision": "sendmynotes-staging-build-2026-12-15-001",
+      "evidence": "docs/sprints/evidence/SPRINT-0044/REVIEW.md"
     }
   ]
 }
