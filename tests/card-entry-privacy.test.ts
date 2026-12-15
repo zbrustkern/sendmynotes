@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
-import { middleware } from "../middleware";
+import { config, middleware } from "../middleware";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { campaignEntryUrl, cardShortcuts } from "../lib/card-entry-links";
 
 const origin = "https://sendmynotes.com";
@@ -27,6 +28,12 @@ for (const path of ["/", "/new", "/preview/entry", "/send", "/send/thank-you", "
   assert.match(result.headers.get("cache-control")!, /no-store/);
   assert.equal(middleware(new NextRequest(next)).headers.get("location"), null);
 }
+
+const mixedCase = new URL("/occasions/Christmas?note=private&utm_campaign=winter", origin);
+assert.ok(unstable_doesMiddlewareMatch({config, nextConfig: {}, url: mixedCase.href}));
+const holiday = middleware(new NextRequest(mixedCase));
+assert.equal(holiday.headers.get("location"), origin + "/?utm_campaign=winter&occasion=christmas");
+assert.equal(middleware(new NextRequest(origin + "/occasions/other")).headers.get("location"), null);
 
 const campaign = new URLSearchParams("utm_source=meta&fbclid=test&extra=private&note=private&discount=test&accountDraft=draft");
 assert.equal(campaignEntryUrl(campaign), "/send?utm_source=meta&fbclid=test&discount=test&accountDraft=draft");

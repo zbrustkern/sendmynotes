@@ -6,7 +6,7 @@
 
 - **L0** — Keep the front in view while a guest crops, changes format and adds lettering, then show exactly which proof will be saved.
 - **L1**
-  - Keep `f12a62b` on staging for Sprint 0043 physical checkout. No editor dependency for December 18.
+  - Preserve `f12a62b` as the prior checkout candidate. Repeat physical checkout on the new staging build.
   - Share one editor across Wedding, Kids’ Birthday and Group, including the Christmas variant.
   - Ship touch editing, four landscape designs and measured lettering clearance together.
   - Validate optional AI comparison and the other four designs separately with parents and couples.
@@ -14,7 +14,7 @@
 
 ## December 14 implementation update
 
-The founder cleared isolated Phase 1 development after a checkout walkthrough without submitting a payment. The [confirmed QA fixes](evidence/SPRINT-0045/DEC14-QA.md) are a separate local commit. [Phase 1 evidence and screenshots](evidence/SPRINT-0045/PHASE-1.md) cover the editor, four landscape compositions, isolated worker, build and local browser tests. Checked items below describe local implementation. Device and hosted acceptance remain open. Staging and production are unchanged.
+The founder cleared isolated Phase 1 development after a checkout walkthrough without submitting a payment. The [confirmed QA fixes](evidence/SPRINT-0045/DEC14-QA.md) are a separate local commit. [Phase 1 evidence and screenshots](evidence/SPRINT-0045/PHASE-1.md) cover the editor, four landscape compositions, isolated worker, build and local browser tests. Checked items below describe local implementation. The founder subsequently authorized promotion through staging after review. Physical acceptance remains open. Production is outside this release.
 
 ## Release sequence
 

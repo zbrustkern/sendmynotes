@@ -28,4 +28,4 @@ export function middleware(request: NextRequest) {
   return capability ? privateResponse(response) : response;
 }
 
-export const config = { matcher: ["/", "/:shortcut", "/occasions/christmas", "/preview/:path*", "/send/:path*", "/thank-you/:path*", "/comp-payment/:path*", "/order/:path*", "/orders/:path*"] };
+export const config = { matcher: ["/", "/:shortcut", "/occasions/:shortcut", "/preview/:path*", "/send/:path*", "/thank-you/:path*", "/comp-payment/:path*", "/order/:path*", "/orders/:path*"] };

@@ -105,6 +105,8 @@ export function CardPanel({
   const crop:ArtworkComposition = {orientation,fit,zoom:fit==='contain'?1:zoom,x:fit==='contain'?0:x,y:fit==='contain'?0:y,lettering:{text:lettering,treatment}};
   const draftKey=JSON.stringify([(original || asset)?.assetId,crop]);
   const visibleProof=proofView?.key===draftKey ? proofView.proof : null;
+  const needsProof = asset && modified && (!visibleProof || tool !== "Preview card");
+  const primaryAction = needsProof ? "Prepare proof" : "Use this front and continue";
   const working = useRef(false);
   const prepared = useRef<{key: string; proof: Asset} | null>(null);
   const [letteringReady, setLetteringReady] = useState(false);
@@ -305,7 +307,10 @@ export function CardPanel({
   const flushFront = useRef<() => Promise<boolean>>(async () => true);
   flushFront.current = async () => {
     if (working.current) return false;
-    if(asset && modified){setError("Use Preview card, then accept your front before leaving the editor.");return false;}
+    if (asset && modified) {
+      setError(`Tap “${primaryAction}” to ${needsProof ? "review your changes" : "save your front"} before leaving.`);
+      return false;
+    }
     let saved = false;
     await work(async () => { await commitFront(false); saved = true; });
     return saved;
@@ -486,11 +491,11 @@ export function CardPanel({
         {error && <div role="alert" className="wed-notice">{error} {needsAuth && <button onClick={signIn}>Sign in</button>}</div>}
         <div className="wed-actions">
           <button className="wed-primary" disabled={busy} onClick={() => void work(async () => {
-            if(asset && modified && (!visibleProof || tool!=='Preview card')){await previewCard();return;}
+            if(needsProof){await previewCard();return;}
             await commitFront(true);
             await onContinue?.();
           })}>
-            {asset && modified && (!visibleProof || tool!=='Preview card') ? 'Prepare proof' : 'Use this front and continue'}
+            {primaryAction}
           </button>
           {asset && <button disabled={busy} onClick={cancelArtwork}>Cancel changes</button>}
         </div>
@@ -557,7 +562,6 @@ export function CardPanel({
                   formats.current={};setAsset({...a,orientation});setOriginal(a);resetControls(a.composition);setModified(true);setTool("Crop");
                   void refreshAI();
                   setConsent(false);
-                  setModified(false);
                   setAiIntent(crypto.randomUUID());
                 })
               }
