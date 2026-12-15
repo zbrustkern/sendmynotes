@@ -28,6 +28,8 @@ export function projectMultiSendView(order: Order, children: Delivery[], authori
     const child = children.find(row => row.parentOrderId === order.id && row.recipientId === recipient.id);
     const status = order.status === 'PENDING_PAYMENT'
       ? {label: 'Awaiting payment', needsSupport: false}
+      : order.fulfillmentStatus === 'MULTI_SEND_PRICING_HOLD'
+        ? {label: 'Queued for preparation', needsSupport: false}
       : order.fulfillmentStatus === 'MULTI_SEND_HELD' && (!child || child.state === 'PENDING')
         ? {label: 'On hold', needsSupport: false}
         : deliveryStatus(child?.state || 'PENDING');

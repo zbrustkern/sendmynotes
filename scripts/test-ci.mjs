@@ -25,7 +25,7 @@ function run(command, args) {
   }
 }
 for (const suite of ["test:all", "test:account", "test:wedding"]) run("npm", ["run", suite]);
-for (const file of [...reportSuites, "multi-send-checkout-route.test.ts", "free-order-safety.test.ts"]) {
+for (const file of [...reportSuites, "multi-send-checkout-route.test.ts", "multi-send-payment-pipeline.test.ts", "large-order.test.tsx", "free-order-safety.test.ts"]) {
   console.log("\n" + file);
   run(process.execPath, ["--import", "tsx", join("tests", file)]);
 }

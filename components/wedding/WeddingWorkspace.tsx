@@ -1,4 +1,5 @@
 "use client";
+import { STUDIO_TIMING } from "@/lib/wedding/profiles";
 import { readSocialAttribution } from "@/lib/stats/social-client";
 import Link from "next/link";
 import {flatCardRate} from '@/lib/wedding-pricing';
@@ -604,8 +605,7 @@ export function WeddingWorkspace({
                   3. We write, stamp and mail each card
                 </strong>
                 <p>
-                  1–2 business days preparation + 2–7 business days estimated
-                  domestic USPS transit.
+                  {STUDIO_TIMING}
                 </p>
               </li>
             </ol>

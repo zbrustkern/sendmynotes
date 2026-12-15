@@ -1,5 +1,6 @@
 "use client";
 
+import { SupplierClaimLink } from "./SupplierClaimLink";
 import React, { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -229,6 +230,7 @@ export function ProofInspectorModal({ orderId, onClose }: ProofInspectorModalPro
                     {order.handwryttenOrderId || "Pending Dispatch"}
                   </span>
                 </div>
+                <SupplierClaimLink supplierId={order.handwryttenOrderId} />
                 {order.handwryttenTrackingNumber && (
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-stone-500">USPS Tracking:</span>

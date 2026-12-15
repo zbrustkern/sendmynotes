@@ -1,5 +1,7 @@
 "use client";
 
+import { SupplierClaimLink } from "./SupplierClaimLink";
+import { PricingHoldNotice } from "./PricingHoldNotice";
 import { FamilyControl } from "./FamilyControl";
 import { StudioMeasurementPanel } from "./StudioMeasurementPanel";
 import GroupPricePlan from "./GroupPricePlan";
@@ -36,6 +38,7 @@ type BatchRow = {
   paymentMode: string;
   buyerEmail: string | null;
   dispatchMode: "auto" | "manual_release";
+  pricingHold?: import("@/lib/large-order").PricingHold;
   dispatchStatus: string;
   dispatchError: string | null;
   preparedCardId: string | null;
@@ -342,6 +345,7 @@ export function WeddingBatchesPanel() {
                       )}
                       {b.buyerEmail && <span>Buyer: {b.buyerEmail}</span>}
                     </div>
+                    <PricingHoldNotice hold={b.pricingHold} />
                     {b.dispatchError && (
                       <p className="text-xs text-rose-700 font-medium">{b.dispatchError}</p>
                     )}
@@ -455,6 +459,7 @@ export function WeddingBatchesPanel() {
                                     HW: {d.supplierOrderId}
                                   </span>
                                 )}
+                                <SupplierClaimLink supplierId={d.supplierOrderId} />
                                 {d.refundStatus && (
                                   <span className="px-2 py-0.5 rounded bg-stone-200 text-stone-800 text-[10px] font-semibold">
                                     refund: {d.refundStatus}

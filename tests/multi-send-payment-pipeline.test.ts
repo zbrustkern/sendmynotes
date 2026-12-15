@@ -41,6 +41,50 @@ async function main() {
     const captureRef = firestoreDb.collection("financial_facts").doc(`fact_cap_${pi.id}`);
     assert.equal((await captureRef.get()).data()?.amountCents, 2700, "processor records the verified capture fact");
 
+    const { serviceDuePricingHolds } = await import("../lib/large-order-worker");
+    const { runMultiSendWorkerPass } = await import("../lib/multi-send/orders");
+    for (const count of [10, 11]) {
+      const parentId = id + "_" + count;
+      const ref = getOrdersCollection().doc(parentId);
+      const amount = count * 900;
+      const intent = { ...pi, id: "pi_" + parentId, amount, amount_received: amount,
+        metadata: { ...pi.metadata, itemCount: String(count), orderId: parentId } };
+      await ref.set({ ...order, id: parentId, stripePaymentId: intent.id, amountInCents: amount, finalAmountInCents: amount,
+        multiSend: { ...order.multiSend, recipients: Array.from({ length: count }, (_, i) => ({ ...recipients[0], id: "r_" + i })),
+          quote: { ...order.multiSend.quote, basePriceCents: amount, totalCents: amount } } });
+      const confirm = () => processPaidOrder(parentId, intent.id, undefined, { paymentMode: "live", verifiedPaymentIntent: intent });
+      assert.equal((await confirm()).success, true);
+      const row = (await ref.get()).data()!;
+      if (count === 10) {
+        assert.equal(row.fulfillmentStatus, "MULTI_SEND_QUEUED");
+        assert.equal(row.pricingHold, undefined);
+        continue;
+      }
+      assert.equal(row.fulfillmentStatus, "MULTI_SEND_PRICING_HOLD");
+      await confirm();
+      assert.deepEqual((await ref.get()).data()?.pricingHold, row.pricingHold);
+      const early = await runMultiSendWorkerPass({ targetOrderId: parentId });
+      assert.equal(early.data.processed, 0);
+      assert.equal((await preparePaidMultiSend(parentId)).ready, false);
+      const alerts: string[] = [];
+      const retry = () => serviceDuePricingHolds("multi", {
+        now: () => row.pricingHold.nextCheckAt,
+        send: async alert => {
+          alerts.push(alert.text);
+          assert.doesNotMatch(alert.text, /Maya|Thinking of you|Main St/);
+        },
+      });
+      await Promise.all([retry(), retry()]);
+      assert.equal(alerts.length, 1);
+      assert.match(alerts[0], /11 cards/);
+      await serviceDuePricingHolds("multi", { now: () => row.pricingHold.until - 1 });
+      assert.equal((await ref.get()).data()?.fulfillmentStatus, "MULTI_SEND_PRICING_HOLD");
+      await serviceDuePricingHolds("multi", { now: () => row.pricingHold.until });
+      assert.equal((await ref.get()).data()?.fulfillmentStatus, "MULTI_SEND_QUEUED");
+      await confirm();
+      assert.equal((await ref.get()).data()?.pricingHold.nextCheckAt, null);
+    }
+
     const prepared = await preparePaidMultiSend(id, { prepare: async () => ({ success: true as const, cardId: "synthetic_shared_card", environment: "live" as const }) });
     assert.equal(prepared.ready, true, "captured queued parent materializes a complete durable child manifest");
     const manifest = await getOrdersCollection().doc(id).collection("deliveries").get();

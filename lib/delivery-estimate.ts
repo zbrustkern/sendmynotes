@@ -120,7 +120,7 @@ export interface DeliveryWindow {
  * - Excludes weekends and federal holidays.
  * - Always labelled as estimated.
  */
-export function calculateDeliveryEstimate(scheduledDateString?: string): DeliveryWindow {
+export function calculateDeliveryEstimate(scheduledDateString?: string, preparationDelayMs = 0): DeliveryWindow {
   let baseDate: Date;
   let isScheduled = false;
 
@@ -130,7 +130,7 @@ export function calculateDeliveryEstimate(scheduledDateString?: string): Deliver
     isScheduled = true;
   } else {
     // Current date. No artificial 2 PM cutoff; preparation is estimated at 1–2 business days.
-    baseDate = new Date();
+    baseDate = new Date(Date.now() + preparationDelayMs);
   }
 
   // Preparation window: typically 1 to 2 business days

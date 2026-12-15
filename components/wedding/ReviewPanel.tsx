@@ -1,4 +1,5 @@
 "use client";
+import { OrderPolicyNotice } from "@/components/OrderPolicyNotice";
 import { readSocialAttribution } from "@/lib/stats/social-client";
 import { useState, useEffect, useRef } from "react";
 import { loadStripe } from "@stripe/stripe-js";
@@ -736,6 +737,7 @@ export function ReviewPanel({
               ? "Typical domestic transit is 2–7 business days after preparation. International delivery varies by country. Staging orders stay on hold."
               : "1–2 business days preparation + 2–7 business days estimated domestic USPS transit. International delivery varies by country."}
           </p>
+          {!stagingReviewOnly && <OrderPolicyNotice count={batch?.batchId ? settledCount : selected.length} />}
           {!batch?.batchId && (
             <>
               <label>
@@ -853,10 +855,6 @@ export function ReviewPanel({
                 aria-label="Included with your order"
               >
                 <li>Real pen &amp; ink on 120 lb vellum A2 folded cards</li>
-                <li>
-                  1–2 business days preparation + 2–7 business days estimated
-                  domestic USPS transit
-                </li>
                 <li>Instant email receipt &amp; private tracker link</li>
                 <li>Secure payment via Stripe</li>
               </ul>

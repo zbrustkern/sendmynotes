@@ -1,3 +1,5 @@
+import { pricingHoldActive } from "../large-order";
+import { serviceDuePricingHolds } from "../large-order-worker";
 import { firestoreDb, getOrderById, getOrdersCollection, updateOrderStatus } from "../firebase-admin";
 import type { Order } from "../types";
 import { prepareHandwryttenCustomCard, submitPreparedHandwryttenOrder } from "../handwrytten";
@@ -95,6 +97,9 @@ export async function listMultiSendDeliveries(orderId: string): Promise<Delivery
 export async function preparePaidMultiSend(orderId: string, options: { prepare?: typeof prepareHandwryttenCustomCard } = {}): Promise<{ ready: boolean; status: string; created?: number; error?: string }> {
   const order = await getOrderById(orderId);
   if (!isMultiSendOrder(order)) return { ready: false, status: "NOT_BATCH" };
+  if (order.fulfillmentStatus === "MULTI_SEND_PRICING_HOLD" || pricingHoldActive(order.pricingHold)) {
+    return { ready: false, status: "MULTI_SEND_PRICING_HOLD" };
+  }
   if (order.status === "PENDING_PAYMENT" || !order.stripePaymentId || order.paymentMode !== "live" || order.isTest || order.isFounderTest || order.isComp) {
     await updateOrderStatus(orderId, { fulfillmentStatus: "MULTI_SEND_HELD", fulfillmentError: "Batch requires verified live payment before fulfillment." } as any);
     return { ready: false, status: "PAYMENT_RECEIVED", error: "Batch supplier work requires a verified live customer payment." };
@@ -150,6 +155,7 @@ export async function preparePaidMultiSend(orderId: string, options: { prepare?:
 async function dispatchMultiSendChildrenLocked(orderId: string, limit = 5, options: { submit?: typeof submitPreparedHandwryttenOrder; lock?: any; workerId?: string } = {}): Promise<{ accepted: number; rejected: number; uncertain: number; pending: number }> {
   const order = await getOrderById(orderId);
   if (!isMultiSendOrder(order) || !order.multiSend.manifestComplete || !order.multiSend.preparedCardId || order.multiSend.preparationEnvironment !== "live") throw new Error("Batch is not prepared with a complete live-environment child manifest.");
+  if (order.fulfillmentStatus === "MULTI_SEND_PRICING_HOLD" || pricingHoldActive(order.pricingHold)) throw new Error("The large order is awaiting preparation.");
   if (order.status === "PENDING_PAYMENT" || !order.stripePaymentId || order.paymentMode !== "live" || order.isTest || order.isFounderTest || order.isComp || process.env.STAGING_REVIEW_ONLY === "true" || process.env.HANDWRYTTEN_TEST_MODE === "true" || !process.env.HANDWRYTTEN_API_KEY) throw new Error("Live supplier dispatch safeguards are not satisfied.");
   const capture = await firestoreDb.collection("financial_facts").doc(`fact_cap_${order.stripePaymentId}`).get();
   const captureData = capture.data() as any;
@@ -309,6 +315,7 @@ export async function runMultiSendWorkerPass(options: { targetOrderId?: string; 
   if (process.env.STAGING_REVIEW_ONLY === "true" || process.env.HANDWRYTTEN_TEST_MODE === "true" || !process.env.HANDWRYTTEN_API_KEY) {
     return { status: 202 as const, data: { state: "held_by_environment", processed: 0 } };
   }
+  if (!options.targetOrderId) await serviceDuePricingHolds("multi");
   const scanPerState = 25;
   const lock = firestoreDb.collection("system_config").doc("multi_send_worker_lock");
   const workerId = `worker_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;

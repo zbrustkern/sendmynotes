@@ -1,3 +1,5 @@
+import { createPricingHold } from "./large-order";
+import { servicePricingHold } from "./large-order-worker";
 import { recordAcceptedAccountOrder } from "@/lib/account/order-association";
 import {
   firestoreDb,
@@ -435,11 +437,21 @@ export async function processPaidOrder(
     const convergence = await firestoreDb.runTransaction(async (tx: any) => {
       const snap = await tx.get(parentRef); if (!snap.exists) throw new Error("Order disappeared during payment convergence.");
       const current = snap.data() as Order;
-      const stillBatchProgressed = isMultiSendOrder(current) && ["MULTI_SEND_READY", "MULTI_SEND_PARTIAL", "MULTI_SEND_CHECKING", "MULTI_SEND_COMPLETE", "MULTI_SEND_HELD", "MULTI_SEND_PREPARATION_UNCERTAIN", "MULTI_SEND_PREPARATION_REJECTED", "MULTI_SEND_INVALID_HOLD"].includes(current.fulfillmentStatus || "");
+      const stillBatchProgressed = isMultiSendOrder(current) && ["MULTI_SEND_PRICING_HOLD", "MULTI_SEND_READY", "MULTI_SEND_PARTIAL", "MULTI_SEND_CHECKING", "MULTI_SEND_COMPLETE", "MULTI_SEND_HELD", "MULTI_SEND_PREPARATION_UNCERTAIN", "MULTI_SEND_PREPARATION_REJECTED", "MULTI_SEND_INVALID_HOLD"].includes(current.fulfillmentStatus || "");
       const environmentHold = !isLivePayment || localMockAllowed || Boolean(authorityOrder.isTest || authorityOrder.isFounderTest || authorityOrder.isComp) || process.env.STAGING_REVIEW_ONLY === "true" || process.env.HANDWRYTTEN_TEST_MODE === "true";
+      const newHold = !stillBatchProgressed && !environmentHold && !current.pricingHold && isMultiSendOrder(current)
+        ? createPricingHold(current.multiSend.recipients.length, Date.now()) : undefined;
       const nextStatus = stillBatchProgressed ? current.status : "QUEUED_FOR_FULFILLMENT";
-      const nextFulfillmentStatus = stillBatchProgressed ? current.fulfillmentStatus : environmentHold ? "MULTI_SEND_HELD" : (current.fulfillmentStatus === "OFFER_RECONCILIATION_REQUIRED" ? "MULTI_SEND_QUEUED" : current.fulfillmentStatus || "MULTI_SEND_QUEUED");
+      let nextFulfillmentStatus = current.fulfillmentStatus;
+      if (!stillBatchProgressed) {
+        if (environmentHold) nextFulfillmentStatus = "MULTI_SEND_HELD";
+        else if (newHold) nextFulfillmentStatus = "MULTI_SEND_PRICING_HOLD";
+        else if (!nextFulfillmentStatus || nextFulfillmentStatus === "OFFER_RECONCILIATION_REQUIRED") {
+          nextFulfillmentStatus = "MULTI_SEND_QUEUED";
+        }
+      }
       tx.update(parentRef, {
+        ...(newHold ? { pricingHold: newHold } : {}),
         status: nextStatus, stripePaymentId: paymentIntentId,
         paymentMode: localMockAllowed ? "local_mock" : (isLivePayment ? "live" : "stripe_test"),
         isTest: !isLivePayment, fulfillmentStatus: nextFulfillmentStatus,
@@ -447,6 +459,9 @@ export async function processPaidOrder(
       });
       return { progressed: stillBatchProgressed, status: nextStatus, fulfillmentStatus: nextFulfillmentStatus };
     });
+    if (convergence.fulfillmentStatus === "MULTI_SEND_PRICING_HOLD") {
+      await servicePricingHold("multi", orderId).catch(() => console.error("Pricing alert deferred to multi-send worker", orderId));
+    }
     if (!convergence.progressed) {
       const verifiedAmountInCents = authorityOrder.finalAmountInCents ?? authorityOrder.amountInCents;
       const isEligibleLiveCustomerPayment =

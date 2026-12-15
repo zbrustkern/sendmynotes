@@ -1,6 +1,7 @@
+import { LARGE_ORDER_NOTICE } from "@/lib/large-order";
 import React from "react";
 import Link from "next/link";
-import { ArrowLeft, Shield, Scale, Mail, FileText, CheckCircle2 } from "lucide-react";
+import { ArrowLeft, Shield, Scale } from "lucide-react";
 
 export const metadata = {
   title: "Terms of Service & Consumer Notice — sendmynotes.com",
@@ -40,7 +41,7 @@ export default function TermsPage() {
             Terms of Service &amp; Conditions
           </h1>
           <p className="text-xs text-stone-500 max-w-lg mx-auto leading-relaxed">
-            Effective Date: October 8, 2026 • Published by <strong>Aster &amp; Blanche Press</strong>, operator of <strong>sendmynotes.com</strong> (Lake Forest, IL).
+            Updated December 15, 2026 · Applies to new orders from publication · Published by <strong>Aster &amp; Blanche Press</strong>, operator of <strong>sendmynotes.com</strong> (Lake Forest, IL).
           </p>
         </div>
 
@@ -70,7 +71,7 @@ export default function TermsPage() {
               Card Production &amp; USPS Postal Delivery Disclaimers
             </h2>
             <p>
-              We provide automated physical greeting card manufacturing and mailing fulfillment. Cards are printed on cardstock, written with automated equipment holding real pens, stamped with domestic postage, and inducted into the United States Postal Service (&ldquo;USPS&rdquo;) First Class Mail stream.
+              We provide automated physical greeting card manufacturing and mailing fulfillment. Cards are printed on cardstock, written with automated equipment holding real pens, and mailed through the United States Postal Service (&ldquo;USPS&rdquo;). International delivery may involve other postal services.
             </p>
             <div className="p-4 bg-amber-50/70 rounded-2xl border border-amber-200/80 text-xs text-amber-950 space-y-2">
               <p className="font-semibold flex items-center gap-1.5 text-amber-900">
@@ -78,9 +79,8 @@ export default function TermsPage() {
                 Postal Carrier Notice &amp; Transit Times:
               </p>
               <ul className="list-disc pl-4 space-y-1 text-amber-900/90">
-                <li>Preparation typically takes 1–2 business days. Domestic USPS transit typically takes 2–7 business days; these times are estimates and are <strong>not guaranteed delivery deadlines</strong>.</li>
-                <li>Once an envelope is handed over to the USPS, delivery speed, weather delays, postal rerouting, forwarding orders, and mailbox security are strictly within the custody and control of the postal service.</li>
-                <li>You are solely responsible for ensuring that the recipient name and street address supplied during checkout are accurate, mailable, and deliverable according to USPS standards. We cannot refund orders returned due to invalid or undeliverable addresses provided by the customer.</li>
+                <li>{LARGE_ORDER_NOTICE} Preparation typically takes 1–2 business days, depending on order size and queue. Domestic USPS transit usually takes another 2–7 business days. International delivery varies. All dates are estimates.</li>
+                <li>Check your wording, artwork, recipient and return addresses before payment. Errors in the details you supply and postal problems after correct handoff are excluded from voluntary refunds and replacements.</li>
               </ul>
             </div>
           </section>
@@ -136,13 +136,14 @@ export default function TermsPage() {
               Pricing, Custom Goods &amp; Refund Policy
             </h2>
             <p>
-              All prices are listed in USD. Our $9.00 flat fee covers custom card printing, robotic pen inking, packaging, and domestic postage. Payments are securely processed through Stripe.
+              Prices are in USD. Your checkout total includes mailing and reflects the cards, destinations and discounts in your order. Stripe processes payments.
             </p>
             <p>
-              <strong>Custom Personalized Goods:</strong> Because each card is a custom, on-demand physical item created with your specific words and written on cardstock, orders enter automated production immediately upon payment confirmation. <strong>All sales are final once printing and penning have commenced.</strong>
-            </p>
-            <p>
-              If your card experiences a material defect attributable to our robotic plotter equipment (e.g., severe ink smear, missing text lines), please reach out within 7 days of estimated arrival at <a href="mailto:support@sendmynotes.com" className="text-amber-700 underline font-medium">support@sendmynotes.com</a> with a photograph, and we will promptly dispatch a replacement at zero charge or issue a store credit.
+              Cards are made to order. We don’t accept physical returns or guarantee changes or cancellations.
+              Our <Link href="/return-policy" className="text-amber-700 underline font-medium">Refund &amp; Return Policy</Link> is part of these Terms.
+              It explains cancellation requests, deadlines, exclusions and how we review claims with our mailing partner.
+              Voluntary remedies for supplier errors depend on supplier approval and coverage and apply only to affected cards.
+              Nothing in these Terms limits rights or remedies that cannot lawfully be excluded.
             </p>
           </section>
 
@@ -160,7 +161,7 @@ export default function TermsPage() {
                 TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL ASTER &amp; BLANCHE PRESS, SENDMYNOTES.COM, OR ITS OPERATORS, AFFILIATES, OR SUPPLIERS BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES (INCLUDING LOSS OF PROFITS, DATA, USE, GOODWILL, OR OTHER INTANGIBLE LOSSES) ARISING FROM OR RELATED TO YOUR USE OF THE SERVICE, POSTAL DELAYS, OR CARRIER FAILURES.
               </p>
               <p>
-                UNDER NO CIRCUMSTANCES SHALL OUR TOTAL AGGREGATE LIABILITY ARISING OUT OF OR IN CONNECTION WITH ANY ORDER EXCEED THE TOTAL AMOUNT ACTUALLY PAID BY YOU FOR THAT SPECIFIC ORDER (I.E., $9.00 USD).
+                TO THE EXTENT PERMITTED BY LAW, OUR TOTAL LIABILITY FOR AN ORDER IS LIMITED TO THE AMOUNT YOU ACTUALLY PAID FOR THE AFFECTED CARDS.
               </p>
             </div>
           </section>

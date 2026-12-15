@@ -12,8 +12,8 @@ export async function GET(req: NextRequest) {
   const order = await getOrderById(id);
   if (!isMultiSendOrder(order)) return NextResponse.json({ error: 'Multi-send order not found.' }, { status: 404, headers });
   const children = await listMultiSendDeliveries(id);
-  return NextResponse.json({ quantity: order.multiSend.recipients.length, held: order.fulfillmentStatus === "MULTI_SEND_HELD", deliveries: order.multiSend.recipients.map((recipient, index) => {
+  return NextResponse.json({ pricingHold: order.pricingHold, quantity: order.multiSend.recipients.length, held: order.fulfillmentStatus === "MULTI_SEND_HELD", deliveries: order.multiSend.recipients.map((recipient, index) => {
     const child = children.find(row => row.parentOrderId === id && row.recipientId === recipient.id);
-    return { id: recipient.id, number: index + 1, state: child?.state || 'AWAITING_MANIFEST', stateVersion: child?.stateVersion || 0, amountInCents: recipient.amountInCents, hasSupplierId: Boolean(child?.supplierOrderId), hasRefundId: Boolean(child?.refundId) };
+    return { id: recipient.id, number: index + 1, state: child?.state || 'AWAITING_MANIFEST', stateVersion: child?.stateVersion || 0, amountInCents: recipient.amountInCents, supplierId: child?.supplierOrderId || null, hasRefundId: Boolean(child?.refundId) };
   }) }, { headers });
 }

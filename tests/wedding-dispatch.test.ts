@@ -511,6 +511,57 @@ async function main() {
       assert.equal(detail.deliveries.length, 3);
     }
 
+    // Price review is per verified payment. Browser confirmation and webhook share one clock.
+    {
+      const { serviceDuePricingHolds } = await import("../lib/large-order-worker");
+      const { actor, selection } = await seedProject(11);
+      const { quote } = await quoteWeddingSelection(actor, selection);
+      const reserved = await quoteWeddingSelection(actor, selection, quote.id);
+      const batchId = (reserved as { batchId: string }).batchId;
+      const ref = weddingBatchRef(batchId);
+      await advanceWeddingPreparation(actor, batchId);
+      await issueWeddingIntent(actor, batchId);
+      const pi = intents.get((await ref.get()).data()!.paymentIntentId)!;
+      pi.status = "succeeded";
+      pi.amount_received = pi.amount;
+      await settleWeddingIntent(pi);
+      await confirmWeddingPayment(actor, batchId);
+      const row = (await ref.get()).data()!;
+      assert.equal(row.dispatchStatus, "pricing_hold");
+      const deadline = row.pricingHold.until;
+      assert.equal(deadline - row.settledAt, 86_400_000);
+      await settleWeddingIntent(pi);
+      assert.equal((await ref.get()).data()?.pricingHold.until, deadline);
+      const alerts: string[] = [];
+      await serviceDuePricingHolds("studio", {
+        now: () => row.settledAt + 300_000,
+        send: async alert => { alerts.push(alert.text); },
+      });
+      assert.equal(alerts.length, 1);
+      assert.match(alerts[0], /11 cards/);
+      assert.ok(alerts[0].includes(batchId));
+      let clock = deadline - 1;
+      let prepared = 0, submissions = 0;
+      const deps = {
+        now: () => clock,
+        prepareCard: async () => {
+          prepared++;
+          return { success: true as const, cardId: "fake_large", environment: "live" as const };
+        },
+        submitOrder: async () => ({ success: true, order_id: "fake_" + ++submissions }),
+      };
+      await assert.rejects(releaseWeddingBatch(batchId, "operator", deps), /24-hour/);
+      await runWeddingDispatchPass({ targetBatchId: batchId }, deps);
+      assert.equal(prepared + submissions, 0);
+      clock = deadline;
+      await runWeddingDispatchPass({}, deps);
+      assert.equal(prepared, 1);
+      assert.equal(submissions, 8);
+      await runWeddingDispatchPass({ targetBatchId: batchId }, deps);
+      assert.equal(submissions, 11);
+      assert.equal((await ref.get()).data()?.pricingHold.nextCheckAt, null);
+    }
+
     // 4. Uploaded cover private PNG SHA-256 verification + manual_release -> releaseWeddingBatch
     {
       process.env.WEDDING_DISPATCH_MODE = "manual_release";

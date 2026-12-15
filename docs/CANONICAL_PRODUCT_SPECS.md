@@ -35,6 +35,10 @@ does not claim the current storefront has been corrected.
 | Apple Pay | **Unverified end to end.** | Founder tested a Stripe payment, not Apple Pay. Device-type labels do not verify a configured wallet. |
 | “60 seconds” | Experience target, **not measured completion time**. | Do not confuse checkout speed with preparation or delivery speed. |
 
+## Large orders and claims · December 15, 2026
+
+The founder requested a 24-hour window for supplier pricing review on individual orders above ten cards and narrower voluntary remedies for problems outside SendMyNotes’ control. The proposed implementation adds that window before the supplier preparation estimate and alerts the founder on verified payment. The proposed 60-day claim deadline and terms require review. See [policy evidence and operating notes](CLAIMS_AND_LARGE_ORDERS.md) and [release status](RELEASES.md).
+
 ## Group senders · November 30, 2026
 
 The founder approved three entries for group sending. Wedding, kids’ birthday thank-you and general group projects share the following product decisions.

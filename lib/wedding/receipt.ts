@@ -17,6 +17,7 @@ export interface WeddingReceiptBatch {
   paymentIntentId?: string | null;
   capturedCents?: number;
   refundedCents?: number;
+  pricingHold?: import("../large-order").PricingHold;
   dispatchStatus?: string | null;
   quote?: { count?: number };
 }
@@ -67,7 +68,7 @@ export function weddingReceiptSummary(
     cardCount,
     capturedCents,
     refundedCents,
-    mailingStatus: refundedCents === capturedCents ? null : weddingReceiptMailingStatus(batch.dispatchStatus),
+    mailingStatus: refundedCents === capturedCents ? null : weddingReceiptMailingStatus(batch.dispatchStatus ?? (batch.pricingHold ? "pricing_hold" : null)),
     test: batch.paymentMode === "stripe_test",
   };
 }

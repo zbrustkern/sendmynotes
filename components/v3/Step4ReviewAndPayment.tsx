@@ -1,5 +1,7 @@
 "use client";
 
+import { OrderPolicyNotice } from "@/components/OrderPolicyNotice";
+import { isLargeOrder, LARGE_ORDER_DELAY_MS } from "@/lib/large-order";
 import React, { useState, useEffect, useMemo } from "react";
 import Image from "next/image";
 import {
@@ -228,7 +230,8 @@ function InnerPaymentForm({
   const [promoError, setPromoError] = useState<string | null>(null);
   const [priceReconfirmationRequired, setPriceReconfirmationRequired] = useState(false);
 
-  const deliveryEstimate = useMemo(() => calculateDeliveryEstimate(), []);
+  const cardCount = multiSendRecipients?.length || 1;
+  const deliveryEstimate = useMemo(() => calculateDeliveryEstimate(undefined, isLargeOrder(cardCount) ? LARGE_ORDER_DELAY_MS : 0), [cardCount]);
 
   // Excerpt of handwritten note
   const noteExcerpt = useMemo(() => {
@@ -1010,6 +1013,7 @@ function InnerPaymentForm({
             )}
           </div>
 
+          <OrderPolicyNotice count={cardCount} />
           {/* STRIPE PAYMENT CONTAINER - DIRECTLY ABOVE THE FOLD */}
           {isZeroCost ? (
             <div className="p-5 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-2">

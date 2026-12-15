@@ -1,3 +1,5 @@
+import { pricingHoldActive, type PricingHold } from "../large-order";
+import { serviceDuePricingHolds } from "../large-order-worker";
 import { firestoreDb, isFirestoreMock } from "../firebase-admin";
 import { FINANCIAL_FACTS_COLLECTION } from "../financial-ledger";
 import {
@@ -29,6 +31,7 @@ export type WeddingDeliveryState =
   | "refunded";
 
 export type WeddingBatchDispatchStatus =
+  | "pricing_hold"
   | "staging_review"
   | "awaiting_release"
   | "queued"
@@ -443,6 +446,7 @@ export async function enqueueWeddingBatchDispatch(
   if (!eligibility.eligible) {
     if (!initial.dispatchStatus) {
       await ref.update({
+        dueAt: null,
         dispatchStatus: "staging_review",
         dispatchMode: deps.dispatchMode || resolveWeddingDispatchMode(),
         dispatchEligibleAt: null,
@@ -454,6 +458,7 @@ export async function enqueueWeddingBatchDispatch(
   const captureCheck = await verifyBatchCaptureFact(db, initial);
   if (!captureCheck.ok) {
     await ref.update({
+      dueAt: null,
       dispatchStatus: "held",
       dispatchError: captureCheck.reason || "Capture verification failed.",
       dispatchEligibleAt: null,
@@ -463,7 +468,7 @@ export async function enqueueWeddingBatchDispatch(
 
   const control = await getWeddingDispatchControl({ db });
   const mode = deps.dispatchMode || resolveWeddingDispatchMode();
-  const targetBatchStatus: WeddingBatchDispatchStatus = control.paused
+  const defaultStatus: WeddingBatchDispatchStatus = control.paused
     ? "paused"
     : mode === "manual_release"
     ? "awaiting_release"
@@ -486,12 +491,15 @@ export async function enqueueWeddingBatchDispatch(
     }
 
     const at = now();
+    const hold = b.pricingHold as PricingHold | undefined;
+    const targetBatchStatus = defaultStatus === "queued" && hold?.nextCheckAt != null ? "pricing_hold" : defaultStatus;
+    const eligibleAt = targetBatchStatus === "pricing_hold" ? hold!.until : at;
     for (const doc of delSnap.docs) {
       const d = doc.data() as Record<string, unknown>;
       if (d.holdReason === "destination_review" || d.status === "refunded" || d.state === "refunded") {
         continue;
       }
-      if (targetBatchStatus === "queued") {
+      if (defaultStatus === "queued") {
         tx.update(doc.ref, {
           state: "pending",
           status: "pending",
@@ -499,7 +507,7 @@ export async function enqueueWeddingBatchDispatch(
           stateVersion: Number(d.stateVersion || 0) + 1,
           attempts: Number(d.attempts || 0),
           fence: Number(d.fence || 0),
-          dueAt: at,
+          dueAt: eligibleAt,
           updatedAt: at,
         });
       } else {
@@ -518,8 +526,9 @@ export async function enqueueWeddingBatchDispatch(
 
     tx.update(ref, {
       dispatchMode: mode,
+      dueAt: null,
       dispatchStatus: targetBatchStatus,
-      dispatchEligibleAt: targetBatchStatus === "queued" ? at : null,
+      dispatchEligibleAt: defaultStatus === "queued" ? eligibleAt : null,
       dispatchTurn: Number(b.dispatchTurn || 0),
       preparationState: b.preparedCardId ? "ready" : "pending",
       dispatchError: null,
@@ -719,6 +728,7 @@ export async function runWeddingDispatchPass(
 ): Promise<WeddingDispatchPassResult> {
   const db = deps.db || firestoreDb;
   const now = deps.now || Date.now;
+  if (!options.targetBatchId && db === firestoreDb) await serviceDuePricingHolds("studio", { now });
   const maxCards = Math.max(1, Math.min(options.maxCardsPerPass ?? 8, 10));
   const maxParents = Math.max(1, Math.min(options.maxParents ?? 4, 8));
 
@@ -820,6 +830,7 @@ export async function runWeddingDispatchPass(
     const activeBatches: ActiveBatch[] = [];
 
     for (const batch of candidateBatches) {
+      if (pricingHoldActive(batch.pricingHold as PricingHold | undefined, at)) continue;
       const batchId = String(batch.id);
       const eligibility = isBatchEligibleForHandwryttenDispatch(batch, deps);
       if (!eligibility.eligible) {
@@ -1245,6 +1256,7 @@ export async function releaseWeddingBatch(
     ]);
     const b = bSnap.data() as Record<string, unknown> | undefined;
     if (!b) throw new Error("Batch not found.");
+    if (pricingHoldActive(b.pricingHold as PricingHold | undefined, now())) throw new Error("Wait for the 24-hour pricing hold to end before release.");
     if (!["awaiting_release", "paused", "held"].includes(String(b.dispatchStatus || ""))) {
       throw new Error(`Batch cannot be released from dispatch status "${String(b.dispatchStatus || "unknown")}".`);
     }
@@ -1532,6 +1544,7 @@ export async function listWeddingBatchesForAdmin(
         capturedCents: Number(b.capturedCents || 0),
         refundedCents: Number(b.refundedCents || 0),
         createdAt: Number(b.createdAt || 0),
+        pricingHold: (b.pricingHold as PricingHold | undefined) || null,
         settledAt: typeof b.settledAt === "number" ? b.settledAt : null,
         counts,
       };

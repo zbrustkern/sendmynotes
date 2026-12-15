@@ -195,6 +195,9 @@ env:
   - variable: HANDWRYTTEN_WEBHOOK_SECRET
     secret: handwrytten-webhook-secret@1
     availability: [RUNTIME]
+  - variable: LARGE_ORDER_ALERT_EMAIL
+    value: "zeke@sendmynotes.com"
+    availability: [RUNTIME]
   - variable: MULTI_SEND_WORKER_SECRET
     secret: multi-send-worker-secret@1
     availability: [RUNTIME]
