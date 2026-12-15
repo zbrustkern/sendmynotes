@@ -528,6 +528,15 @@
       "implementation_commit": "f12a62b4dd58d77a0a539462d56040534a80453e",
       "staging_revision": "sendmynotes-staging-build-2026-12-15-001",
       "evidence": "docs/sprints/evidence/SPRINT-0044/REVIEW.md"
+    },
+    {
+      "id": "SPRINT-0045",
+      "title": "Mobile cover editing across the multi-send studios",
+      "path": "docs/sprints/SPRINT-0045.md",
+      "status": "planned",
+      "updated_at": "2026-12-14",
+      "planning_base": "ab9ee50",
+      "baseline": "docs/sprints/evidence/SPRINT-0045/BASELINE.md"
     }
   ]
 }
