@@ -10,10 +10,10 @@ export {WEDDING_ARTWORK_PRESETS, weddingArtworkPreset} from './artwork-policy';
 
 const DAY=86400000;
 type Project = {id?:string;expiresAt?:number|string;deletedAt?:unknown;status?:string};
-type Asset = {orientation?:ArtworkOrientation;deletedAt?:number;expiresAt?:number;id:string;projectId:string;sha256:string;storageKey:string;sourceKey:string;sourceSha256:string;byteLength:number;sourceBytes:number;createdAt:number;policy:string;verdict:'accepted_for_import';generation:string;sourceGeneration:string;composition:ReturnType<typeof artworkComposition>};
+type Asset = {sourcePresetId?:string;orientation?:ArtworkOrientation;deletedAt?:number;expiresAt?:number;id:string;projectId:string;sha256:string;storageKey:string;sourceKey:string;sourceSha256:string;byteLength:number;sourceBytes:number;createdAt:number;policy:string;verdict:'accepted_for_import';generation:string;sourceGeneration:string;composition:ReturnType<typeof artworkComposition>};
 type Budget = {attempts?:number[];leases?:Record<string,number>;sources?:Record<string,boolean>;assets?:number;bytes?:number;reservedBytes?:number};
 type Context = {orientation?:ArtworkOrientation;signal?:AbortSignal;authorize?:()=>Promise<void>};
-export type WeddingArtworkSelection = {assetId:string;url:string;orientation?:ArtworkOrientation;warning?:string;composition?:ReturnType<typeof artworkComposition>};
+export type WeddingArtworkSelection = {sourcePresetId?:string;assetId:string;url:string;orientation?:ArtworkOrientation;warning?:string;composition?:ReturnType<typeof artworkComposition>};
 type Dependencies = {db:Firestore;objects:ArtworkObjectStore;assertRuntime:()=>void;process?:typeof processWeddingArtwork;now?:()=>number;storageEnv?:'staging'|'production'};
 function availableProject(project:Project|undefined, now:number) {
   const expiry=typeof project?.expiresAt==='string'?Date.parse(project.expiresAt):project?.expiresAt;
@@ -72,8 +72,10 @@ export function createWeddingArtworkService(deps:Dependencies) {
       tx.set(budgetRef(projectId),{...budget,leases});tx.set(globalRef(),{leases:globalLeases});
     });
   }
-  async function attach(projectId:string,result:ProcessedArtwork,composition:ReturnType<typeof artworkComposition>,jobId:string,ctx:Context):Promise<WeddingArtworkSelection> {
-    const sourceSha256=artworkSha(result.source),sha256=artworkSha(result.master),id=`art_${artworkSha(`${ARTWORK_POLICY}:${projectId}:${sourceSha256}:${sha256}`)}`;
+  async function attach(projectId:string,result:ProcessedArtwork,composition:ReturnType<typeof artworkComposition>,jobId:string,ctx:Context,sourcePresetId?:string):Promise<WeddingArtworkSelection> {
+    // Identical pixels from an upload must never inherit preset provenance.
+    const provenance = sourcePresetId ? ':' + sourcePresetId + ':' + JSON.stringify(composition) : '';
+    const sourceSha256=artworkSha(result.source),sha256=artworkSha(result.master),id=`art_${artworkSha(`${ARTWORK_POLICY}:${projectId}:${sourceSha256}:${sha256}${provenance}`)}`;
     const storageKey=key('normalized',projectId,sha256),sourceKey=key('normalized',projectId,sourceSha256);
     await check(projectId,ctx);
     // Reserve storage BEFORE either object write. Failed/crashed writes remain
@@ -104,16 +106,16 @@ export function createWeddingArtworkService(deps:Dependencies) {
         const sources=budget.sources||{}, isNew=!sources[sourceSha256];
         const added=result.master.length+(isNew?result.source.length:0);
         if((isNew&&Object.keys(sources).length>=ARTWORK_LIMITS.sourceCount)||(budget.assets||0)>=ARTWORK_LIMITS.revisionCount||(budget.bytes||0)+added>ARTWORK_LIMITS.projectBytes)throw new WeddingArtworkError('asset_limit','This project has reached its image storage allowance.',429);
-        const asset:Asset={id,projectId,orientation:composition.orientation,sha256,storageKey,sourceKey,sourceSha256,byteLength:result.master.length,sourceBytes:result.source.length,createdAt:now(),policy:ARTWORK_POLICY,verdict:'accepted_for_import',generation:masterObject.generation,sourceGeneration:sourceObject.generation,composition};
+        const asset:Asset={id,projectId,...(sourcePresetId ? {sourcePresetId} : {}),orientation:composition.orientation,sha256,storageKey,sourceKey,sourceSha256,byteLength:result.master.length,sourceBytes:result.source.length,createdAt:now(),policy:ARTWORK_POLICY,verdict:'accepted_for_import',generation:masterObject.generation,sourceGeneration:sourceObject.generation,composition};
         tx.create(assetRef(projectId,id),asset);
         tx.set(budgetRef(projectId),{...budget,sources:{...sources,[sourceSha256]:true},assets:(budget.assets||0)+1,bytes:(budget.bytes||0)+added,reservedBytes:Math.max(0,(budget.reservedBytes||0)-reservation)});
       }
       if(existing.exists&&reservation)tx.set(budgetRef(projectId),{...budget,reservedBytes:Math.max(0,(budget.reservedBytes||0)-reservation)});
       tx.set(jobRef(jobId),{verdict:'accepted_for_import',assetId:id,completedAt:now(),reservedBytes:0},{merge:true});
     });
-    return selection(id,composition,result.warning);
+    return {...selection(id,composition,result.warning),...(sourcePresetId ? {sourcePresetId} : {})};
   }
-  async function run(projectId:string,load:()=>Promise<{bytes:Buffer;mime:string}>,settings:unknown={},ctx:Context={},normalized=false):Promise<WeddingArtworkSelection> {
+  async function run(projectId:string,load:()=>Promise<{bytes:Buffer;mime:string}>,settings:unknown={},ctx:Context={},normalized=false,sourcePresetId?:string):Promise<WeddingArtworkSelection> {
     await check(projectId,ctx);const composition=artworkComposition(settings),jobId=randomUUID();
     await claim(projectId,jobId);
     const pendingKey=key('pending',projectId,jobId,'bin');
@@ -125,7 +127,7 @@ export function createWeddingArtworkService(deps:Dependencies) {
       const raw=await objects.putOnce(pendingKey,bytes,'application/octet-stream');
       await jobRef(jobId).set({inputSha256:artworkSha(bytes),inputBytes:bytes.length,inputGeneration:raw.generation},{merge:true});
       const result=await processImage(bytes,mime,composition,{signal:ctx.signal,normalized});
-      return await attach(projectId,result,composition,jobId,ctx);
+      return await attach(projectId,result,composition,jobId,ctx,sourcePresetId);
     } catch(error) {
       const e=error as {status?:number;code?:string};
       await jobRef(jobId).set({verdict:!e.status||e.status>=500||e.status===429||e.status===499?'retryable':'rejected',code:e.code||'processing_failed',completedAt:now()},{merge:true});
@@ -138,7 +140,9 @@ export function createWeddingArtworkService(deps:Dependencies) {
     }
   }
   return {
-    intake:run,
+    intake(projectId:string, load:()=>Promise<{bytes:Buffer;mime:string}>, settings:unknown={}, ctx:Context={}) {
+      return run(projectId,load,settings,ctx);
+    },
     /** Only trusted server callers may pass an owned accepted master. Preserve
      * its exact bytes; retain quotas, immutable storage, and project isolation. */
     async adoptNormalized(projectId:string,bytes:Buffer,sha256:string,ctx:Context & {authorize:()=>Promise<void>}) {
@@ -156,12 +160,12 @@ export function createWeddingArtworkService(deps:Dependencies) {
       } finally {await release(projectId,jobId);}
     },
     async compose(projectId:string,id:string,settings:unknown,ctx:Context={}) {
-      const preset = weddingArtworkPreset(id);
+      const preset = weddingArtworkPreset(id, artworkComposition(settings).orientation);
       if (preset) {
         return run(projectId, async () => {
           const bytes=await readFile(join(process.cwd(),'public',preset));
           return {bytes,mime:rasterMime(bytes)};
-        },settings,ctx);
+        },settings,ctx,false,id);
       }
       return run(projectId,async()=>({bytes:await verifiedBytes(await getAsset(projectId,id),true),mime:'image/png'}),settings,ctx,true);
     },

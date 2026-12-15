@@ -50,6 +50,7 @@ async function main() {
     redeemWeddingInvite,
     saveWeddingHousehold,
     saveWeddingProject,
+    validateCover,
     weddingState,
   } = await import('../lib/wedding/project');
   const {
@@ -208,6 +209,10 @@ async function main() {
           assert.equal(comp.orientation, orientation);
           const composed = await artworkService.compose(created.projectId, preset.id, comp);
           assert.equal(composed.orientation, orientation);
+          assert.equal(composed.sourcePresetId, preset.id);
+          assert.throws(() => projectPatch(reopened.project as WeddingProject, {
+            cover: {kind:'upload', id:composed.assetId, sourcePresetId:preset.id},
+          }), 'The browser cannot supply preset provenance');
           assert.equal(await artworkService.validate(created.projectId, composed.assetId), true);
 
           const patchedComposed = projectPatch(reopened.project as WeddingProject, {
@@ -216,6 +221,9 @@ async function main() {
           assert.equal(patchedComposed.cover.kind, 'upload');
           assert.equal(patchedComposed.cover.id, composed.assetId);
           assert.equal(patchedComposed.cover.orientation, orientation);
+          // Exercise the same transaction validation with the isolated object store.
+          await firestoreDb.runTransaction(tx => validateCover(tx, patchedComposed));
+          assert.equal(patchedComposed.cover.sourcePresetId, preset.id);
         }
 
         // Raw landscape preset without compose must still be rejected cleanly.

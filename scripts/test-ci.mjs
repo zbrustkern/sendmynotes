@@ -24,6 +24,7 @@ function run(command, args) {
     rmSync(dir, {recursive: true, force: true});
   }
 }
+run(process.execPath, ["--import", "tsx", "docs/sprints/evidence/SPRINT-0045/baseline.cjs", "--require-safe"]);
 for (const suite of ["test:all", "test:account", "test:wedding"]) run("npm", ["run", suite]);
 for (const file of [...reportSuites, "multi-send-checkout-route.test.ts", "personal-checkout-review.test.tsx", "free-order-safety.test.ts"]) {
   console.log("\n" + file);

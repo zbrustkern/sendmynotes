@@ -533,9 +533,12 @@
       "id": "SPRINT-0045",
       "title": "Mobile cover editing across the multi-send studios",
       "path": "docs/sprints/SPRINT-0045.md",
-      "status": "planned",
+      "status": "in_progress",
       "updated_at": "2026-12-14",
       "planning_base": "ab9ee50",
+      "qa_commit": "055792f",
+      "acceptance_status": "phase_1_local_checks_passed_hosted_and_device_review_pending",
+      "evidence": "docs/sprints/evidence/SPRINT-0045/PHASE-1.md",
       "baseline": "docs/sprints/evidence/SPRINT-0045/BASELINE.md"
     }
   ]

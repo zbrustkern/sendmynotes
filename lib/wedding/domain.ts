@@ -10,7 +10,7 @@ export const WEDDING_DAY = 86_400_000;
 export interface WeddingAddress { address1: string; address2: string; city: string; state: string; zip: string; country: string }
 export interface WeddingReturnAddress extends WeddingAddress { firstName: string; lastName: string }
 export interface WeddingTemplate { id: string; name: string; body: string; signOff: string; revision: number }
-export interface WeddingCover { kind: 'preset'|'upload'; id: string; url: string; orientation?: import('../handwrytten-text-policy').FoldedOrientation; composition?: import('./artwork-policy').ArtworkComposition; hash?: string; masterKey?: string }
+export interface WeddingCover { sourcePresetId?: string; kind: 'preset'|'upload'; id: string; url: string; orientation?: import('../handwrytten-text-policy').FoldedOrientation; composition?: import('./artwork-policy').ArtworkComposition; hash?: string; masterKey?: string }
 export interface WeddingProject {
   pricePlan?: import("../wedding-pricing").ProjectPricePlan;
   activePricePlanCount?: number;

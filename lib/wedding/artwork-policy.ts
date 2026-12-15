@@ -152,14 +152,22 @@ export const STUDIO_ARTWORK_PRESET_IDS: Readonly<Record<'wedding' | 'corporate' 
     'preset-thankyou-laurel',
   ],
 });
-export function studioArtworkPresets(profile?: string): WeddingArtworkPresetOption[] {
+const landscapePresets: Readonly<Partial<Record<WeddingArtworkPresetId, string>>> = Object.freeze({
+  'preset-thankyou-botanical': '/presets/landscape-botanical.jpg',
+  'preset-bday-balloons-arch': '/presets/landscape-balloons.jpg',
+  'preset-thinking-misty-pines': '/presets/landscape-pines.jpg',
+  'preset-thankyou-laurel': '/presets/landscape-laurel.jpg',
+});
+export function studioArtworkPresets(profile?: string, orientation: ArtworkOrientation = 'portrait'): WeddingArtworkPresetOption[] {
   const key = profile === 'corporate' || profile === 'kids' ? profile : 'wedding';
   return STUDIO_ARTWORK_PRESET_IDS[key].map((id) => ({
     id,
     title: WEDDING_ARTWORK_PRESET_TITLES[id],
-    url: WEDDING_ARTWORK_PRESETS[id],
+    url: weddingArtworkPreset(id, orientation)!,
   }));
 }
-export function weddingArtworkPreset(id: string): string | null {
-  return Object.prototype.hasOwnProperty.call(WEDDING_ARTWORK_PRESETS, id) ? WEDDING_ARTWORK_PRESETS[id as keyof typeof WEDDING_ARTWORK_PRESETS] : null;
+export function weddingArtworkPreset(id: string, orientation: ArtworkOrientation = 'portrait'): string | null {
+  if (!Object.prototype.hasOwnProperty.call(WEDDING_ARTWORK_PRESETS, id)) return null;
+  const key = id as WeddingArtworkPresetId;
+  return (orientation === 'landscape' && landscapePresets[key]) || WEDDING_ARTWORK_PRESETS[key];
 }

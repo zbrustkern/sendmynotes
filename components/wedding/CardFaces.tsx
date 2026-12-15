@@ -10,12 +10,12 @@ export const cardFormats = {
 } as const;
 
 type Face = "Front" | "Outside back" | "Inside";
-export function CardFaces({orientation,front,note,font,caption,frontOverlay,show}:{
-  show?:"Front"|"Inside";orientation:FoldedOrientation;front:string;note:string;font:string;caption?:string;frontOverlay?:React.ReactNode;
+export function CardFaces({orientation,front,note,font,caption,frontOverlay,show,trimGuide=false}:{
+  trimGuide?:boolean;show?:"Front"|"Inside";orientation:FoldedOrientation;front:string;note:string;font:string;caption?:string;frontOverlay?:React.ReactNode;
 }){
   const [selected,setFace] = useState<Face>("Front");
   const face = show ?? selected;
-  const [showSafeArea,setShowSafeArea] = useState(false);
+
   const format=cardFormats[orientation];
   const fit=analyzeHandwryttenFit(note,font,orientation);
   return <div className="wed-face-view">
@@ -28,15 +28,11 @@ export function CardFaces({orientation,front,note,font,caption,frontOverlay,show
         {face==="Inside"
           ? <pre className="wed-inside-lines" style={{fontFamily:weddingFontCssFamily(font)}}>{(show ? note : fit.previewLines.join("\n")) || 'Your note will appear here.'}</pre>
           : face==="Front" && frontOverlay ? frontOverlay : <img src={face==="Front"?front:format.back} alt={face==="Front"?format.title+" card front":"Upright Aster & Blanche stationery mark on the outside back"} />}
-        {face==="Front" && showSafeArea && <span className="wed-art-safe" aria-hidden="true" />}
+        {face==="Front" && trimGuide && <span className="wed-art-safe" aria-hidden="true" />}
       </div>
       <figcaption>{format.title} · {format.size} · {face==="Inside"?"Handwriting layout preview":face==="Outside back"?"The back carries our house stationery mark, Aster & Blanche Press of Lake Forest, Illinois.":caption || "Card front"}</figcaption>
     </figure>
-    {!show && face==="Front" && <label className="wed-safe-toggle">
-      <input type="checkbox" checked={showSafeArea} onChange={event=>setShowSafeArea(event.target.checked)}/>
-      Show print-safe area
-    </label>}
-    {face==="Front" && showSafeArea && <p className="wed-meta">Keep lettering and logos inside the dashed line, ¼ inch from trim.</p>}
+
   </div>;
 }
 

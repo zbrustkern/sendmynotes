@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { loadCoverLettering, layoutTreatment, renderLetteringSvg } from "@/lib/wedding/cover-lettering-client";
 import {
   studioArtworkPresets,
@@ -8,6 +8,8 @@ import {
   type WeddingArtworkPresetOption,
 } from "@/lib/wedding/artwork-policy";
 import type {FoldedOrientation} from "@/lib/handwrytten-text-policy";
+import {CropSurface} from "./CropSurface";
+import {cropGeometry, fitCrop, letteringIssue, readEditorDraft, type EditorDraft} from "@/lib/wedding/cover-editor";
 import {CardFaces,cardFormats} from "./CardFaces";
 import {entryProfile} from '@/lib/wedding/profiles';
 import { useAuth } from "@/context/AuthContext";
@@ -44,7 +46,7 @@ export const handFont = weddingFontCssFamily;
 const BRIDAL_SAMPLE_NOTE =
   "Dear Aunt Sarah,\n\nThank you so much for celebrating with us and for the lovely linen napkins. We think of you every time we set the table!\n\nWith love,\nClaire & Jordan";
 
-type Asset = { assetId: string; url: string; orientation?: FoldedOrientation; composition?:ArtworkComposition; warning?:string };
+type Asset = { assetId: string; url: string; orientation?: FoldedOrientation; composition?:ArtworkComposition; warning?:string; sourcePresetId?:string };
 type Meta = {
   provider?: string;
   model?: string;
@@ -69,10 +71,10 @@ export function CardPanel({
   const savedFormat = p.cover.orientation || "portrait";
   const savedCrop = p.cover.composition;
   const [orientation,setOrientation] = useState<FoldedOrientation>(savedFormat);
-  useEffect(()=>setOrientation(savedFormat),[savedFormat]);
+
   const sampleNote = state.households[0] ? noteFor(p,state.households[0]) : [p.sharedBody,p.signOff].filter(Boolean).join("\n\n");
   const profile = entryProfile(p.profile, p.occasion);
-  const galleryPresets = studioArtworkPresets(p.profile);
+  const galleryPresets = studioArtworkPresets(p.profile, orientation);
   const { user, loading: authLoading } = useAuth();
   const studio = useUploadStudioAccess(user, authLoading);
   const [asset, setAsset] = useState<Asset | null>(null),
@@ -91,10 +93,23 @@ export function CardPanel({
     [needsAuth, setNeedsAuth] = useState(false),
     [meta, setMeta] = useState<Meta>({});
   const [modified, setModified] = useState(false);
+  const [viewportHeight,setViewportHeight]=useState<number|null>(null);
+  useEffect(()=>{const viewport=window.visualViewport;const update=()=>setViewportHeight(viewport?.height || window.innerHeight);update();viewport?.addEventListener('resize',update);window.addEventListener('resize',update);return ()=>{viewport?.removeEventListener('resize',update);window.removeEventListener('resize',update);};},[]);
+  const [tool,setTool] = useState<'Crop'|'Format'|'Text'|'Preview card'|'Change image'|null>(null);
+  const [showTrim,setShowTrim] = useState(false);
+  const [proofView,setProofView] = useState<{key:string;proof:Asset}|null>(null);
+  const formats = useRef<EditorDraft['formats']>({});
+  const coverKey = JSON.stringify([p.cover.id,p.cover.orientation,p.cover.composition]);
+  const editBase = useRef(coverKey);
+  if (!asset) editBase.current = coverKey;
+  const crop:ArtworkComposition = {orientation,fit,zoom:fit==='contain'?1:zoom,x:fit==='contain'?0:x,y:fit==='contain'?0:y,lettering:{text:lettering,treatment}};
+  const draftKey=JSON.stringify([(original || asset)?.assetId,crop]);
+  const visibleProof=proofView?.key===draftKey ? proofView.proof : null;
   const working = useRef(false);
   const prepared = useRef<{key: string; proof: Asset} | null>(null);
   const [letteringReady, setLetteringReady] = useState(false);
   useEffect(()=>{ void loadCoverLettering().then(()=>setLetteringReady(true)).catch(()=>setError("Lettering preview is unavailable. Your final front can still be prepared.")); },[]);
+  useEffect(()=>{if(!asset)setOrientation(savedFormat);},[savedFormat,asset]);
   const [sourceSize, setSourceSize] = useState({width: 1, height: 1});
   const [aiIntent, setAiIntent] = useState(() => crypto.randomUUID());
 
@@ -144,26 +159,43 @@ export function CardPanel({
       throw new Error("This photo is in HEIC format. Save a JPEG copy and choose it here. Your current design is unchanged.");
     }
     const a = await intake(file,orientation);
-    setOriginal(a);setAsset(a);resetControls();
+    formats.current={};setOriginal(a);setAsset(a);resetControls();setModified(true);setTool("Crop");
   });
+  function savedSource():Asset {
+    const trustedId=p.cover.sourcePresetId;
+    const id=trustedId && weddingArtworkPreset(trustedId) ? trustedId : p.cover.id;
+    return {assetId:id,url:weddingArtworkPreset(id,savedFormat) || p.cover.url,orientation:savedFormat};
+  }
+  function beginEditing(){
+    if(asset)return;
+    let history:EditorDraft|null=null;
+    try{history=readEditorDraft(sessionStorage.getItem(`smn-card-history-${p.id}`),coverKey);}catch{}
+    // Always use the verified project source for a saved front. Session history
+    // only supplies local control settings for the matching saved cover.
+    const source=savedSource();
+    if(history)formats.current=history.formats;
+    setAsset(source);setOriginal(source);setOrientation(savedFormat);resetControls(savedCrop || history?.crop);
+  }
+  function applyCrop(value:ArtworkComposition){setFit(value.fit);setZoom(value.zoom);setX(value.x);setY(value.y);setModified(true);}
   async function changeFormat(format:FoldedOrientation){
-    if(format===orientation) return;
-    if (!asset) {
-      const presetUrl = weddingArtworkPreset(p.cover.id);
-      const source = presetUrl ? {assetId:p.cover.id,url:presetUrl} : {assetId:p.cover.id,url:p.cover.url};
-      setAsset(source); setOriginal(source); resetControls(savedCrop);
-    }
-    setOrientation(format); setModified(true);
+    if(format===orientation)return;
+    const source=original || asset || savedSource();
+    const previous=asset?crop:{...crop,...savedCrop,orientation:savedFormat};
+    formats.current[orientation]=previous;
+    // Keep the sender’s words when switching back to a previously edited format.
+    const next={...(formats.current[format] || fitCrop(previous)), orientation:format, lettering:previous.lettering};
+    setAsset(source);setOriginal(source);setOrientation(format);resetControls(next);setModified(true);
   }
   async function preparePreset(card:WeddingArtworkPresetOption, format:FoldedOrientation){
     const a={assetId:card.id,url:card.url,orientation:format};
-    setAsset(a);setOriginal(a);resetControls();setModified(true);
+    formats.current={};setAsset(a);setOriginal(a);resetControls();setModified(true);setTool('Crop');
   }
   function cancelArtwork(){
-    try { sessionStorage.removeItem(`smn-card-draft-${p.id}`); } catch { /* Storage can be unavailable in private browsing. */ }
-    setAsset(null);setOriginal(null);setOrientation(savedFormat);resetControls(savedCrop);
+    try { sessionStorage.removeItem(`smn-card-draft-${p.id}`); } catch {}
+    formats.current={};prepared.current=null;setProofView(null);setAsset(null);setOriginal(null);setOrientation(savedFormat);resetControls(savedCrop);setTool(null);
   }
 
+  const receivedHandoff=useRef(false);
   useEffect(()=>{
     try {
       const key=`smn-${p.profile || "wedding"}-studio-proof`;
@@ -172,23 +204,27 @@ export function CardPanel({
       sessionStorage.removeItem(key);
       if(!/^art_[a-f0-9]{64}$/.test(pending.assetId) || pending.url!=="/api/wedding/artwork?id="+pending.assetId) return;
       const format=pending.orientation==="landscape"?"landscape":"portrait";
-      setAsset(pending);setOriginal(pending);setOrientation(format);resetControls(pending.composition);
+      const sourceId=pending.assetId;
+      const source={assetId:sourceId,url:pending.url};
+      receivedHandoff.current=true;formats.current={};setAsset(source);setOriginal(source);setOrientation(format);resetControls(pending.composition);setModified(true);setTool('Crop');
     } catch {}
   },[p.id,p.profile]);
 
   const restoredDraft = useRef(false);
   useEffect(()=>{
     try {
-      const draft=JSON.parse(sessionStorage.getItem(`smn-card-draft-${p.id}`) || "null");
-      if (draft && typeof draft.source?.assetId === "string" && /^(art_[a-f0-9]{64}|preset-[a-z0-9-]+)$/.test(draft.source.assetId)) {
-        setOriginal(draft.source); setAsset(draft.source); setOrientation(draft.crop.orientation); resetControls(draft.crop); setModified(true);
+      if(receivedHandoff.current)return;
+      const draft=readEditorDraft(sessionStorage.getItem(`smn-card-draft-${p.id}`),coverKey);
+      if (draft) {
+        formats.current=draft.formats;
+        setOriginal(draft.source); setAsset(draft.source); setOrientation(draft.crop.orientation); resetControls(draft.crop); setModified(true);setTool('Crop');
       }
     } catch {} finally { restoredDraft.current=true; }
   },[p.id]);
   useEffect(()=>{
-    if (!restoredDraft.current || !asset || !original) return;
-    try { sessionStorage.setItem(`smn-card-draft-${p.id}`,JSON.stringify({source:original,crop:{orientation,fit,zoom,x,y,lettering:{text:lettering,treatment}}})); } catch {}
-  },[p.id,asset,original,orientation,fit,zoom,x,y,lettering,treatment]);
+    if (!restoredDraft.current || !asset || !original || !modified) return;
+    try { sessionStorage.setItem(`smn-card-draft-${p.id}`,JSON.stringify({version:1,coverKey:editBase.current,source:original,crop,formats:{...formats.current,[orientation]:crop}})); } catch {}
+  },[p.id,asset,original,modified,orientation,fit,zoom,x,y,lettering,treatment]);
 
   const openStudio = async () => {
     if (!(await senderDraft.flush())) return;
@@ -211,6 +247,10 @@ export function CardPanel({
     latest.current = saved.project as Project;
     setAsset(null);
     setOriginal(null);
+    setProofView(null);setModified(false);setTool(null);
+    try {
+      if(original)sessionStorage.setItem(`smn-card-history-${p.id}`,JSON.stringify({version:1,coverKey:JSON.stringify([latest.current.cover.id,latest.current.cover.orientation,latest.current.cover.composition]),source:original,crop,formats:{...formats.current,[orientation]:crop}}));
+    }catch{}
     try { sessionStorage.removeItem(`smn-card-draft-${p.id}`); } catch { /* Storage can be unavailable in private browsing. */ }
     notify("Your card front is saved.");
   };
@@ -235,32 +275,37 @@ export function CardPanel({
   async function commitFront(confirmDefault: boolean) {
     if (!(await senderDraft.flush())) throw new Error("Save your return address before continuing.");
     const current = latest.current;
-    if (!asset || (!modified && asset.assetId === current.cover.id)) {
+    if (asset && editBase.current !== coverKey) throw new Error("The saved front changed. Cancel your edits and open the latest front.");
+    if (!asset || !modified) {
       if (confirmDefault && current.cover.kind === "preset" && !current.measuredProgress?.frontSaved) {
         await saveCover({kind: "preset", id: current.cover.id, url: current.cover.url});
       }
+      if(asset)cancelArtwork();
       return;
     }
-    const source = original || asset;
-    const crop: ArtworkComposition = {
-      orientation, fit, zoom: fit === "cover" ? zoom : 1,
-      x: fit === "cover" ? x : 0, y: fit === "cover" ? y : 0,
-      lettering: {text: lettering, treatment},
-    };
-    const key = JSON.stringify([source.assetId, crop]);
-    if (prepared.current?.key !== key) {
-      const sourceField = source.assetId.startsWith("preset-") ? {presetId: source.assetId} : {assetId: source.assetId};
-      const proof = await postWedding<Asset>("artwork", {action: "compose", ...sourceField, ...crop});
-      prepared.current = {key, proof};
-    }
-    const {proof} = prepared.current;
-    await saveCover({kind: "upload", id: proof.assetId, url: proof.url, orientation});
+    if (!visibleProof) throw new Error("Preview your card before accepting these changes.");
+    await saveCover({kind: "upload", id: visibleProof.assetId, url: visibleProof.url, orientation});
     prepared.current = null;
+  }
+  async function previewCard(){
+    if (!asset || !modified) {setProofView(null);setTool('Preview card');return;}
+    if (editBase.current !== coverKey) throw new Error("This front has changed. Reload before preparing another proof.");
+    const issue=textError;
+    if(issue)throw new Error(issue);
+    const source=original || asset;
+    const key=draftKey;
+    if(prepared.current?.key!==key){
+      const sourceField=weddingArtworkPreset(source.assetId) ? {presetId:source.assetId} : {assetId:source.assetId};
+      const proof=await postWedding<Asset>('artwork',{action:'compose',...sourceField,...crop});
+      prepared.current={key,proof};
+    }
+    setProofView(prepared.current);setShowTrim(false);setTool('Preview card');
   }
 
   const flushFront = useRef<() => Promise<boolean>>(async () => true);
   flushFront.current = async () => {
     if (working.current) return false;
+    if(asset && modified){setError("Use Preview card, then accept your front before leaving the editor.");return false;}
     let saved = false;
     await work(async () => { await commitFront(false); saved = true; });
     return saved;
@@ -275,11 +320,15 @@ export function CardPanel({
   const choices = ordered.map(id=>allFonts.find(f=>f.id===id)!);
   const isBridalFont = shortlist.includes(activeFontId);
   const previewSource = original || asset;
-  const sourceUrl = previewSource ? (previewSource.assetId.startsWith("preset-") ? previewSource.url : scopedStudioImage(`/api/wedding/artwork?id=${previewSource.assetId}&source=1`)) : "";
+  const sourceUrl = previewSource ? (weddingArtworkPreset(previewSource.assetId) ? weddingArtworkPreset(previewSource.assetId,orientation)! : scopedStudioImage(`/api/wedding/artwork?id=${previewSource.assetId}&source=1`)) : "";
+  useEffect(()=>setSourceSize({width:1,height:1}),[sourceUrl]);
   let letteringSvg = "";
-  if (lettering && letteringReady) {
-    try { const canvas=orientation === "portrait" ? {width:1275,height:1650} : {width:1650,height:1275}; letteringSvg=renderLetteringSvg(layoutTreatment(lettering,treatment,canvas),canvas); } catch {}
+  let textError=letteringIssue(lettering);
+  if (lettering && letteringReady && !textError) {
+    try { const canvas=orientation === "portrait" ? {width:1275,height:1650} : {width:1650,height:1275}; letteringSvg=renderLetteringSvg(layoutTreatment(lettering,treatment,canvas),canvas); } catch(e) {textError=errorMessage(e);}
   }
+  const quality=cropGeometry(sourceSize,crop);
+  const fallback=orientation==='landscape' && previewSource && weddingArtworkPreset(previewSource.assetId) && weddingArtworkPreset(previewSource.assetId,'landscape')===weddingArtworkPreset(previewSource.assetId,'portrait');
   const ratio = orientation === "portrait" ? 1275/1650 : 1650/1275;
   const imageRatio = sourceSize.width/sourceSize.height;
   const scale = fit === "cover" ? Math.max(ratio/imageRatio, 1) * zoom : Math.min(ratio/imageRatio, 1);
@@ -313,17 +362,22 @@ export function CardPanel({
 
   return (
     <div className="wed-columns">
-      <section className="wed-panel">
+      <section className="wed-panel wed-cover-editor" style={viewportHeight?{'--wed-editor-height':`${viewportHeight}px`} as CSSProperties:undefined}>
         <h2>Your card preview</h2>
-        <div id="wed-artwork-proof" tabIndex={-1}>
-          <CardFaces orientation={asset ? orientation : savedFormat} front={safePreview(asset?.url || p.cover.url)} note={sampleNote} font={p.handwriting} caption={asset ? "Live preview · final proof prepared when you continue" : "Saved card front"}
-            frontOverlay={asset && previewSource ? <div className="wed-live-front">
-              <img src={sourceUrl} alt="Live preview of your card front" onLoad={e=>setSourceSize({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})} style={{width:`${imageWidth}%`,height:`${imageHeight}%`,left:`${(100-imageWidth)*(1+(fit === "contain" ? 0 : x))/2}%`,top:`${(100-imageHeight)*(1+(fit === "contain" ? 0 : y))/2}%`}} />
+        <div id="wed-artwork-proof" className="wed-editor-preview" tabIndex={-1}>
+          <CardFaces key={tool==='Preview card' ? `proof-${visibleProof?.assetId || p.cover.id}` : 'editing'} orientation={asset ? orientation : savedFormat} show={tool==='Preview card'?undefined:'Front'} trimGuide={tool==='Text' && showTrim} front={safePreview(tool==='Preview card' ? (visibleProof?.url || p.cover.url) : (asset?.url || p.cover.url))} note={sampleNote} font={p.handwriting} caption={tool==='Preview card' && visibleProof ? "Prepared proof · ready to accept" : asset && modified ? "Live preview" : "Saved card front"}
+            frontOverlay={asset && previewSource && !(tool==='Preview card' && (visibleProof || !modified)) ? <CropSurface active={tool==='Crop' && !busy && sourceSize.width>1} crop={crop} source={sourceSize} onChange={applyCrop}>
+              <img key={sourceUrl} draggable={false} src={sourceUrl} alt="Live preview of your card front" onError={()=>setError("This image could not load. Your draft is kept. Retry by choosing another tool, or reload to try again.")} onLoad={e=>setSourceSize({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})} style={{width:`${imageWidth}%`,height:`${imageHeight}%`,left:`${(100-imageWidth)*(1+(fit === "contain" ? 0 : x))/2}%`,top:`${(100-imageHeight)*(1+(fit === "contain" ? 0 : y))/2}%`}} />
               {letteringSvg && <span className="wed-live-lettering" aria-label={lettering} dangerouslySetInnerHTML={{__html:letteringSvg}} />}
-            </div> : undefined} />
-          {asset?.warning && <p className="wed-notice" role="status">{asset.warning}</p>}
-          {!asset && <button type="button" disabled={busy} onClick={()=>{const presetUrl=weddingArtworkPreset(p.cover.id);const current={assetId:p.cover.id,url:presetUrl || p.cover.url,orientation:savedFormat};setAsset(current);setOriginal(current);resetControls(savedCrop);}}>Edit saved front</button>}
+            </CropSurface> : undefined} />
+          {(visibleProof?.warning || asset?.warning) && <p className="wed-notice" role="status">{visibleProof?.warning || asset?.warning}</p>}
         </div>
+        <div className="wed-editor-toolbar" role="group" aria-label="Edit card front">
+          {(['Crop','Format','Text','Preview card'] as const).map(label=><button key={label} type="button" disabled={busy} aria-pressed={tool===label} onClick={()=>{if(label==='Preview card'){void work(previewCard);}else{beginEditing();setTool(label);}}}>{label}</button>)}
+        </div>
+        <button className="wed-change-image" type="button" disabled={busy} aria-expanded={tool==='Change image'} onClick={()=>setTool(tool==='Change image'?(asset?'Crop':null):'Change image')}>Change image</button>
+        <div className="wed-editor-controls">
+        {tool==='Format' && <>
         <fieldset disabled={busy}><legend>Choose the folded card format</legend>
           <div className="wed-format-picker" role="group" aria-label="Card orientation">
             {(Object.keys(cardFormats) as FoldedOrientation[]).map(format=>
@@ -333,6 +387,9 @@ export function CardPanel({
               </button>)}
           </div>
         </fieldset>
+        {fallback && <p className="wed-meta">This design uses its portrait original. Fit keeps the whole design; Crop lets you fill the wider card.</p>}
+        </>}
+        <div hidden={tool!=='Change image'}>
         <div
           className={`wed-dropzone${dragging ? " wed-dropzone-active" : ""}`}
           onDragOver={(e) => {
@@ -368,95 +425,14 @@ export function CardPanel({
           </label>
         </div>
 
-        {asset && (
-          <>
-            <fieldset disabled={busy}>
-              <legend>Fit and lettering</legend>
-              <label>
-                Fit
-                <select
-                  aria-label="Fit"
-                  value={fit}
-                  onChange={(e) => {
-                    setFit(e.target.value === "cover" ? "cover" : "contain");
-                    setModified(true);
-                  }}
-                >
-                  <option value="cover">Fill and crop</option>
-                  <option value="contain">Fit entire image</option>
-                </select>
-              </label>
-              {fit==="cover" && <>
-              <label>
-                Zoom
-                <input
-                  type="range"
-                  min="1"
-                  max="2"
-                  step=".05"
-                  value={zoom}
-                  onChange={(e) => {
-                    setZoom(+e.target.value);
-                    setModified(true);
-                  }}
-                />
-              </label>
-              <div className="wed-mini-grid">
-                {(
-                  [
-                    ["Horizontal position", x, setX],
-                    ["Vertical position", y, setY],
-                  ] as const
-                ).map(([label, v, set]) => (
-                  <label key={label}>
-                    {label}
-                    <input
-                      type="range"
-                      min="-1"
-                      max="1"
-                      step=".05"
-                      value={v}
-                      onChange={(e) => {
-                        set(+e.target.value);
-                        setModified(true);
-                      }}
-                    />
-                  </label>
-                ))}
-              </div>
-              </>}
-              <label>
-                Optional front lettering
-                <input
-                  maxLength={40}
-                  placeholder={p.occasion ? "A Christmas thank-you" : p.profile === "corporate" ? "A note for you" : p.profile === "kids" ? "Thank you for celebrating!" : "Thank you · Claire & Jordan · Oct 12"}
-                  value={lettering}
-                  onChange={(e) => {
-                    setLettering(e.target.value);
-                    setModified(true);
-                  }}
-                />
-              </label>
-            </fieldset>
-          </>
-        )}
-
-        {error && <div role="alert" className="wed-notice">{error} {needsAuth && <button onClick={signIn}>Sign in</button>}</div>}
-        <div className="wed-actions">
-          <button className="wed-primary" disabled={busy} onClick={() => void work(async () => {
-            await commitFront(true);
-            await onContinue?.();
-          })}>
-            {error ? "Retry and continue" : "Use this front and continue"}
-          </button>
-          {asset && <button disabled={busy} onClick={cancelArtwork}>Cancel changes</button>}
         </div>
-        <details><summary>Choose a stationery design</summary>
+        <div hidden={tool!=='Change image'}>
+        <details open><summary>Choose a stationery design</summary>
         <div className="wed-thumbs">
           {galleryPresets.map((card) => (
             <button
               key={card.id}
-              aria-pressed={p.cover?.id === card.id}
+              aria-pressed={(original?.assetId || p.cover.sourcePresetId || p.cover.id) === card.id}
               disabled={busy}
               onClick={() =>
                 void work(() => preparePreset(card,orientation))
@@ -477,6 +453,47 @@ export function CardPanel({
           </div>
         )}
 
+        </div>
+        {asset && tool==='Crop' && <fieldset disabled={busy}>
+          <legend>Crop your image</legend>
+          <div className="wed-crop-options" role="group" aria-label="Image fit">
+            <button type="button" aria-pressed={fit==='contain'} onClick={()=>applyCrop(fitCrop(crop))}>Fit whole photo</button>
+            <button type="button" aria-pressed={fit==='cover'} onClick={()=>applyCrop({...crop,fit:'cover'})}>Fill card</button>
+          </div>
+          <p className="wed-meta">Drag or pinch the front to fill the card. Zoom in to make room to move in either direction.</p>
+          <label>Zoom · {zoom.toFixed(2)}×<input type="range" min="1" max="3" step=".01" value={zoom} onChange={e=>applyCrop({...crop,fit:'cover',zoom:+e.target.value})}/></label>
+          {fit==='cover' && <div className="wed-mini-grid">{([['Horizontal position',x,setX],['Vertical position',y,setY]] as const).map(([label,value,set])=><label key={label}>{label}<input type="range" min="-1" max="1" step=".02" value={value} onChange={e=>{set(+e.target.value);setModified(true);}}/></label>)}</div>}
+          {sourceSize.width>1 && quality.ppi<200 && <p className="wed-notice" role="status">This crop may look soft in print (about {quality.ppi} ppi). Try less zoom or Fit whole photo. Your prepared proof includes the final quality check.</p>}
+        </fieldset>}
+        {asset && tool==='Text' && <fieldset disabled={busy}>
+          <legend>Front lettering</legend>
+          <label>Optional front lettering<textarea rows={3} value={lettering} aria-invalid={!!textError} aria-describedby="wed-lettering-help" placeholder={p.occasion?'A Christmas thank-you':p.profile==='kids'?'Thank you for celebrating!':'A note for you'} onChange={e=>{setLettering(e.target.value);setModified(true);}}/></label>
+          <p className="wed-meta" id="wed-lettering-help">Up to 40 characters on three lines. Your words print exactly as entered.</p>
+          <div className="wed-lettering-styles" role="group" aria-label="Lettering style">
+            {([['classic-serif','Classic serif'],['gentle-arch','Gentle arch'],['playful-stack','Playful stack']] as const).map(([id, label]) =>
+              <button key={id} type="button" aria-pressed={treatment===id}
+                onClick={()=>{setTreatment(id);setModified(true);}}>{label}</button>
+            )}
+          </div>
+          {textError && <p className="wed-notice" role="alert">{textError} Edit your words or choose another style, then prepare a new proof.</p>}
+          {!letteringReady && <button type="button" onClick={()=>void work(async()=>{await loadCoverLettering();setLetteringReady(true);})}>Retry lettering preview</button>}
+          <label className="wed-safe-toggle"><input type="checkbox" checked={showTrim} onChange={e=>setShowTrim(e.target.checked)}/>Show trim guide</label>
+          {showTrim && <p className="wed-meta">Keep lettering inside the line, ¼ inch from trim. The line will not print.</p>}
+        </fieldset>}
+        {tool==='Preview card' && <p className="wed-meta" role="status">{visibleProof?'Check the prepared front, inside and outside back. Accepting below saves this front.':'Your saved front is shown. Compare all three sides before continuing.'}</p>}
+        </div>
+
+        {error && <div role="alert" className="wed-notice">{error} {needsAuth && <button onClick={signIn}>Sign in</button>}</div>}
+        <div className="wed-actions">
+          <button className="wed-primary" disabled={busy} onClick={() => void work(async () => {
+            if(asset && modified && (!visibleProof || tool!=='Preview card')){await previewCard();return;}
+            await commitFront(true);
+            await onContinue?.();
+          })}>
+            {asset && modified && (!visibleProof || tool!=='Preview card') ? 'Prepare proof' : 'Use this front and continue'}
+          </button>
+          {asset && <button disabled={busy} onClick={cancelArtwork}>Cancel changes</button>}
+        </div>
         <details>
           <summary>Create a custom cover with AI</summary>
           <fieldset
@@ -537,7 +554,7 @@ export function CardPanel({
                     consent: true,
                     idempotencyKey: aiIntent,
                   });
-                  setAsset({...a,orientation});setOriginal(a);resetControls(a.composition);
+                  formats.current={};setAsset({...a,orientation});setOriginal(a);resetControls(a.composition);setModified(true);setTool("Crop");
                   void refreshAI();
                   setConsent(false);
                   setModified(false);

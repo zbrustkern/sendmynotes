@@ -11,7 +11,7 @@ import { canonicalWeddingJSON, weddingHash } from './hash';
 import { blankWeddingAddress, isWeddingSampleHousehold, weddingAddressReady, newWeddingHousehold, resolveWeddingNote, weddingApprovalFingerprint, weddingOverflow, weddingRowReady, weddingWordingIssues, WEDDING_DAY, WEDDING_MAX_HOUSEHOLDS, type WeddingActor, type WeddingHousehold, type WeddingProject, type WeddingRecipientEntryMethod } from './domain';
 import { WeddingError, assertWeddingActorInTransaction, assertWeddingMutable, assertWeddingRecent, newWeddingSecret, newWeddingSession, publicWeddingActor, weddingId, weddingInviteRef, weddingProjectRef, weddingSessionRef, type WeddingIdentity, type WeddingInvite, type WeddingMember } from './server';
 import { isLegacyWeddingReceiptInvite } from './legacy-receipt-invites';
-import { ARTWORK_POLICY } from './artwork-policy';
+import { ARTWORK_POLICY, weddingArtworkPreset } from './artwork-policy';
 import { address, boolean, householdPatch, keys, matchVersion, object, projectPatch, text } from './validation';
 
 type Tx = FirebaseFirestore.Transaction;
@@ -162,7 +162,7 @@ export async function weddingState(actor:WeddingActor,options:{limit?:number;cur
     return {project:{...publicProject,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
   });
 }
-async function validateCover(tx:Tx,project:WeddingProject) {
+export async function validateCover(tx:Tx,project:WeddingProject) {
   if(project.cover.kind!=='upload')return;
   const asset=(await tx.get(weddingProjectRef(project.id).collection('artwork').doc(project.cover.id))).data();
   if (!asset || asset.id !== project.cover.id || asset.projectId !== project.id ||
@@ -172,7 +172,9 @@ async function validateCover(tx:Tx,project:WeddingProject) {
   }
   const orientation=asset.orientation ?? asset.composition?.orientation ?? 'portrait';
   if((orientation!=='portrait' && orientation!=='landscape') || (project.cover.orientation && project.cover.orientation!==orientation))throw new WeddingError('invalid_cover','The card format changed. Review the saved front again.',409);
-  project.cover={kind:'upload',orientation,...(asset.composition ? {composition:asset.composition} : {}),id:project.cover.id,url:`/api/wedding/artwork?id=${encodeURIComponent(project.cover.id)}`,hash:asset.sha256,masterKey:asset.storageKey};
+  const sourcePresetId = typeof asset.sourcePresetId === 'string' && weddingArtworkPreset(asset.sourcePresetId)
+    ? asset.sourcePresetId : undefined;
+  project.cover={kind:'upload',orientation,...(sourcePresetId ? {sourcePresetId} : {}),...(asset.composition ? {composition:asset.composition} : {}),id:project.cover.id,url:`/api/wedding/artwork?id=${encodeURIComponent(project.cover.id)}`,hash:asset.sha256,masterKey:asset.storageKey};
 }
 export async function saveWeddingProject(actor:WeddingActor,input:Record<string,unknown>,preview=false) {
   const requestedCover=object(input.patch).cover;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
+import {layoutTreatment,renderLetteringSvg} from '../lib/upload/treatments';
 import {mkdtemp, writeFile, rm, readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -84,6 +85,20 @@ async function main(){
       const adopted=await service.adoptNormalized(sheet,plain,artworkSha(plain),{authorize:async()=>{}});
       assert.equal(adopted.orientation,'landscape');assert.deepEqual(await service.read(sheet,adopted.assetId),plain);
     });
+    await test('worker raster matches the shared SVG for accented lettering, arches and shadows in both formats', async () => {
+      for (const orientation of ['portrait','landscape'] as const) {
+        const canvas = orientation === 'portrait' ? {width:1275,height:1650} : {width:1650,height:1275};
+        const image = await sharp({create:{...canvas,channels:3,background:'#ffffff'}}).png().toBuffer();
+        for (const treatment of ['classic-serif','gentle-arch','playful-stack'] as const) {
+          const text = 'ÉTÉ\nCHEZ\nNOUS';
+          const svg = renderLetteringSvg(layoutTreatment(text,treatment,canvas),canvas);
+          const expected = await sharp(image).composite([{input:Buffer.from(svg)}]).removeAlpha().raw().toBuffer();
+          const result = await processWeddingArtwork(image,'image/png',artworkComposition({orientation,lettering:{text,treatment}}));
+          const actual = await sharp(result.master).removeAlpha().raw().toBuffer();
+          assert.ok(actual.equals(expected),orientation+' '+treatment);
+        }
+      }
+    });
     await test('JSON preset compose creates a private landscape master from the allowlisted original',async()=>{
       const sheet='synthetic-landscape-preset';await seed(sheet);
       const handlers=createWeddingArtworkHandlers(async()=>({projectId:sheet,actorId:'tester',pilot:true,verified:true}),
@@ -96,6 +111,29 @@ async function main(){
       assert.equal((await compose({presetId:'preset-love-roses',assetId:saved.assetId})).status,400);
       assert.equal((await compose({presetId:'unlisted-preset'})).status,404);
       assert.equal((await compose({assetId:saved.assetId,orientation:'diagonal'})).status,400);
+    });
+    await test('four native landscape masters compose from the allowlist, with no provenance on equivalent uploads', async () => {
+      const ids = ['preset-thankyou-laurel','preset-thinking-misty-pines','preset-bday-balloons-arch','preset-thankyou-botanical'];
+      for (const id of ids) {
+        const sheet = 'landscape-' + id;
+        await seed(sheet);
+        const file = weddingArtworkPreset(id,'landscape')!;
+        assert.notEqual(file,weddingArtworkPreset(id));
+        const bytes = await readFile(join(process.cwd(),'public',file));
+        const meta = await sharp(bytes).metadata();
+        assert.deepEqual([meta.width,meta.height],[1650,1275]);
+        assert.ok(!meta.exif && !meta.xmp && !meta.iptc);
+        const crop = {orientation:'landscape',fit:'contain'};
+        const proof = await service.compose(sheet,id,crop);
+        assert.equal(proof.sourcePresetId,id);
+        assert.equal(proof.warning,undefined);
+        const uploaded = await service.intake(sheet,async()=>({bytes,mime:'image/jpeg'}),crop);
+        assert.equal(uploaded.sourcePresetId,undefined);
+        assert.notEqual(proof.assetId, uploaded.assetId);
+        assert.deepEqual(await service.read(sheet,proof.assetId), await service.read(sheet,uploaded.assetId));
+      }
+      assert.equal(weddingArtworkPreset('preset-love-roses','landscape'),weddingArtworkPreset('preset-love-roses'));
+      assert.equal(weddingArtworkPreset('__proto__','landscape'),null);
     });
     await test('normalized panoramic sources remain editable after their short side is resized below 512',async()=>{
       const panorama=await sharp({create:{width:5000,height:700,channels:3,background:'#aaccee'}}).png().toBuffer();

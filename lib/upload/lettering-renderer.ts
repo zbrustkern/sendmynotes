@@ -50,7 +50,7 @@ export function createLetteringRenderer(getTreatmentFont: (id: UploadTreatment) 
     let lines=splitExact(exactText);
     const region=canvas.width > canvas.height
       ? {x:112, y:105, width:canvas.width-224, height:305}
-      : {x:112, y:50, width:1051, height:390};
+      : {x:112, y:105, width:canvas.width-224, height:390};
     if(!lines.length)return {lines:[],color:'#243b35',font:'bundled',align:'center',region,decoration:'none'};
     assertGlyphSupport(exactText,treatmentId);
     const face=getTreatmentFont(treatmentId); const font=`bundled-${treatmentId==='classic-serif'?'dm-serif-display':'fredoka'}`;
@@ -68,10 +68,28 @@ export function createLetteringRenderer(getTreatmentFont: (id: UploadTreatment) 
   }
 
   function renderLetteringSvg(layout:TreatmentLayout,canvas:CanvasSize=UPLOAD_LIMITS):string {
+    // Measure the same paths we emit. Ascenders, arch lift and rotated corners
+    // can escape the nominal font box. Move only the ink, never the full bleed.
+    let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity;
+    function include(path: opentype.Path, line?: LayoutLine, shadow = false) {
+      if (!path.commands.length) return;
+      const box = path.getBoundingBox();
+      const radians = (line?.rotate ?? 0) * Math.PI / 180;
+      const cx = line?.x ?? 0, cy = line ? line.y - line.size / 2 : 0;
+      for (const x of [box.x1, box.x2]) for (const y of [box.y1, box.y2]) {
+        const px = cx + (x - cx) * Math.cos(radians) - (y - cy) * Math.sin(radians);
+        const py = cy + (x - cx) * Math.sin(radians) + (y - cy) * Math.cos(radians);
+        left = Math.min(left, px);
+        right = Math.max(right, px, shadow ? x + 5 : -Infinity);
+        top = Math.min(top, py);
+        bottom = Math.max(bottom, py, shadow ? y + 7 : -Infinity);
+      }
+    }
     const nodes=layout.lines.map((line,i)=>{
       const face=getTreatmentFont(layout.font.includes('serif')?'classic-serif':'playful-stack');
       const width=face.getAdvanceWidth(line.text,line.size,{kerning:true});
-      const textPath=face.getPath(line.text,line.x-width/2,line.y,line.size,{kerning:true}).toPathData(2);
+      const outline = face.getPath(line.text,line.x-width/2,line.y,line.size,{kerning:true});
+      const textPath = outline.toPathData(2);
       const paths=`<path d="${textPath}"/>`;
       const shadow=layout.decoration==='shadow'?`<g transform="translate(5 7)" fill="#f8e4c6">${paths}</g>`:'';
       if(layout.decoration==='arch'&&i===0){
@@ -79,12 +97,19 @@ export function createLetteringRenderer(getTreatmentFont: (id: UploadTreatment) 
         const chars=Array.from(line.text);const scale=line.size/face.unitsPerEm;const glyphs=chars.map(char=>face.charToGlyph(char));
         const kern=chars.map((_,index)=>index?face.getKerningValue(glyphs[index-1],glyphs[index])*scale:0);
         const adv=glyphs.map((glyph,index)=>(glyph.advanceWidth||0)*scale+kern[index]);const total=adv.reduce((a,b)=>a+b,0);let x=line.x-total/2;
-        const arch=chars.map((_,index)=>{x+=kern[index];const glyph=glyphs[index];const gx=x+(glyph.advanceWidth||0)*scale/2;const t=(gx-line.x)/(total/2||1);const y=line.y-85*Math.max(0,1-t*t);const path=glyph.getPath(x,y,line.size).toPathData(2);x+=(glyph.advanceWidth||0)*scale;return `<path d="${path}"/>`;}).join('');
+        const arch=chars.map((_,index)=>{x+=kern[index];const glyph=glyphs[index];const gx=x+(glyph.advanceWidth||0)*scale/2;const t=(gx-line.x)/(total/2||1);const y=line.y-85*Math.max(0,1-t*t);const outline=glyph.getPath(x,y,line.size);include(outline);const path=outline.toPathData(2);x+=(glyph.advanceWidth||0)*scale;return `<path d="${path}"/>`;}).join('');
         return `<g fill="${layout.color}">${arch}</g>`;
       }
+      include(outline, line, layout.decoration === 'shadow');
       return `${shadow}<g fill="${layout.color}"${line.rotate?` transform="rotate(${line.rotate} ${line.x} ${line.y-line.size/2})"`:''}>${paths}</g>`;
     }).join('');
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}" viewBox="0 0 ${canvas.width} ${canvas.height}">${nodes}</svg>`;
+    const inset = 76; // quarter inch at 300 dpi plus one pixel for rounding
+    const dy = Math.max(0, Math.ceil(inset - top));
+    if (left < inset || right > canvas.width - inset || bottom + dy > canvas.height - inset) {
+      throw new UploadError('text_does_not_fit','These words are too close to the edge. Shorten the words or add line breaks.');
+    }
+    const ink = dy ? `<g transform="translate(0 ${dy})">${nodes}</g>` : nodes;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}" viewBox="0 0 ${canvas.width} ${canvas.height}">${ink}</svg>`;
   }
   return {layoutTreatment, renderLetteringSvg, assertGlyphSupport};
 }
