@@ -659,12 +659,8 @@ function InnerPaymentForm({
     }
   };
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "instant" });
-    }
-  }, []);
-
+  // The parent flow positions each step. A late Stripe mount must not
+  // scroll an embedded checkout back to the occasion introduction.
   const isMultiSend = Boolean(multiSendRecipients && multiSendRecipients.length > 1);
   const selectedMultiRecipient = multiSendRecipients?.find((person) => person.id === multiSendSelectedRecipientId) || multiSendRecipients?.[0];
   const combinedPreviewMessage = useMemo(() => {

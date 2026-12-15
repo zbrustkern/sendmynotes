@@ -151,12 +151,16 @@ export default function WeddingListImport({
 
   useEffect(() => {
     if (!focusPaste) return;
-    setPasteOpen(true);
-    requestAnimationFrame(() => {
-      pasteRef.current?.focus();
-      onPasteFocused?.();
-    });
-  }, [focusPaste, onPasteFocused]);
+    if (!pasteOpen) {
+      setPasteOpen(true);
+      return;
+    }
+    const field = pasteRef.current;
+    if (!field || busy) return;
+    field.focus({ preventScroll: true });
+    field.scrollIntoView({ block: "center" });
+    onPasteFocused?.();
+  }, [focusPaste, pasteOpen, busy, onPasteFocused]);
 
   const aiKey = (scope: string) => {
     const existing = aiKeys.current.get(scope);

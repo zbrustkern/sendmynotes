@@ -203,6 +203,7 @@ export function PeoplePanel(
     });
     setImporting(false);
     setFocusPaste(false);
+    setShowSaved(true);
     notify("Your recipient list has been saved.");
   }
 
@@ -225,6 +226,12 @@ export function PeoplePanel(
   );
 
   const editor = useRef<HTMLElement>(null);
+  const [showSaved, setShowSaved] = useState(false);
+  useEffect(() => {
+    if (!showSaved) return;
+    editor.current?.scrollIntoView({ block: "center" });
+    setShowSaved(false);
+  }, [showSaved]);
   useEffect(() => {
     if (adding || source?.id) editor.current?.scrollIntoView({ block: "start" });
   }, [adding, newId, source?.id]);
@@ -414,16 +421,17 @@ export function PeoplePanel(
               onDone={() => {
                 setAdding(false);
                 onEdit(null);
+                setShowSaved(true);
                 notify("Recipient saved.");
               }}
             />
           ) : (
             <>
-              {state.households.length > 0 && <button type="button" onClick={newRow}>Add another recipient</button>}
-              <h2>Review an envelope</h2>
+              <h2>{state.households.length ? pluralize(state.households.length, "envelope") + " saved" : "Review an envelope"}</h2>
               <p>
                 Choose a recipient to check the mailing address, greeting and personal details.
               </p>
+              {state.households.length > 0 && <button type="button" onClick={newRow}>Add another recipient</button>}
             </>
           )}
           {source && !locked(source) && (
