@@ -43,6 +43,15 @@ import {
 
 export const handFont = weddingFontCssFamily;
 
+const activityLabels = {
+  upload: "Uploading and checking your image…",
+  proof: "Preparing your proof…",
+  save: "Saving your card…",
+  generate: "Creating your artwork…",
+  load: "Loading your design…",
+} as const;
+type Activity = keyof typeof activityLabels;
+
 type Asset = { assetId: string; url: string; orientation?: FoldedOrientation; composition?:ArtworkComposition; warning?:string; sourcePresetId?:string };
 type Meta = {
   provider?: string;
@@ -85,10 +94,11 @@ export function CardPanel({
     [dragging, setDragging] = useState(false);
   const [prompt, setPrompt] = useState(""),
     [consent, setConsent] = useState(false),
-    [busy, setBusy] = useState(false),
+    [activity, setActivity] = useState<Activity | null>(null),
     [error, setError] = useState(""),
     [needsAuth, setNeedsAuth] = useState(false),
     [meta, setMeta] = useState<Meta>({});
+  const busy = activity !== null;
   const [modified, setModified] = useState(false);
   const [viewportHeight,setViewportHeight]=useState<number|null>(null);
   useEffect(()=>{const viewport=window.visualViewport;const update=()=>setViewportHeight(viewport?.height || window.innerHeight);update();viewport?.addEventListener('resize',update);window.addEventListener('resize',update);return ()=>{viewport?.removeEventListener('resize',update);window.removeEventListener('resize',update);};},[]);
@@ -103,8 +113,23 @@ export function CardPanel({
   const draftKey=JSON.stringify([(original || asset)?.assetId,crop]);
   const visibleProof=proofView?.key===draftKey ? proofView.proof : null;
   const needsProof = asset && modified && (!visibleProof || tool !== "Preview card");
-  const primaryAction = needsProof ? "Prepare proof" : "Use this front and continue";
+  const people = p.profile === "corporate" ? "recipients" : "guests";
+  const nextStep = (state.households.length ? "view " : "add ") + people;
+  const primaryAction = needsProof ? "Review card proof" : "Save card and " + nextStep;
+  const editor = useRef<HTMLElement>(null);
+  const preview = useRef<HTMLDivElement>(null);
+  const problem = useRef<HTMLDivElement>(null);
   const working = useRef(false);
+  // A phone sender can prepare a proof from below the return address.
+  // Bring the new proof into view before asking them to accept it.
+  useEffect(() => {
+    if (tool !== "Preview card" || !visibleProof) return;
+    editor.current?.scrollIntoView({block:"start"});
+    preview.current?.focus({preventScroll:true});
+  }, [tool, visibleProof]);
+  useEffect(() => {
+    if (error) problem.current?.scrollIntoView({block:"center"});
+  }, [error]);
   const prepared = useRef<{key: string; proof: Asset} | null>(null);
   const [letteringReady, setLetteringReady] = useState(false);
   useEffect(()=>{ void loadCoverLettering().then(()=>setLetteringReady(true)).catch(()=>setError("Lettering preview is unavailable. Your final front can still be prepared.")); },[]);
@@ -124,10 +149,10 @@ export function CardPanel({
     setAiIntent(crypto.randomUUID());
   }, [asset?.assetId]);
 
-  async function work(fn: () => Promise<void>) {
+  async function work(fn: () => Promise<void>, action: Activity = "save") {
     if (working.current) return;
     working.current = true;
-    setBusy(true);
+    setActivity(action);
     setError("");
     setNeedsAuth(false);
     try {
@@ -140,7 +165,7 @@ export function CardPanel({
       );
     } finally {
       working.current = false;
-      setBusy(false);
+      setActivity(null);
     }
   }
 
@@ -159,7 +184,7 @@ export function CardPanel({
     }
     const a = await intake(file,orientation);
     formats.current={};setOriginal(a);setAsset(a);resetControls();setModified(true);setTool("Crop");
-  });
+  }, "upload");
   function savedSource():Asset {
     const trustedId=p.cover.sourcePresetId;
     const id=trustedId && weddingArtworkPreset(trustedId) ? trustedId : p.cover.id;
@@ -364,26 +389,30 @@ export function CardPanel({
 
   return (
     <div className="wed-columns">
-      <section className="wed-panel wed-cover-editor" style={viewportHeight?{'--wed-editor-height':`${viewportHeight}px`} as CSSProperties:undefined}>
+      <section ref={editor} className="wed-panel wed-cover-editor" style={viewportHeight?{'--wed-editor-height':`${viewportHeight}px`} as CSSProperties:undefined}>
         <h2>Your card preview</h2>
-        <div id="wed-artwork-proof" className="wed-editor-preview" tabIndex={-1}>
-          <CardFaces key={tool==='Preview card' ? `proof-${visibleProof?.assetId || p.cover.id}` : 'editing'} orientation={asset ? orientation : savedFormat} show={tool==='Preview card'?undefined:'Front'} trimGuide={tool==='Text' && showTrim} front={safePreview(tool==='Preview card' ? (visibleProof?.url || p.cover.url) : (asset?.url || p.cover.url))} note={sampleNote} font={p.handwriting} caption={tool==='Preview card' && visibleProof ? "Prepared proof · ready to accept" : asset && modified ? "Live preview" : "Saved card front"}
+        <div ref={preview} id="wed-artwork-proof" className="wed-editor-preview" tabIndex={-1}>
+          <CardFaces key={tool==='Preview card' ? `proof-${visibleProof?.assetId || p.cover.id}` : 'editing'} orientation={asset ? orientation : savedFormat} show={tool==='Preview card'?undefined:'Front'} trimGuide={tool==='Text' && showTrim} front={safePreview(tool==='Preview card' ? (visibleProof?.url || p.cover.url) : (asset?.url || p.cover.url))} note={sampleNote} font={p.handwriting} caption={tool==='Preview card' && visibleProof ? "Card proof · review before saving" : asset && modified ? "Live preview" : "Saved card front"}
             frontOverlay={asset && previewSource && !(tool==='Preview card' && (visibleProof || !modified)) ? <CropSurface active={tool==='Crop' && !busy && sourceSize.width>1} crop={crop} source={sourceSize} onChange={applyCrop}>
               <img key={sourceUrl} draggable={false} src={sourceUrl} alt="Live preview of your card front" onError={()=>setError("This image could not load. Your draft is kept. Retry by choosing another tool, or reload to try again.")} onLoad={e=>setSourceSize({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})} style={{width:`${imageWidth}%`,height:`${imageHeight}%`,left:`${(100-imageWidth)*(1+(fit === "contain" ? 0 : x))/2}%`,top:`${(100-imageHeight)*(1+(fit === "contain" ? 0 : y))/2}%`}} />
               {letteringSvg && <span className="wed-live-lettering" aria-label={lettering} dangerouslySetInnerHTML={{__html:letteringSvg}} />}
             </CropSurface> : undefined} />
+          <div role="status" aria-atomic="true" className="wed-editor-status">
+            {activity && <span>{activityLabels[activity]}</span>}
+          </div>
           {(visibleProof?.warning || asset?.warning) && <p className="wed-notice" role="status">{visibleProof?.warning || asset?.warning}</p>}
         </div>
         <div className="wed-editor-toolbar" role="group" aria-label="Edit card front">
-          {(['Crop','Format','Text','Preview card'] as const).map(label=><button key={label} type="button" disabled={busy} aria-pressed={tool===label} onClick={()=>{if(label==='Preview card'){void work(previewCard);}else{beginEditing();setTool(label);}}}>{label}</button>)}
+          {(['Crop','Format','Text','Preview card'] as const).map(label=><button key={label} type="button" disabled={busy} aria-pressed={tool===label} onClick={()=>{if(label==='Preview card'){void work(previewCard,"proof");}else{beginEditing();setTool(label);}}}>{label}</button>)}
         </div>
         <button className="wed-change-image" type="button" disabled={busy} aria-expanded={tool==='Change image'} onClick={()=>setTool(tool==='Change image'?(asset?'Crop':null):'Change image')}>Change image</button>
+        {error && <div ref={problem} role="alert" className="wed-notice">{error} {needsAuth && <button onClick={signIn}>Sign in</button>}</div>}
         <div className="wed-editor-controls">
         {tool==='Format' && <>
         <fieldset disabled={busy}><legend>Choose the folded card format</legend>
           <div className="wed-format-picker" role="group" aria-label="Card orientation">
             {(Object.keys(cardFormats) as FoldedOrientation[]).map(format=>
-              <button type="button" key={format} aria-pressed={orientation===format} onClick={()=>void work(()=>changeFormat(format))}>
+              <button type="button" key={format} aria-pressed={orientation===format} onClick={()=>void work(()=>changeFormat(format),"load")}>
                 <span aria-hidden="true" className={"wed-format-icon "+format}/>
                 <strong>{cardFormats[format].title}</strong><small>{cardFormats[format].size}<br/>{cardFormats[format].fold}</small>
               </button>)}
@@ -413,7 +442,7 @@ export function CardPanel({
             up to 15 MB.
           </p>
           <label className="wed-file-picker">
-            Choose image
+            {activity === "upload" ? "Uploading image…" : "Choose image"}
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp"
@@ -437,7 +466,7 @@ export function CardPanel({
               aria-pressed={(original?.assetId || p.cover.sourcePresetId || p.cover.id) === card.id}
               disabled={busy}
               onClick={() =>
-                void work(() => preparePreset(card,orientation))
+                void work(() => preparePreset(card,orientation),"load")
               }
             >
               <img src={card.url} loading="lazy" decoding="async" alt="" />
@@ -449,7 +478,7 @@ export function CardPanel({
         </details>
         {studio.state === "active" && (
           <div className="wed-actions">
-            <button disabled={busy} onClick={() => void work(openStudio)}>
+            <button disabled={busy} onClick={() => void work(openStudio,"load")}>
               Open my account Upload Studio
             </button>
           </div>
@@ -478,22 +507,28 @@ export function CardPanel({
             )}
           </div>
           {textError && <p className="wed-notice" role="alert">{textError} Edit your words or choose another style, then prepare a new proof.</p>}
-          {!letteringReady && <button type="button" onClick={()=>void work(async()=>{await loadCoverLettering();setLetteringReady(true);})}>Retry lettering preview</button>}
+          {!letteringReady && <button type="button" onClick={()=>void work(async()=>{await loadCoverLettering();setLetteringReady(true);},"load")}>Retry lettering preview</button>}
           <label className="wed-safe-toggle"><input type="checkbox" checked={showTrim} onChange={e=>setShowTrim(e.target.checked)}/>Show trim guide</label>
           {showTrim && <p className="wed-meta">Keep lettering inside the line, ¼ inch from trim. The line will not print.</p>}
         </fieldset>}
-        {tool==='Preview card' && <p className="wed-meta" role="status">{visibleProof?'Check the prepared front, inside and outside back. Accepting below saves this front.':'Your saved front is shown. Compare all three sides before continuing.'}</p>}
+        {tool==='Preview card' && <p className="wed-meta" role="status">{visibleProof?'Check the front, inside and back. You can still edit your card.':'Your saved front is shown. Compare all three sides before continuing.'}</p>}
         </div>
 
-        {error && <div role="alert" className="wed-notice">{error} {needsAuth && <button onClick={signIn}>Sign in</button>}</div>}
         <div className="wed-actions">
-          <button className="wed-primary" disabled={busy} onClick={() => void work(async () => {
-            if(needsProof){await previewCard();return;}
-            await commitFront(true);
-            await onContinue?.();
-          })}>
-            {primaryAction}
-          </button>
+          <div className="wed-front-next">
+            <span className="wed-front-hint">
+              {activity === "upload" || activity === "generate" ? "Next, review your card proof" :
+                needsProof || activity === "proof" ? "Then save your card and " + nextStep :
+                visibleProof ? "Happy with your proof?" : "Up next · Your people"}
+            </span>
+            <button type="button" className="wed-primary" disabled={busy} onClick={() => void work(async () => {
+              if (needsProof) { await previewCard(); return; }
+              await commitFront(true);
+              await onContinue?.();
+            }, needsProof ? "proof" : "save")}>
+              {activity ? activityLabels[activity] : primaryAction}
+            </button>
+          </div>
           {asset && <button disabled={busy} onClick={cancelArtwork}>Cancel changes</button>}
         </div>
         <details>
@@ -560,7 +595,7 @@ export function CardPanel({
                   void refreshAI();
                   setConsent(false);
                   setAiIntent(crypto.randomUUID());
-                })
+                }, "generate")
               }
             >
               Generate artwork
@@ -581,7 +616,6 @@ export function CardPanel({
             </p>
           )}
         </details>
-        {busy && <p role="status">Preparing your card…</p>}
       </section>
 
       <section className="wed-note">

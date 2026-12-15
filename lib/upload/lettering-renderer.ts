@@ -4,6 +4,24 @@ import { UploadError, UploadTreatment, UPLOAD_LIMITS } from './contracts';
 export type LayoutLine = { text: string; x: number; y: number; size: number; rotate?: number };
 export type TreatmentLayout = { lines: LayoutLine[]; color: string; font: string; align: 'center'; region: {x:number;y:number;width:number;height:number}; decoration: 'none'|'shadow'|'arch' };
 
+// OpenType rounds by appending an exponent to the fractional part. For a
+// coordinate just above an integer that part can already contain an exponent,
+// producing NaN and truncating the glyph. These paths are fresh per render.
+function pathData(path: opentype.Path): string {
+  for (const command of path.commands) {
+    for (const [key, value] of Object.entries(command)) {
+      if (typeof value === 'number' && Math.abs(value - Math.round(value)) < 0.00001) {
+        Object.assign(command, { [key]: Math.round(value) });
+      }
+    }
+  }
+  const data = path.toPathData(2);
+  if (/NaN|Infinity/.test(data)) {
+    throw new UploadError('invalid_lettering', 'These words could not be drawn. Try another lettering style.');
+  }
+  return data;
+}
+
 export function createLetteringRenderer(getTreatmentFont: (id: UploadTreatment) => opentype.Font) {
   function splitExact(text:string):string[] {
     if(typeof text!=='string')throw new UploadError('invalid_text','Enter the words you want on the front.');
@@ -89,7 +107,7 @@ export function createLetteringRenderer(getTreatmentFont: (id: UploadTreatment) 
       const face=getTreatmentFont(layout.font.includes('serif')?'classic-serif':'playful-stack');
       const width=face.getAdvanceWidth(line.text,line.size,{kerning:true});
       const outline = face.getPath(line.text,line.x-width/2,line.y,line.size,{kerning:true});
-      const textPath = outline.toPathData(2);
+      const textPath = pathData(outline);
       const paths=`<path d="${textPath}"/>`;
       const shadow=layout.decoration==='shadow'?`<g transform="translate(5 7)" fill="#f8e4c6">${paths}</g>`:'';
       if(layout.decoration==='arch'&&i===0){
@@ -97,7 +115,7 @@ export function createLetteringRenderer(getTreatmentFont: (id: UploadTreatment) 
         const chars=Array.from(line.text);const scale=line.size/face.unitsPerEm;const glyphs=chars.map(char=>face.charToGlyph(char));
         const kern=chars.map((_,index)=>index?face.getKerningValue(glyphs[index-1],glyphs[index])*scale:0);
         const adv=glyphs.map((glyph,index)=>(glyph.advanceWidth||0)*scale+kern[index]);const total=adv.reduce((a,b)=>a+b,0);let x=line.x-total/2;
-        const arch=chars.map((_,index)=>{x+=kern[index];const glyph=glyphs[index];const gx=x+(glyph.advanceWidth||0)*scale/2;const t=(gx-line.x)/(total/2||1);const y=line.y-85*Math.max(0,1-t*t);const outline=glyph.getPath(x,y,line.size);include(outline);const path=outline.toPathData(2);x+=(glyph.advanceWidth||0)*scale;return `<path d="${path}"/>`;}).join('');
+        const arch=chars.map((_,index)=>{x+=kern[index];const glyph=glyphs[index];const gx=x+(glyph.advanceWidth||0)*scale/2;const t=(gx-line.x)/(total/2||1);const y=line.y-85*Math.max(0,1-t*t);const outline=glyph.getPath(x,y,line.size);include(outline);const path=pathData(outline);x+=(glyph.advanceWidth||0)*scale;return `<path d="${path}"/>`;}).join('');
         return `<g fill="${layout.color}">${arch}</g>`;
       }
       include(outline, line, layout.decoration === 'shadow');

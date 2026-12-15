@@ -85,6 +85,24 @@ async function main(){
       const adopted=await service.adoptNormalized(sheet,plain,artworkSha(plain),{authorize:async()=>{}});
       assert.equal(adopted.orientation,'landscape');assert.deepEqual(await service.read(sheet,adopted.assetId),plain);
     });
+    await test('cover lettering never truncates glyphs at nearly integral path coordinates',async()=>{
+      for (const canvas of [{width:1650,height:1275},{width:1275,height:1650}]) {
+        for (const treatment of ['gentle-arch','classic-serif','playful-stack'] as const) {
+          for (const text of ['Many thanks!', 'Merry Christmas', 'Thanks for coming!', 'Thank you so much']) {
+            const svg=renderLetteringSvg(layoutTreatment(text,treatment,canvas),canvas);
+            assert.doesNotMatch(svg,/NaN|Infinity/,treatment+' '+text);
+          }
+        }
+      }
+      // Check the first n in the worker output too. A broken path only paints a sliver.
+      const canvas={width:1650,height:1275};
+      const image=await sharp({create:{...canvas,channels:3,background:'#ffffff'}}).png().toBuffer();
+      const result=await processWeddingArtwork(image,'image/png',artworkComposition({
+        orientation:'landscape',lettering:{text:'Many thanks!',treatment:'gentle-arch'},
+      }));
+      const ink=await sharp(result.master).extract({left:605,top:167,width:40,height:30}).greyscale().raw().toBuffer();
+      assert.ok(ink.some(pixel=>pixel<180),'first n has ink beyond the left stem');
+    });
     await test('worker raster matches the shared SVG for accented lettering, arches and shadows in both formats', async () => {
       for (const orientation of ['portrait','landscape'] as const) {
         const canvas = orientation === 'portrait' ? {width:1275,height:1650} : {width:1650,height:1275};

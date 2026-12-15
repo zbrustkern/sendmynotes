@@ -326,18 +326,17 @@ export default function WeddingListImport({
       </p>
       <div className="wed-actions">
         <a className="wed-button" href="/templates/recipient-list-template.csv" download>
-          Download a fictional CSV template
+          Download CSV template
         </a>
       </div>
       <p className="wed-meta">
-        Replace every example with your recipients. Keep each Row ID unique and
-        unchanged when importing the same person again, and format postal codes
-        as text to keep leading zeroes.
+        Replace the example rows with your {studio.recipient}s. Give each row a unique Row ID
+        and keep it the same if you import that person again. Format postal codes
+        as text to keep leading zeros.
       </p>
       <p className="wed-meta">
-        Leave Finished message blank to use your shared note. For a finished
-        message, include the greeting and closing exactly as you want them;
-        nothing will be added. You will review each personal message before sending.
+        Leave “Finished Message” blank to use your shared note. If you enter a message,
+        include the greeting and closing. You’ll review each note before sending.
       </p>
       <fieldset disabled={busy}>
         <label>
