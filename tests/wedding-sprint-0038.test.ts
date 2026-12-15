@@ -153,6 +153,8 @@ async function main() {
 
     for (const profile of ['wedding', 'corporate', 'kids'] as const) {
       const presets = studioArtworkPresets(profile);
+      const holidayDesigns = presets.filter(item => item.id.startsWith('preset-holiday-'));
+      assert.equal(holidayDesigns.length, profile === 'corporate' ? 7 : 0);
       assert.ok(presets.length >= 3, `${profile} gallery should offer presets`);
       const created = await createWeddingProject(`preset_test_${profile}_${randomUUID()}`, false, { profile });
       const cookie = `${studioCookieName(profile)}=${created.token}`;

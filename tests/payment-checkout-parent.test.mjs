@@ -78,6 +78,7 @@ const childMocks = `
   export const HANDWRITING_STYLES = [{ id: "hwDavid", label: "David", fontClass: "font-David" }];
   export const isInternationalCountry = (country) => Boolean(country && country !== "US" && country !== "USA");
   export const Step3EnvelopeAddressing = ({ onContinue, onBack }) => React.createElement("section", { "data-testid": "entry-address" }, React.createElement("button", { onClick: onContinue }, "Continue address"), React.createElement("button", { onClick: onBack }, "Back"));
+  export const PersonalCheckoutTestNotice = () => null;
   export const Step4ReviewAndPayment = (props) => window.__renderParentPayment(props);
   export const Step5Confirmation = () => React.createElement("div", null, "Confirmation");
   export const CustomAiCommissionDrawer = () => null;

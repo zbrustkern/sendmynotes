@@ -38,6 +38,12 @@ async function main(){
       {input:await sharp({create:{width:600,height:400,channels:3,background:'#00ff00'}}).png().toBuffer(),left:0,top:400},
       {input:await sharp({create:{width:600,height:400,channels:3,background:'#ffff00'}}).png().toBuffer(),left:600,top:400},
     ]).png().withMetadata({orientation:1,exif:{IFD0:{Artist:'Fictional fixture'}}}).toBuffer();
+    await test('empty front lettering leaves a solid uploaded drawing unchanged', async () => {
+      const drawing = await sharp({create:{width:1275,height:1650,channels:3,background:'#fefefe'}}).jpeg().toBuffer();
+      const {master} = await processWeddingArtwork(drawing,'image/jpeg',artworkComposition({fit:'contain',lettering:''}));
+      const {channels} = await sharp(master).stats();
+      for (const channel of channels) assert.equal(channel.min, channel.max);
+    });
     const base=await processWeddingArtwork(chart,'image/png',artworkComposition({}));
     const service=createWeddingArtworkService({db,objects:store,assertRuntime:()=>{},now:()=>now});
     const fast=createWeddingArtworkService({db,objects:store,assertRuntime:()=>{},now:()=>now,process:async()=>base});

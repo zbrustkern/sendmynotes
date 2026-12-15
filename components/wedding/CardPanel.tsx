@@ -462,7 +462,7 @@ export function CardPanel({
                 void work(() => preparePreset(card,orientation))
               }
             >
-              <img src={card.url} alt="" />
+              <img src={card.url} loading="lazy" decoding="async" alt="" />
               {card.title}
             </button>
           ))}

@@ -17,6 +17,7 @@ export function middleware(request: NextRequest) {
     const removed = removePrivateCardFields(target.searchParams);
     if (shortcut || removed) {
       if (shortcut) target.pathname = shortcut;
+      if (pathname.toLowerCase() === "/occasions/christmas") target.searchParams.set("occasion", "christmas");
       const redirect = NextResponse.redirect(target, 307);
       return privateResponse(redirect);
     }
@@ -27,4 +28,4 @@ export function middleware(request: NextRequest) {
   return capability ? privateResponse(response) : response;
 }
 
-export const config = { matcher: ["/", "/:shortcut", "/preview/:path*", "/send/:path*", "/thank-you/:path*", "/comp-payment/:path*", "/order/:path*", "/orders/:path*"] };
+export const config = { matcher: ["/", "/:shortcut", "/occasions/christmas", "/preview/:path*", "/send/:path*", "/thank-you/:path*", "/comp-payment/:path*", "/order/:path*", "/orders/:path*"] };

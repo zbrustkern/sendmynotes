@@ -81,7 +81,7 @@ await build({
   format: "iife",
   outfile: path.join(tempDir, "bundle.js"),
   jsx: "automatic",
-  define: { "process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY": '"pk_test_browser_harness"' },
+  define: { "process.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY": '"false"', "process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY": '"pk_test_browser_harness"' },
   plugins: [{
     name: "isolated-browser-dependencies",
     setup(pluginBuild) {

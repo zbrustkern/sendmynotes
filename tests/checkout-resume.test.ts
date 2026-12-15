@@ -8,7 +8,7 @@ async function run() {
   for (const key of Object.keys(process.env)) {
     if (/FIREBASE|GOOGLE|GCLOUD|K_SERVICE|STRIPE|HANDWRYTTEN|RESEND/.test(key)) delete process.env[key];
   }
-  Object.assign(process.env, { NODE_ENV: "test", ALLOW_LOCAL_MOCK_PAYMENTS: "true",
+  Object.assign(process.env, { NODE_ENV: "test", STAGING_REVIEW_ONLY: "false", ALLOW_LOCAL_MOCK_PAYMENTS: "true",
     SMN_TEST_DATA_DIR: mkdtempSync(join(tmpdir(), "smn-checkout-resume-")) });
   const { NextRequest } = await import("next/server");
   const { POST } = await import("../app/api/checkout/create-intent/route");
@@ -25,8 +25,10 @@ async function run() {
     }));
     return { status: response.status, proof: response.cookies.get("smn_card_checkout")?.value, data: await response.json() };
   }
-  const [first, simultaneous] = await Promise.all([post(), post()]);
+  const [first, simultaneous] = await Promise.all([post({ paymentMode: "live", stagingReviewOnly: true }), post()]);
   assert.equal(first.status, 200);
+  assert.equal(first.data.paymentMode, "local_mock");
+  assert.equal(first.data.stagingReviewOnly, false);
   assert.equal(simultaneous.status, 200);
   assert.equal(first.data.orderId, simultaneous.data.orderId);
   assert.equal(first.data.viewToken, simultaneous.data.viewToken);
@@ -38,6 +40,8 @@ async function run() {
   assert.ok(first.proof);
   assert.equal(resumed.proof, first.proof, "exact bound draft can recover a lost checkout proof cookie");
   assert.equal(resumed.data.clientSecret, first.data.clientSecret);
+  assert.equal(resumed.data.paymentMode, "local_mock");
+  assert.equal(resumed.data.stagingReviewOnly, false);
   assert.equal((await getOrderById(id))?.customerEmail, "kept@example.test");
   for (const edit of [{ handwrittenNote: "Different" }, { recipientAddress: { ...address, zip: "78702" } },
     { frontImageUrl: "/presets/different.jpg" }, { fontStyleId: "different" }, { checkoutDraftKey: randomBytes(24).toString("hex") }]) {
@@ -75,6 +79,8 @@ async function run() {
     assert.equal(a.status, 200); assert.equal(b.status, 200);
     assert.equal(a.data.orderId, b.data.orderId); assert.equal(a.data.quoteId, b.data.quoteId);
     assert.equal(a.data.amountInCents, 900 - value); assert.equal(a.data.isFree, value === 900);
+    assert.equal(a.data.paymentMode, value === 900 ? null : "local_mock");
+    assert.equal(a.data.stagingReviewOnly, false);
     assert.equal((await post({discountCode: code})).data.clientSecret, a.data.clientSecret);
     const holds = await getOfferReservationsCollection().where("orderId", "==", a.data.orderId).get();
     assert.equal(holds.size, 1);
@@ -114,6 +120,16 @@ async function run() {
   const details = { errorCategory: "validation_error", errorCode: "incomplete_number", message: "private free text", cardNumber: "0000" };
   assert.deepEqual(sanitizeMetadata("payment_failed", details).sanitized, { errorCategory: "validation_error", errorCode: "incomplete_number" });
   assert.equal(sanitizeMetadata("payment_failed", {errorCode: "4242424242424242"}).sanitized.errorCode, undefined);
+  process.env.STAGING_REVIEW_ONLY = "true";
+  const stagingDraft = { checkoutDraftKey: randomBytes(24).toString("hex") };
+  const staging = await post(stagingDraft);
+  assert.equal(staging.status, 200);
+  assert.equal(staging.data.stagingReviewOnly, true);
+  assert.equal(staging.data.paymentMode, "local_mock");
+  const stagingResume = await post(stagingDraft);
+  assert.equal(stagingResume.data.stagingReviewOnly, true);
+  assert.equal(stagingResume.data.paymentMode, "local_mock");
+  assert.equal(stagingResume.data.orderId, staging.data.orderId);
   console.log("Checkout retries, concurrent starts, ownership, edits, legacy migration, paid orders, offer renewal, and validation codes passed.");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

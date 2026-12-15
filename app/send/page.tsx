@@ -1,3 +1,4 @@
+import { isChristmasOccasion } from "@/lib/card-entry-links";
 import React, { Suspense } from "react";
 import { WeddingEntry } from "@/components/wedding/WeddingLink";
 import { Metadata } from "next";
@@ -68,7 +69,8 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
       : undefined;
   const isAuto = autoParam === "1" || utmSource === "google" || utmSource === "meta";
 
-  if (isAuto) {
+  const occasion = resolvedParams.occasion;
+  if (isAuto || isChristmasOccasion(Array.isArray(occasion) ? occasion[0] : occasion)) {
     return (
       <Suspense
         fallback={

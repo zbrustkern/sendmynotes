@@ -50,7 +50,7 @@ await build({
   format: "iife",
   outfile: path.join(output, "bundle.js"),
   jsx: "automatic",
-  define: { "process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY": '"pk_test_local_fixture_only"' },
+  define: { "process.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY": '"false"', "process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY": '"pk_test_local_fixture_only"' },
   plugins: [{
     name: "step4-fixture-mocks",
     setup(pluginBuild) {

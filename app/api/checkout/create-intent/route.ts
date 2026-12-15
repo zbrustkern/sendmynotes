@@ -153,7 +153,7 @@ export async function POST(req: NextRequest) {
         throw new PaymentModeConfigError("A matching Stripe publishable key is not configured.", 503, "STRIPE_PUBLISHABLE_KEY_MISMATCH");
       }
       const paymentResponse = (order: Order, payment: { clientSecret: string | null; paymentIntentId: string; isMock: boolean }) => {
-        const response = NextResponse.json({ orderId: order.id, operationId: order.operationId || operationId, viewToken: order.viewToken, clientSecret: payment.clientSecret, paymentIntentId: payment.paymentIntentId, publishableKey, isMock: payment.isMock, amountInCents: order.amountInCents, finalAmountInCents: order.finalAmountInCents, quote: order.quote, price: order.checkoutPrice, discountCode: order.appliedOfferId?.startsWith("second_card_") ? undefined : order.discountCode, discountAmountInCents: order.discountAmountInCents || 0, quoteId: order.quoteId, appliedOfferId: order.appliedOfferId, appliedOfferVersion: order.appliedOfferVersion, isFree: false }, { headers: { "Cache-Control": "private, no-store" } });
+        const response = NextResponse.json({ orderId: order.id, operationId: order.operationId || operationId, viewToken: order.viewToken, clientSecret: payment.clientSecret, paymentIntentId: payment.paymentIntentId, publishableKey, paymentMode, stagingReviewOnly: process.env.STAGING_REVIEW_ONLY === "true", isMock: payment.isMock, amountInCents: order.amountInCents, finalAmountInCents: order.finalAmountInCents, quote: order.quote, price: order.checkoutPrice, discountCode: order.appliedOfferId?.startsWith("second_card_") ? undefined : order.discountCode, discountAmountInCents: order.discountAmountInCents || 0, quoteId: order.quoteId, appliedOfferId: order.appliedOfferId, appliedOfferVersion: order.appliedOfferVersion, isFree: false }, { headers: { "Cache-Control": "private, no-store" } });
         if (guestCheckoutCapability && ownerKey === guestOwnerKey) response.cookies.set(`smn_multi_send_${multiSend.checkoutId}`, guestCheckoutCapability, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/api", maxAge: 60 * 60 * 24 * 30 });
         return withOperationId(response, operationId);
       };
@@ -449,7 +449,7 @@ export async function POST(req: NextRequest) {
 
     let originalBindingVerified = false;
     const reply = (data: object) => {
-      const response = withOperationId(NextResponse.json(data, { headers: { "Cache-Control": "private, no-store" } }), seed.operationId);
+      const response = withOperationId(NextResponse.json({ ...data, paymentMode: resolvedMode, stagingReviewOnly: process.env.STAGING_REVIEW_ONLY === "true" }, { headers: { "Cache-Control": "private, no-store" } }), seed.operationId);
       if (originalBindingVerified && resolvedMode && !wantsSecondCard) attachSecondCardCheckoutProof(response, orderId, viewToken);
       return response;
     };

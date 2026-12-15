@@ -47,6 +47,8 @@ async function runPortalRedirectTests() {
     ["/birthday-thank-you", "/thank-you/kids-birthday"],
     ["/send/kids", "/thank-you/kids-birthday"],
     ["/send/kids-birthday", "/thank-you/kids-birthday"],
+    ["/christmas", "/send/group/christmas-thank-you"],
+    ["/occasions/christmas", "/"],
     ["/group", "/send/group"],
     ["/groups", "/send/group"],
     ["/group-cards", "/send/group"],

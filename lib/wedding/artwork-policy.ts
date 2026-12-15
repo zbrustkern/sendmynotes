@@ -85,6 +85,13 @@ export function assertNormalizedWeddingFront(bytes:Buffer):ArtworkOrientation {
   throw new WeddingArtworkError('normalized_front_required','Choose an approved normalized card front.',409);
 }
 export const WEDDING_ARTWORK_PRESETS = Object.freeze({
+  'preset-holiday-tree': '/presets/holiday-tree.jpg',
+  'preset-holiday-nutcracker': '/presets/holiday-nutcracker.jpg',
+  'preset-holiday-hearth': '/presets/holiday-hearth.jpg',
+  'preset-holiday-cardinals': '/presets/holiday-cardinals.jpg',
+  'preset-holiday-wreath': '/presets/holiday-wreath.jpg',
+  'preset-holiday-cottage': '/presets/holiday-cottage.jpg',
+  'preset-holiday-evergreen': '/presets/holiday-evergreen.jpg',
   'preset-thankyou-botanical': '/presets/thank-you-botanical.jpg',
   'preset-thankyou-laurel': '/presets/thank-you-laurel-wreath.jpg',
   'preset-bday-balloons-arch': '/presets/birthday-balloons.jpg',
@@ -101,6 +108,13 @@ export interface WeddingArtworkPresetOption {
   url: string;
 }
 export const WEDDING_ARTWORK_PRESET_TITLES: Readonly<Record<WeddingArtworkPresetId, string>> = Object.freeze({
+  'preset-holiday-tree': 'The Heirloom Tree',
+  'preset-holiday-nutcracker': 'The Holiday Nutcracker',
+  'preset-holiday-hearth': 'Warm Hearth & Cedar',
+  'preset-holiday-cardinals': 'Winter Cardinals',
+  'preset-holiday-wreath': 'Gilded Juniper Wreath',
+  'preset-holiday-cottage': 'Snowy Cottage at Twilight',
+  'preset-holiday-evergreen': 'Vintage Evergreen',
   'preset-wedding-olive-crest': 'Olive & eucalyptus',
   'preset-wedding-champagne-florals': 'Ivory garden florals',
   'preset-wedding-botanical-arch': 'Botanical arch',
@@ -123,6 +137,13 @@ export const STUDIO_ARTWORK_PRESET_IDS: Readonly<Record<'wedding' | 'corporate' 
     'preset-thinking-misty-pines',
     'preset-thankyou-botanical',
     'preset-thankyou-laurel',
+    'preset-holiday-tree',
+    'preset-holiday-nutcracker',
+    'preset-holiday-hearth',
+    'preset-holiday-cardinals',
+    'preset-holiday-wreath',
+    'preset-holiday-cottage',
+    'preset-holiday-evergreen',
     'preset-love-roses',
   ],
   kids: [

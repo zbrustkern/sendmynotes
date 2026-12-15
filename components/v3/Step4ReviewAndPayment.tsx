@@ -29,6 +29,8 @@ import {
 } from "lucide-react";
 import { calculateDeliveryEstimate } from "@/lib/delivery-estimate";
 import { AddressData, isInternationalCountry } from "./Step3EnvelopeAddressing";
+import { personalCheckoutNotice } from "@/lib/personal-checkout-review";
+import type { PaymentMode } from "@/lib/payment-mode";
 import { evaluatePaymentSubmission } from "@/lib/payment-mode";
 import { checkoutEmailRequired, normalizeCheckoutEmail } from "@/lib/checkout-contact-policy";
 import { trackEventV2 as sendEventV2 } from "@/lib/telemetry";
@@ -67,8 +69,31 @@ interface ReviewPriceProps {
   onRefreshOffer?: () => void;
 }
 
+interface ReviewRecipient {
+  id: string;
+  name: string;
+  street1: string;
+  street2?: string;
+  city: string;
+  state: string;
+  zip: string;
+  country?: string;
+  greeting: string;
+}
+
+function PostalAddress({ address }: { address: Omit<AddressData, "fullName"> }) {
+  return <div className="break-words">
+    <div>{address.street1}</div>
+    {address.street2 && <div>{address.street2}</div>}
+    <div>{address.city}{address.state ? `, ${address.state}` : ""}{address.zip ? ` ${address.zip}` : ""}</div>
+    <div>{address.country || "US"}</div>
+  </div>;
+}
+
 interface Step4ReviewAndPaymentProps extends ReviewPriceProps {
-  multiSendRecipients?: Array<{ id: string; name: string; city: string; state: string; greeting: string }>;
+  stagingReviewOnly?: boolean;
+  paymentMode?: PaymentMode | null;
+  multiSendRecipients?: ReviewRecipient[];
   multiSendSelectedRecipientId?: string | null;
   onEditMultiGreeting?: (id: string) => void;
   onPreviewMultiRecipient?: (id: string) => void;
@@ -105,7 +130,8 @@ interface Step4ReviewAndPaymentProps extends ReviewPriceProps {
 }
 
 interface InnerPaymentProps extends ReviewPriceProps {
-  multiSendRecipients?: Array<{ id: string; name: string; city: string; state: string; greeting: string }>;
+  isTestCheckout: boolean;
+  multiSendRecipients?: ReviewRecipient[];
   multiSendSelectedRecipientId?: string | null;
   onEditMultiGreeting?: (id: string) => void;
   onPreviewMultiRecipient?: (id: string) => void;
@@ -137,6 +163,7 @@ interface InnerPaymentProps extends ReviewPriceProps {
 }
 
 function InnerPaymentForm({
+  isTestCheckout,
   multiSendRecipients,
   multiSendSelectedRecipientId,
   onEditMultiGreeting,
@@ -652,16 +679,24 @@ function InnerPaymentForm({
     }
     return resolveStep2PreviewMessage(salutation, bodyNote, signOff);
   }, [isMultiSend, selectedMultiRecipient, salutation, bodyNote, signOff, fontStyleId]);
-  const recipientDisplayName = isMultiSend && multiSendRecipients ? `${multiSendRecipients.length} recipients` : recipient.fullName?.trim() || "Recipient";
+  // The preview identity and postal details must come from the same row. Billing
+  // and checkout contact defaults continue to use the original recipient prop.
+  const previewRecipient = isMultiSend && selectedMultiRecipient
+    ? { ...selectedMultiRecipient, fullName: selectedMultiRecipient.name }
+    : recipient;
+  const recipientDisplayName = previewRecipient.fullName?.trim() || "Recipient";
+  const previewIsInternational = isInternationalCountry(previewRecipient.country || "US");
+  const cardCount = isMultiSend ? multiSendRecipients!.length : 1;
+  const testButtonLabel = `${isZeroCost ? "Complete test order" : "Test payment"} for ${cardCount} ${cardCount === 1 ? "card" : "cards"} — ${formatCents(finalPriceCents)}`;
   const recipientLocation = useMemo(() => {
-    if (!recipient.street1?.trim()) {
+    if (!previewRecipient.street1?.trim()) {
       return "Address Added Later";
     }
-    if (recipient.city?.trim()) {
-      return `${recipient.city.trim()}${recipient.state?.trim() ? `, ${recipient.state.trim()}` : ""}${isInternational ? `, ${recipient.country || destinationCountry}` : ""}`;
+    if (previewRecipient.city?.trim()) {
+      return `${previewRecipient.city.trim()}${previewRecipient.state?.trim() ? `, ${previewRecipient.state.trim()}` : ""}${previewIsInternational ? `, ${previewRecipient.country || destinationCountry}` : ""}`;
     }
-    return recipient.street1.trim();
-  }, [recipient, isInternational, destinationCountry]);
+    return previewRecipient.street1.trim();
+  }, [previewRecipient, previewIsInternational, destinationCountry]);
 
   const paymentElementOptions = useMemo(
     () => ({
@@ -706,8 +741,9 @@ function InnerPaymentForm({
 
       {multiSendRecipients && multiSendRecipients.length > 1 && <section className="mb-4 rounded-xl border border-stone-200 bg-white p-4" aria-label="Cards in this order">
         <h2 className="font-semibold text-stone-900">{multiSendRecipients.length} cards · ${((finalPriceCents || 0) / 100).toFixed(2)} total</h2>
-        <ul className="mt-3 divide-y divide-stone-100">{multiSendRecipients.map((person, index) => <li key={person.id} className="py-3 text-sm">
-          <div className="font-semibold">{person.name}<span className="font-normal text-stone-500">{person.city ? ` · ${person.city}${person.state ? `, ${person.state}` : ""}` : ""}</span></div>
+        <ul className="mt-3 divide-y divide-stone-100">{multiSendRecipients.map((person, index) => <li key={person.id} className="py-3 text-sm break-words" data-testid={`step4-review-recipient-${index}`}>
+          <div className="font-semibold">{person.name}</div>
+          <PostalAddress address={person} />
           <div className="mt-1 text-stone-700">Inside greeting: {person.greeting || "No greeting"}</div>
           <button type="button" className="mt-1 text-xs font-semibold text-emerald-800 underline" onClick={() => onEditMultiGreeting?.(person.id)}>Edit greeting</button>
           <button
@@ -755,9 +791,9 @@ function InnerPaymentForm({
               </button>
             </div>
 
-            <div className="text-xs text-stone-600 truncate">
+            <div className="text-xs text-stone-600 break-words" data-testid="step4-recipient-location">
               <span className="font-medium text-stone-800">To: </span>
-              <span>{multiSendRecipients && multiSendRecipients.length > 1 ? `${multiSendRecipients.length} recipients` : recipientDisplayName}</span>
+              <span>{recipientDisplayName}</span>
               <span className="text-stone-400"> ({recipientLocation})</span>
             </div>
 
@@ -876,17 +912,15 @@ function InnerPaymentForm({
 
             {/* Addressing Block: Recipient & Return */}
             <div className="bg-white rounded-2xl p-4 border border-stone-200/80 shadow-2xs space-y-3 text-xs">
-              <div className="flex items-start justify-between border-b border-stone-100 pb-2.5">
-                <div>
+              <div className="flex items-start justify-between gap-3 border-b border-stone-100 pb-2.5" data-testid="step4-mailing-to">
+                <div className="min-w-0 flex-1">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
                     Mailing To (Recipient)
                   </div>
                   <div className="font-semibold text-stone-900 mt-0.5">{recipientDisplayName}</div>
-                  {recipient.street1?.trim() ? (
+                  {previewRecipient.street1?.trim() ? (
                     <div className="text-stone-600 text-[11px] leading-tight mt-0.5">
-                      <div>{recipient.street1}{recipient.street2 ? `, ${recipient.street2}` : ""}</div>
-                      <div>{recipient.city}{recipient.state ? `, ${recipient.state}` : ""}{recipient.zip ? ` ${recipient.zip}` : ""}</div>
-                      {isInternational && <div>{recipient.country || destinationCountry}</div>}
+                      <PostalAddress address={previewRecipient} />
                     </div>
                   ) : (
                     <div className="text-amber-800 text-[11px] font-medium mt-0.5">
@@ -1036,14 +1070,14 @@ function InnerPaymentForm({
                   <div className="flex items-center justify-between text-amber-900 font-semibold">
                     <span className="flex items-center gap-1.5">
                       <ShieldCheck className="w-4 h-4 text-amber-700" />
-                      Dev &amp; Sandbox Verified Checkout Active
+                      Local Mock Checkout
                     </span>
                     <span className="bg-amber-200/70 text-amber-900 text-[10px] uppercase font-mono px-2 py-0.5 rounded">
                       Sandbox
                     </span>
                   </div>
                   <p className="text-[11px] text-stone-600">
-                    Test checkout enabled. Clicking &quot;Authorize &amp; Send Card&quot; simulates end-to-end payment and fulfillment dispatch.
+                    This checkout uses simulated payments.
                   </p>
                 </div>
               ) : !elements ? (
@@ -1248,7 +1282,7 @@ function InnerPaymentForm({
           ) : (
             <>
               <span>
-                {isZeroCost
+                {isTestCheckout ? testButtonLabel : isZeroCost
                   ? "Complete Free Order →"
                   : `Authorize & Send Card ($${(finalPriceCents / 100).toFixed(2)}) →`}
               </span>
@@ -1287,7 +1321,7 @@ function InnerPaymentForm({
           ) : (
             <>
               <span>
-                {isZeroCost
+                {isTestCheckout ? testButtonLabel : isZeroCost
                   ? "Complete Order (Free) →"
                   : `Pay $${(finalPriceCents / 100).toFixed(2)} →`}
               </span>
@@ -1321,27 +1355,50 @@ function InnerPaymentForm({
   );
 }
 
+type CheckoutNoticeProps = Pick<Step4ReviewAndPaymentProps, "stagingReviewOnly" | "paymentMode" | "publishableKey" | "isMock">;
+
+function resolveReviewNotice(props: CheckoutNoticeProps) {
+  return personalCheckoutNotice({
+    stagingReviewOnly: props.stagingReviewOnly ?? process.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY === "true",
+    paymentMode: props.paymentMode,
+    publishableKey: props.publishableKey || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY,
+    isMock: props.isMock,
+  });
+}
+
+// Also used while the parent is still preparing the first checkout total.
+export function PersonalCheckoutTestNotice(props: CheckoutNoticeProps) {
+  const notice = resolveReviewNotice(props);
+  return notice && <aside role="note" aria-label={notice.title} data-testid="personal-checkout-test-notice" className="mb-4 rounded-xl border-2 border-amber-400 bg-amber-50 p-4 text-sm text-amber-950 break-words">
+    <p className="font-bold">{notice.title}</p>
+    <p className="mt-1">{notice.description}</p>
+  </aside>;
+}
+
 export function Step4ReviewAndPayment(props: Step4ReviewAndPaymentProps) {
   const stripePromise = useMemo(() => {
     return props.publishableKey ? loadStripe(props.publishableKey) : null;
   }, [props.publishableKey]);
 
+  const notice = resolveReviewNotice(props);
+  const testNotice = <PersonalCheckoutTestNotice {...props} />;
+
   if (props.isUpdatingCheckout || props.checkoutError) {
     return (
-      <div role={props.checkoutError ? "alert" : "status"} className="p-6 rounded-2xl border border-stone-200 bg-white space-y-3">
+      <>{testNotice}<div role={props.checkoutError ? "alert" : "status"} className="p-6 rounded-2xl border border-stone-200 bg-white space-y-3">
         <p>{props.checkoutError || "Updating your secure checkout…"}</p>
         {props.checkoutError && props.onRetryCheckout && (
           <button type="button" onClick={props.onRetryCheckout} className="underline font-semibold">
             Retry checkout
           </button>
         )}
-      </div>
+      </div></>
     );
   }
 
   if (props.clientSecret && stripePromise) {
     return (
-      <Elements
+      <>{testNotice}<Elements
         key={props.clientSecret}
         stripe={stripePromise}
         options={{
@@ -1357,17 +1414,17 @@ export function Step4ReviewAndPayment(props: Step4ReviewAndPaymentProps) {
           },
         }}
       >
-        <InnerPaymentForm {...props} />
-      </Elements>
+        <InnerPaymentForm {...props} isTestCheckout={notice?.test === true} />
+      </Elements></>
     );
   }
 
   return (
-    <Elements
+    <>{testNotice}<Elements
       stripe={null}
       key={props.orderId || (props.isFree ? "free" : props.isMock ? "mock" : "unavailable")}
     >
-      <InnerPaymentForm {...props} isMock={props.isMock ?? false} />
-    </Elements>
+      <InnerPaymentForm {...props} isMock={props.isMock ?? false} isTestCheckout={notice?.test === true} />
+    </Elements></>
   );
 }

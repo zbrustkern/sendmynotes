@@ -45,8 +45,8 @@ async function main(){
  const step4Html = renderToStaticMarkup(
    React.createElement(Step4ReviewAndPayment, {
      multiSendRecipients: [
-       { id: 'r1', name: 'Sarah Lee', city: 'Chicago', state: 'IL', greeting: 'Dear Sarah,' },
-       { id: 'r2', name: 'Uncle Bob', city: 'Austin', state: 'TX', greeting: 'Dear Uncle Bob,' },
+       { id: 'r1', name: 'Sarah Lee', street1: '1 Main St', zip: '60601', country: 'US', city: 'Chicago', state: 'IL', greeting: 'Dear Sarah,' },
+       { id: 'r2', name: 'Uncle Bob', street1: '3 Oak St', zip: '78701', country: 'US', city: 'Austin', state: 'TX', greeting: 'Dear Uncle Bob,' },
      ],
      multiSendSelectedRecipientId: 'r2',
      cardTitle: 'Evergreen Wishes',

@@ -36,6 +36,7 @@ function guestCookie(response: Response, id: string): string {
 async function run() {
 await withSafeTestHarness(async () => {
   const env = process.env as Record<string, string | undefined>;
+  env.STAGING_REVIEW_ONLY = "false";
   const oldFlag = await (async () => { try { const { getFeatureFlags } = await import("../lib/feature-flags"); return (await getFeatureFlags()).multiSendEnabled; } catch { return false; } })();
   await updateFeatureFlag(FEATURE_FLAG_KEYS.MULTI_SEND, false);
   const disabled = await POST(request(payload));
@@ -58,6 +59,8 @@ await withSafeTestHarness(async () => {
   assert.equal(created.status, 200);
   const cookie = guestCookie(created, checkoutId);
   const first = await created.json();
+  assert.equal(first.paymentMode, "local_mock");
+  assert.equal(first.stagingReviewOnly, false);
   const order = await getOrderById(first.orderId);
   assert.equal(order?.amountInCents, 1800, "quantity quote charges one $9 card per recipient");
   assert.equal(order?.multiSend?.recipients[0].printedMessage, "Dear Friends,\n\nThinking of you.\n\nLove, Sam");
@@ -68,6 +71,8 @@ await withSafeTestHarness(async () => {
   const retry = await POST(request(payload, cookie));
   assert.equal(retry.status, 200);
   const second = await retry.json();
+  assert.equal(second.paymentMode, "local_mock");
+  assert.equal(second.stagingReviewOnly, false);
   assert.equal(second.orderId, first.orderId, "identical request reuses immutable parent ID");
   assert.equal(second.paymentIntentId, first.paymentIntentId, "identical retry reuses the same idempotent payment intent");
   const concurrentRetries = await Promise.all([POST(request(payload, cookie)), POST(request(payload, cookie))]);
@@ -201,6 +206,7 @@ await withSafeTestHarness(async () => {
       },
     } };
     setStripeClientFactoryForTests(() => fake);
+    env.STAGING_REVIEW_ONLY = "true";
     env.STRIPE_PAYMENT_MODE = "stripe_test";
     env.STRIPE_SECRET_KEY = "sk_test_fake_checkout";
     env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY = "pk_test_fake_checkout";
@@ -209,6 +215,8 @@ await withSafeTestHarness(async () => {
     const firstResponse = await POST(request(scenarioPayload));
     assert.equal(firstResponse.status, 200);
     const firstBody = await firstResponse.json();
+    assert.equal(firstBody.paymentMode, "stripe_test");
+    assert.equal(firstBody.stagingReviewOnly, true);
     const scenarioCookie = guestCookie(firstResponse, id);
     const initialCreates = createCount;
     const exactResponse = await POST(request(scenarioPayload, scenarioCookie));
@@ -218,6 +226,9 @@ await withSafeTestHarness(async () => {
       return { response: exactResponse, createCount, before: initialCreates, retrieveCount, cancelCount, orderId: firstBody.orderId };
     }
     assert.equal(exactResponse.status, 200, `stored Stripe intent supports exact retry (${JSON.stringify(await exactResponse.clone().json())})`);
+    const exactBody = await exactResponse.clone().json();
+    assert.equal(exactBody.paymentMode, "stripe_test");
+    assert.equal(exactBody.stagingReviewOnly, true);
     assert.equal(createCount, initialCreates, "exact retry retrieves stored intent without creating another PI");
     const revised = structuredClone(scenarioPayload);
     revised.multiSend.recipients[1].greeting = { mode: "custom", text: "A revised greeting" };

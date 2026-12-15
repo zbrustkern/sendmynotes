@@ -22,7 +22,7 @@ for (const path of ["/", "/new", "/preview/entry", "/send", "/send/thank-you", "
   assert.equal(result.status, 307);
   const next = new URL(result.headers.get("location")!, origin);
   assert.equal(next.pathname, cardShortcuts.get(path) || path);
-  assert.equal(next.search, "?utm_source=google&recover_artwork=1");
+  assert.equal(next.search, "?utm_source=google&recover_artwork=1" + (path === "/occasions/christmas" ? "&occasion=christmas" : ""));
   assert.equal(result.headers.get("referrer-policy"), "no-referrer");
   assert.match(result.headers.get("cache-control")!, /no-store/);
   assert.equal(middleware(new NextRequest(next)).headers.get("location"), null);

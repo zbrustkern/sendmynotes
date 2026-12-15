@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import { isChristmasOccasion } from "@/lib/card-entry-links";
+import { WeddingLink } from "../wedding/WeddingLink";
 import Image from "next/image";
 import { Check, Eye, Sparkles, AlertCircle, ArrowRight } from "lucide-react";
 import { CARD_PRESETS, CardPreset } from "@/lib/card-presets";
@@ -154,6 +156,7 @@ export function EntryCardStep({
   // Normalize initial occasion if provided
   const normalizedInitial = useMemo<PersonalOccasion>(() => {
     if (!initialOccasion) return "All";
+    if (isChristmasOccasion(initialOccasion)) return "Christmas & Holidays";
     const match = PERSONAL_OCCASIONS.find(
       (occ) => occ.toLowerCase() === initialOccasion.toLowerCase()
     );
@@ -178,13 +181,8 @@ export function EntryCardStep({
 
   // Sync if initialOccasion prop updates
   useEffect(() => {
-    if (initialOccasion) {
-      const match = PERSONAL_OCCASIONS.find(
-        (occ) => occ.toLowerCase() === initialOccasion.toLowerCase()
-      );
-      if (match) setActiveOccasion(match);
-    }
-  }, [initialOccasion]);
+    setActiveOccasion(normalizedInitial);
+  }, [normalizedInitial]);
 
   // Telemetry landing hook (TODO: Lane B schema - track 'landing_viewed' once merged)
   useEffect(() => {
@@ -276,6 +274,12 @@ export function EntryCardStep({
           })}
         </div>
       </section>
+
+      {activeOccasion === "Christmas & Holidays" && process.env.NEXT_PUBLIC_WEDDING_PORTAL_ENABLED === "true" && (
+        <WeddingLink href="/send/group/christmas-thank-you" className="inline-flex items-center gap-2 mb-3 py-2 text-sm font-medium text-emerald-900 underline underline-offset-4">
+          Send Christmas thank-yous to several people <ArrowRight size={16} aria-hidden />
+        </WeddingLink>
+      )}
 
       {/* 3. COMPACT 'MAKE A CUSTOM DESIGN' ENTRY / ACTIVE CUSTOM ARTWORK */}
       <div className="mb-3.5 space-y-2">

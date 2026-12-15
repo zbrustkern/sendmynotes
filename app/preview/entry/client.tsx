@@ -17,7 +17,7 @@ import {
 } from "@/components/flow";
 import { Step2NoteComposition, HANDWRITING_STYLES } from "@/components/v3/Step2NoteComposition";
 import { Step3EnvelopeAddressing, AddressData, MailingOption, isInternationalCountry } from "@/components/v3/Step3EnvelopeAddressing";
-import { Step4ReviewAndPayment, AppliedDiscountInfo } from "@/components/v3/Step4ReviewAndPayment";
+import { PersonalCheckoutTestNotice, Step4ReviewAndPayment, AppliedDiscountInfo } from "@/components/v3/Step4ReviewAndPayment";
 import { composeRecipientMessage, formatTwoLineSignOff, normalizeGreetingText } from "@/lib/multi-send/contracts";
 import { findInheritedGreetingNameMismatches } from "@/lib/multi-send/greeting-guard";
 import { TransferToWedding, markWeddingTransferAttempt } from "@/components/wedding/TransferToWedding";
@@ -571,6 +571,10 @@ export function EntryPrototypeClient({
   const [fulfillmentStatus, setFulfillmentStatus] = useState<string | null>(null);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [publishableKey, setPublishableKey] = useState<string | null>(null);
+  const [checkoutReviewMode, setCheckoutReviewMode] = useState<{
+    paymentMode?: import("@/lib/payment-mode").PaymentMode | null;
+    stagingReviewOnly?: boolean;
+  }>({});
   const [isMockCheckout, setIsMockCheckout] = useState(false);
   const [isFreeOrder, setIsFreeOrder] = useState(false);
   const [amountInCents, setAmountInCents] = useState(900);
@@ -650,7 +654,7 @@ export function EntryPrototypeClient({
     privateRequestEpochRef.current += 1;
     addressRevision.current += 1;
     setOrderId(""); setViewToken(null); setClientSecret(null); setIsFreeOrder(false);
-    setPublishableKey(null); setIsMockCheckout(false); setAmountInCents(900); setFulfillmentStatus(null);
+    setPublishableKey(null); setCheckoutReviewMode({}); setIsMockCheckout(false); setAmountInCents(900); setFulfillmentStatus(null);
     dispatch({type:"SET_CHECKOUT_SNAPSHOT",payload:null});
     dispatch({type:"SET_APPLIED_OFFER",payload:null});
     setIsOrderConfirmed(false); setCheckoutInitError(null); setAppliedDiscount(null);
@@ -2004,9 +2008,11 @@ export function EntryPrototypeClient({
         }
       }
       setClientSecret(data.clientSecret);
-      if (data.publishableKey) {
-        setPublishableKey(data.publishableKey);
-      }
+      setPublishableKey(data.publishableKey || null);
+      setCheckoutReviewMode({
+        paymentMode: ["live", "stripe_test", "local_mock"].includes(data.paymentMode) ? data.paymentMode : null,
+        stagingReviewOnly: typeof data.stagingReviewOnly === "boolean" ? data.stagingReviewOnly : undefined,
+      });
       setIsMockCheckout(Boolean(data.isMock));
       setIsFreeOrder(Boolean(data.isFree));
       setAmountInCents(data.quote?.totalCents ?? data.finalAmountInCents ?? data.amountInCents ?? 900);
@@ -2282,7 +2288,7 @@ export function EntryPrototypeClient({
     setViewToken(null);
     setFulfillmentStatus(null);
     setClientSecret(null);
-    setPublishableKey(null);
+    setPublishableKey(null); setCheckoutReviewMode({});
     setIsMockCheckout(false);
     setIsFreeOrder(false);
     setAmountInCents(900);
@@ -2575,10 +2581,15 @@ export function EntryPrototypeClient({
           </div>
         )}
 
-        {step === "pay" && discoveryReady && !priceMessage && !orderId && !checkoutInitError && <p role="status" className="mx-auto max-w-4xl p-4 text-sm">Checking your payment total…</p>}
+        {step === "pay" && discoveryReady && !priceMessage && !orderId && !checkoutInitError && <>
+          <PersonalCheckoutTestNotice {...checkoutReviewMode} publishableKey={publishableKey} isMock={isMockCheckout} />
+          <p role="status" className="mx-auto max-w-4xl p-4 text-sm">Checking your payment total…</p>
+        </>}
         {step === "pay" && discoveryReady && !priceMessage && (orderId || checkoutInitError) && !draft.coverChoiceRequired && (!draft.accountImage || accountTools.ready) && (!draft.uploadSelection || (privatePreviewReady && !uploadHandoffLoading && verifiedUploadDesignId === draft.uploadSelection.designId && verifiedUploadOwnerUid === user?.uid)) && (
           <div className="max-w-6xl lg:max-w-7xl mx-auto px-4 sm:px-6 py-4 lg:py-6 pb-28 lg:pb-8">
             <Step4ReviewAndPayment
+              paymentMode={checkoutReviewMode.paymentMode}
+              stagingReviewOnly={checkoutReviewMode.stagingReviewOnly}
               checkoutPrice={checkoutPrice}
               offerNotice={offerNotice}
               verificationMessage={verificationMessage}
@@ -2587,7 +2598,7 @@ export function EntryPrototypeClient({
               onEditMultiGreeting={(id) => { setReviewEditGreetingId(id); setStep("address"); dispatch({ type: "SET_STEP", payload: "address" }); }}
               onPreviewMultiRecipient={(id) => { setMultiSendPreviewId(id); }}
               multiSendSelectedRecipientId={multiSendPreviewId}
-              multiSendRecipients={draft.multiSend?.recipients.map((r) => ({ id: r.id, name: r.address.name, city: r.address.city, state: r.address.state, greeting: r.greeting.mode === "inherit" ? normalizeGreetingText(salutation || draft.multiSend?.note.salutation || "") : normalizeGreetingText(r.greeting.text) }))}
+              multiSendRecipients={draft.multiSend?.recipients.map((r) => ({ id: r.id, name: r.address.name, street1: r.address.addressLine1, street2: r.address.addressLine2, zip: r.address.zip, country: r.address.country, city: r.address.city, state: r.address.state, greeting: r.greeting.mode === "inherit" ? normalizeGreetingText(salutation || draft.multiSend?.note.salutation || "") : normalizeGreetingText(r.greeting.text) }))}
               isUpdatingCheckout={isInitializingCheckout || (!orderId && !checkoutInitError)}
               checkoutError={checkoutInitError}
               onRetryCheckout={() => { void initializeCheckout(); }}

@@ -17,6 +17,10 @@ export const cardShortcuts = new Map<string, string>([
   ["/send/kids", "/thank-you/kids-birthday"],
   ["/send/kids-birthday", "/thank-you/kids-birthday"],
 
+  // Christmas gift thank-yous and individual holiday cards
+  ["/christmas", "/send/group/christmas-thank-you"],
+  ["/occasions/christmas", "/"],
+
   // Group cards studio
   ["/group", "/send/group"],
   ["/groups", "/send/group"],
@@ -46,6 +50,10 @@ export const cardShortcuts = new Map<string, string>([
   ["/get-well", "/send/get-well"],
   ["/thinking-of-you", "/send/thinking-of-you"],
 ]);
+
+export function isChristmasOccasion(value?: string) {
+  return /^(christmas|christmas-holidays|christmas-and-holidays|christmas & holidays)$/i.test(value?.trim() ?? "");
+}
 
 const privateFields = new Set([
   "note", "message", "handwritten", "printed", "greeting", "cover", "prompt",
