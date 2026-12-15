@@ -1,6 +1,7 @@
 import { resend } from "./resend";
 import { Order, MailingAddress } from "@/lib/types";
-import { calculateDeliveryEstimate } from "@/lib/delivery-estimate";
+import { isLargeOrder, LARGE_ORDER_NOTICE } from "@/lib/large-order";
+import { orderDeliveryEstimate } from "@/lib/delivery-estimate";
 import { createOrderReadToken } from "@/lib/order-access-credentials";
 import { deferredAddressPath, privateOrderPath } from "@/lib/order-tracking-links";
 
@@ -290,7 +291,13 @@ export async function sendOrderPenningReceiptEmail({
   const formattedAmount = mailingDetails.formattedAmount;
 
   // Delivery timing calculation via canonical specifications
-  const deliveryEstimate = calculateDeliveryEstimate(order.scheduledSendDate);
+  const large = isLargeOrder(batchCount);
+  const deliveryEstimate = orderDeliveryEstimate(batchCount, order.scheduledSendDate, order.pricingHold?.until);
+  const timing = large ? [LARGE_ORDER_NOTICE, mailingDetails.deliveryText].join(" ") : mailingDetails.deliveryText;
+  const confirmation = large
+    ? `We received your payment for ${batchCount} separately addressed cards. We’ll write each note in real ink and mail each card individually.`
+    : `Good news! We are preparing ${batchCount ? `your ${batchCount} separately addressed cards` : `your handwritten card for ${recipientName}`}.
+Our robotic equipment is queuing each recipient's personal words to be written in real ballpoint pen ink.`;
   const estimatedArrivalText = mailingDetails.isInternational ? "Varies by destination" : `${deliveryEstimate.formattedRange} (Estimated)`;
 
   const subject = batchCount
@@ -305,13 +312,12 @@ Total Paid: ${formattedAmount} (All-in, including real ballpoint inking & ${mail
 
 Hello,
 
-Good news! We are preparing ${batchCount ? `your ${batchCount} separately addressed cards` : `your handwritten card for ${recipientName}`}.
-Our robotic equipment is queuing each recipient's personal words to be written in real ballpoint pen ink.
+${confirmation}
 
 ESTIMATED DELIVERY TIMING:
 -------------------------------------------------
 ${mailingDetails.isInternational ? "Estimated Delivery" : "USPS First-Class Arrival"}: ${estimatedArrivalText}
-Timing: ${mailingDetails.deliveryText}
+Timing: ${timing}
 
 MAILING TO:
 -------------------------------------------------
@@ -360,12 +366,12 @@ https://sendmynotes.com
   <div class="card">
     <div class="brand-eyebrow">SendMyNotes Studio</div>
     <div class="badge-row">
-      <span class="badge">In Studio Penning Queue</span>
+      <span class="badge">${large ? "Payment received" : "In Studio Penning Queue"}</span>
     </div>
-    <h1 class="title">We're penning your card to ${escapeHtml(recipientName)}!</h1>
+    <h1 class="title">${large ? `Your ${batchCount}-card order is confirmed` : `We're penning your card to ${escapeHtml(recipientName)}!`}</h1>
     
     <p class="intro">
-      Thank you for your order! Your ${formattedAmount} payment has been received and our robotic equipment is preparing to ink ${batchCount ? `${batchCount} separately addressed cards` : "your card"} in real ballpoint pen.
+      ${large ? escapeHtml(confirmation) : `Thank you for your order! Your ${formattedAmount} payment has been received and our robotic equipment is preparing to ink ${batchCount ? `${batchCount} separately addressed cards` : "your card"} in real ballpoint pen.`}
     </p>
 
     <!-- Receipt Breakdown -->
@@ -387,7 +393,7 @@ https://sendmynotes.com
     <!-- Estimated delivery -->
     <div class="delivery-box">
       <div class="delivery-range">📮 ${mailingDetails.isInternational ? "Estimated Delivery" : "Estimated USPS First-Class Arrival"}: ${escapeHtml(estimatedArrivalText)}</div>
-      <div>${escapeHtml(mailingDetails.deliveryText)}</div>
+      <div>${escapeHtml(timing)}</div>
     </div>
 
     <!-- Recipient Address -->

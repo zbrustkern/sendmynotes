@@ -73,7 +73,7 @@ async function main() {
   const { NextRequest } = await import("next/server");
   const { POST: receiveStripeWebhook } = await import("../app/api/webhooks/stripe/route");
   const { POST: runReconcileCron } = await import("../app/api/cron/wedding-reconcile/route");
-  const { applyWeddingRefund } = await import("../lib/wedding/refunds");
+  const { applyWeddingRefund, reserveWeddingRefund } = await import("../lib/wedding/refunds");
   const { FINANCIAL_FACTS_COLLECTION } = await import("../lib/financial-ledger");
   const { artworkProjectSegment } = await import("../lib/wedding/artwork-storage");
 
@@ -509,6 +509,103 @@ async function main() {
       const detail = await getWeddingBatchDetailForAdmin(batchId);
       assert.equal(detail.preparedCardId, "hw_card_shared_1");
       assert.equal(detail.deliveries.length, 3);
+    }
+
+    // Price review is per verified payment. Browser confirmation and webhook share one clock.
+    {
+      const { serviceDuePricingHolds } = await import("../lib/large-order-worker");
+      const { actor, selection } = await seedProject(11);
+      const { quote } = await quoteWeddingSelection(actor, selection);
+      const reserved = await quoteWeddingSelection(actor, selection, quote.id);
+      const batchId = (reserved as { batchId: string }).batchId;
+      const ref = weddingBatchRef(batchId);
+      await advanceWeddingPreparation(actor, batchId);
+      await issueWeddingIntent(actor, batchId);
+      const pi = intents.get((await ref.get()).data()!.paymentIntentId)!;
+      pi.status = "succeeded";
+      pi.amount_received = pi.amount;
+      await settleWeddingIntent(pi);
+      await confirmWeddingPayment(actor, batchId);
+      const row = (await ref.get()).data()!;
+      assert.equal(row.dispatchStatus, "pricing_hold");
+      const deadline = row.pricingHold.until;
+      assert.equal(deadline - row.settledAt, 86_400_000);
+      await settleWeddingIntent(pi);
+      assert.equal((await ref.get()).data()?.pricingHold.until, deadline);
+      const alerts: string[] = [];
+      await serviceDuePricingHolds("studio", {
+        now: () => row.settledAt + 300_000,
+        send: async alert => { alerts.push(alert.text); },
+      });
+      assert.equal(alerts.length, 1);
+      assert.match(alerts[0], /11 cards/);
+      assert.ok(alerts[0].includes(batchId));
+      let clock = deadline - 1;
+      let prepared = 0, submissions = 0;
+      const deps = {
+        now: () => clock,
+        prepareCard: async () => {
+          prepared++;
+          return { success: true as const, cardId: "fake_large", environment: "live" as const };
+        },
+        submitOrder: async () => ({ success: true, order_id: "fake_" + ++submissions }),
+      };
+      await assert.rejects(releaseWeddingBatch(batchId, "operator", deps), /24-hour/);
+      await runWeddingDispatchPass({ targetBatchId: batchId }, deps);
+      assert.equal(prepared + submissions, 0);
+      clock = deadline;
+      await runWeddingDispatchPass({}, deps);
+      assert.equal(prepared, 1);
+      assert.equal(submissions, 8);
+      await runWeddingDispatchPass({ targetBatchId: batchId }, deps);
+      assert.equal(submissions, 11);
+      assert.equal((await ref.get()).data()?.pricingHold.nextCheckAt, null);
+    }
+
+    // A partial refund must map to a specific frozen card before the rest can ship.
+    {
+      const { serviceDuePricingHolds } = await import("../lib/large-order-worker");
+      const { actor, selection } = await seedProject(11);
+      const { quote } = await quoteWeddingSelection(actor, selection);
+      const reserved = await quoteWeddingSelection(actor, selection, quote.id);
+      const id = (reserved as {batchId: string}).batchId;
+      const ref = weddingBatchRef(id);
+      await advanceWeddingPreparation(actor, id);
+      await issueWeddingIntent(actor, id);
+      const pi = intents.get((await ref.get()).data()!.paymentIntentId)!;
+      pi.status = "succeeded";
+      pi.amount_received = pi.amount;
+      await confirmWeddingPayment(actor, id);
+      const row = (await ref.get()).data()!;
+      const now = () => row.pricingHold.until;
+      const household = row.quote.lines[0].householdId;
+      const job = await reserveWeddingRefund(id, household, "test_request", "operator");
+      await serviceDuePricingHolds("studio", {now});
+      const held = (await ref.get()).data()!;
+      assert.equal(held.dispatchStatus, "held");
+      assert.equal(held.pricingHold.review, "refund");
+      await assert.rejects(releaseWeddingBatch(id, "operator", {now}), /pending/);
+      await applyWeddingRefund({
+        object: "refund", balance_transaction: null, charge: null, reason: null,
+        receipt_number: null, source_transfer_reversal: null, transfer_reversal: null,
+        id: "re_review", payment_intent: pi.id, amount: job.cents, currency: "usd",
+        status: "succeeded", created: Math.floor(now()/1000),
+        metadata: {weddingRefundId: job.id, weddingBatchId: id},
+      });
+      const unrelated = db.collection(FINANCIAL_FACTS_COLLECTION).doc("extra_refund");
+      await unrelated.set({paymentIntentId: pi.id, factType: "refund", providerObjectId:"re_unknown",
+        provider: "stripe", amountCents: job.cents, currency:"usd", livemode:true, providerRefundStatus:"succeeded"});
+      await assert.rejects(releaseWeddingBatch(id, "operator", {now}), /specific card/);
+      await unrelated.update({providerRefundStatus: "failed"});
+      const released = await releaseWeddingBatch(id, "operator", {now});
+      assert.equal(released.releasedCount, 10);
+      assert.equal((await ref.collection("deliveries").doc(household).get()).data()?.state, "refunded");
+      const pass = await runWeddingDispatchPass({targetBatchId: id, maxCardsPerPass: 10}, {
+        now, prepareCard: async () => ({success:true, cardId:"fake", environment:"live"}),
+        submitOrder: async () => ({success:true, order_id:randomUUID()}),
+      });
+      assert.equal(pass.accepted, 10);
+      await assert.rejects(releaseWeddingBatch(id, "operator", {now}), /cannot be released/);
     }
 
     // 4. Uploaded cover private PNG SHA-256 verification + manual_release -> releaseWeddingBatch

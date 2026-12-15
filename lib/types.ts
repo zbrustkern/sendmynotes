@@ -107,6 +107,7 @@ export interface Order extends SocialCheckoutFields {
   secondCardMode?: 'offer' | 'baseline';
   id: string;
   /** Immutable, server-authored multi-send purchase and per-recipient payload snapshot. */
+  pricingHold?: import("./large-order").PricingHold;
   multiSend?: MultiSendParentSnapshot;
   checkoutResumeVersion?: 1;
   checkoutRevision?: string;

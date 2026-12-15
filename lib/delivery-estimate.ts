@@ -14,6 +14,7 @@
  * - Eliminates artificial 2 PM cutoffs and "same-day" dispatch promises.
  */
 
+import { isLargeOrder, LARGE_ORDER_DELAY_MS } from "./large-order";
 import { PRODUCT_TIMING } from "./product-facts";
 
 /**
@@ -120,7 +121,7 @@ export interface DeliveryWindow {
  * - Excludes weekends and federal holidays.
  * - Always labelled as estimated.
  */
-export function calculateDeliveryEstimate(scheduledDateString?: string): DeliveryWindow {
+export function calculateDeliveryEstimate(scheduledDateString?: string, preparationDelayMs = 0): DeliveryWindow {
   let baseDate: Date;
   let isScheduled = false;
 
@@ -130,7 +131,7 @@ export function calculateDeliveryEstimate(scheduledDateString?: string): Deliver
     isScheduled = true;
   } else {
     // Current date. No artificial 2 PM cutoff; preparation is estimated at 1–2 business days.
-    baseDate = new Date();
+    baseDate = new Date(Date.now() + preparationDelayMs);
   }
 
   // Preparation window: typically 1 to 2 business days
@@ -158,4 +159,12 @@ export function calculateDeliveryEstimate(scheduledDateString?: string): Deliver
     isEstimate: true,
     guidanceText: PRODUCT_TIMING.summaryGuidance,
   };
+}
+
+/** Use the paid deadline when available so a delayed receipt never restarts the hold. */
+export function orderDeliveryEstimate(count: number, scheduledDate?: string, releaseAt?: number) {
+  if (!isLargeOrder(count)) return calculateDeliveryEstimate(scheduledDate);
+  const delay = releaseAt && Number.isSafeInteger(releaseAt)
+    ? Math.max(0, releaseAt - Date.now()) : LARGE_ORDER_DELAY_MS;
+  return calculateDeliveryEstimate(scheduledDate, delay);
 }

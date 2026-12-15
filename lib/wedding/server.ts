@@ -1,3 +1,4 @@
+import { isStagingRuntime as isWeddingStagingRuntime } from "../staging-runtime";
 import {studioProfileId, studioProfileFromPath, type StudioProfileId} from './profiles';
 import * as admin from 'firebase-admin';
 import { randomBytes } from 'node:crypto';
@@ -24,15 +25,7 @@ export const weddingId = (value: unknown): string => {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) throw new WeddingError('invalid_id','This item could not be found.',400);
   return value;
 };
-export function isWeddingStagingRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env.STAGING_REVIEW_ONLY === 'true') return true;
-  let configuredProject: string|undefined;
-  try {configuredProject = JSON.parse(env.FIREBASE_CONFIG || '{}').projectId;} catch { /* fail closed */ }
-  const project = (env.FIREBASE_PROJECT_ID || env.GOOGLE_CLOUD_PROJECT || env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || configuredProject || '').toLowerCase();
-  if (project.includes('staging')) return true;
-  if ((env.K_SERVICE || '').toLowerCase().includes('staging')) return true;
-  return false;
-}
+export { isWeddingStagingRuntime };
 export function weddingStorageEnvironment(env: NodeJS.ProcessEnv = process.env): 'staging'|'production' {
   return isWeddingStagingRuntime(env) ? 'staging' : 'production';
 }

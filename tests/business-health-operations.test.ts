@@ -214,3 +214,34 @@ test("closed studio history cannot exhaust the open backlog cap", async () => {
   assert.equal(r.operations_now.obligations?.authorized_hold.cards,1);
   assert.equal(r.operations_now.obligations?.rejected.cards,1);
 });
+
+test("pricing waits defer personal manifests only until release and preserve studio exceptions", async () => {
+  const order = {
+    status: "QUEUED_FOR_FULFILLMENT", fulfillmentStatus: "MULTI_SEND_PRICING_HOLD",
+    multiSend: {kind: "parent", manifestComplete: false}, createdAt: old,
+    pricingHold: {until: now + 1, count: 11},
+  };
+  const f = fixture({
+    "orders/pricing": order,
+    "weddingBatches/pricing": {dispatchStatus: "pricing_hold", quote: {count: 2}, pricingHold: {until: now + 1000}},
+    "weddingBatches/pricing/deliveries/a": {state: "pending"},
+    "weddingBatches/pricing/deliveries/b": {state: "pending"},
+  });
+  const result = await f.run();
+  assert.ok(f.masks.flat().includes("pricingHold.until"));
+  assert.ok(f.masks.flat().includes("pricingHold.count"));
+  assert.deepEqual(result.operations_now.obligations?.scheduled, {parents: 2, cards: 13});
+  assert.equal(result.operations_now.oldest_actionable_age_seconds, null);
+  assert.equal(result.operations_now.obligations?.missing_manifest.parents, 0);
+  assert.equal(result.coverage.obligations.status, "complete");
+  const late = await fixture({
+    "orders/pricing": {...order, pricingHold: {until: now - 60000}, purchaseMeasurement: {itemCount: 11}},
+  }).run();
+  assert.deepEqual(late.operations_now.obligations?.missing_manifest, {parents: 1, cards: 11});
+  assert.equal(late.operations_now.oldest_actionable_age_seconds, 60);
+  const broken = await fixture({
+    "orders/pricing": order, "orders/pricing/deliveries/x": {state:"REJECTED", updatedAt:old},
+  }).run();
+  assert.equal(broken.operations_now.obligations?.rejected.cards, 1);
+  assert.equal(broken.operations_now.obligations?.missing_manifest.cards, 10);
+});

@@ -1,9 +1,12 @@
+import { LARGE_ORDER_NOTICE } from "../large-order";
+
 export function weddingReceiptPaymentStatus(test: boolean) {
   return test ? "Test payment received" : "Payment received";
 }
 
 export function weddingReceiptMailingStatus(status: unknown): string | null {
   switch (status) {
+    case "pricing_hold": return LARGE_ORDER_NOTICE;
     case "staging_review": return "Awaiting staging review";
     case "awaiting_release": return "Awaiting review";
     case "paused": return "Mailing paused";

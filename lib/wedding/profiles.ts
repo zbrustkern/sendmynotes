@@ -1,4 +1,7 @@
 import { scarfNote } from "./examples";
+import { LARGE_ORDER_NOTICE } from "../large-order";
+
+export const STUDIO_TIMING = LARGE_ORDER_NOTICE + " Preparation typically takes 1–2 business days depending on order size and queue. Estimated domestic USPS transit takes another 2–7 business days. International delivery varies by country.";
 
 export type StudioProfileId = 'corporate' | 'wedding' | 'kids';
 
@@ -51,7 +54,7 @@ export const STUDIO_PROFILES = {
       },
       {
         question: 'How long do preparation and delivery take?',
-        answer: 'Preparation typically takes 1–2 business days depending on order size and queue, followed by an estimated 2–7 business days for domestic USPS First-Class transit from Phoenix, Arizona. International delivery varies by country.',
+        answer: STUDIO_TIMING,
       },
       {
         question: 'Can I switch devices or invite a co-editor?',
@@ -97,7 +100,7 @@ export const STUDIO_PROFILES = {
       },
       {
         question: 'How long do preparation and USPS delivery take?',
-        answer: 'Preparation typically takes 1–2 business days depending on order size and queue, followed by an estimated 2–7 business days for domestic USPS First-Class transit from Phoenix, Arizona. International delivery timing varies by destination country.',
+        answer: STUDIO_TIMING,
       },
       {
         question: 'What if I’m missing guest addresses or have international guests?',
@@ -109,7 +112,7 @@ export const STUDIO_PROFILES = {
       },
       {
         question: 'What if a card arrives damaged or there is a problem with my order?',
-        answer: 'Email support@sendmynotes.com with your order reference and we will make it right. You can also review our return policy anytime in the footer below.',
+        answer: 'Email support@sendmynotes.com with your order reference and a photo if available. We review production issues with our mailing partner. See our return policy for exclusions and deadlines.',
       },
     ] as readonly StudioFaqItem[],
   },
@@ -151,7 +154,7 @@ export const STUDIO_PROFILES = {
       },
       {
         question: 'How long do preparation and delivery take?',
-        answer: 'Preparation typically takes 1–2 business days, followed by an estimated 2–7 business days for domestic USPS First-Class transit from Phoenix, Arizona.',
+        answer: STUDIO_TIMING,
       },
       {
         question: 'What if I don’t have a friend’s address yet?',

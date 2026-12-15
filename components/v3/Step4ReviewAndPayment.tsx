@@ -1,5 +1,6 @@
 "use client";
 
+import { OrderPolicyNotice } from "@/components/OrderPolicyNotice";
 import React, { useState, useEffect, useMemo } from "react";
 import Image from "next/image";
 import {
@@ -27,7 +28,7 @@ import {
   Feather,
   Eye,
 } from "lucide-react";
-import { calculateDeliveryEstimate } from "@/lib/delivery-estimate";
+import { orderDeliveryEstimate } from "@/lib/delivery-estimate";
 import { AddressData, isInternationalCountry } from "./Step3EnvelopeAddressing";
 import { personalCheckoutNotice } from "@/lib/personal-checkout-review";
 import type { PaymentMode } from "@/lib/payment-mode";
@@ -255,7 +256,8 @@ function InnerPaymentForm({
   const [promoError, setPromoError] = useState<string | null>(null);
   const [priceReconfirmationRequired, setPriceReconfirmationRequired] = useState(false);
 
-  const deliveryEstimate = useMemo(() => calculateDeliveryEstimate(), []);
+  const cardCount = multiSendRecipients?.length || 1;
+  const deliveryEstimate = useMemo(() => orderDeliveryEstimate(cardCount), [cardCount]);
 
   // Excerpt of handwritten note
   const noteExcerpt = useMemo(() => {
@@ -686,7 +688,6 @@ function InnerPaymentForm({
     : recipient;
   const recipientDisplayName = previewRecipient.fullName?.trim() || "Recipient";
   const previewIsInternational = isInternationalCountry(previewRecipient.country || "US");
-  const cardCount = isMultiSend ? multiSendRecipients!.length : 1;
   const testButtonLabel = `${isZeroCost ? "Complete test order" : "Test payment"} for ${cardCount} ${cardCount === 1 ? "card" : "cards"} — ${formatCents(finalPriceCents)}`;
   const recipientLocation = useMemo(() => {
     if (!previewRecipient.street1?.trim()) {
@@ -1044,6 +1045,7 @@ function InnerPaymentForm({
             )}
           </div>
 
+          <OrderPolicyNotice count={cardCount} />
           {/* STRIPE PAYMENT CONTAINER - DIRECTLY ABOVE THE FOLD */}
           {isZeroCost ? (
             <div className="p-5 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-2">

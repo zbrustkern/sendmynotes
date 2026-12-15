@@ -1,3 +1,5 @@
+import { createPricingHold, type PricingHold } from "../large-order";
+import { servicePricingHold } from "../large-order-worker";
 import { checkoutLineageKey, checkoutMeasurement, type SocialCheckoutFields } from "../stats/social-checkout";
 import { safeSocialPath } from "../stats/social-touch";
 import { prepareWeddingPromotion, finalizeWeddingPromotion } from "./promotion";
@@ -122,6 +124,7 @@ type Batch = SocialCheckoutFields & {
   sampleBatch?: boolean;
   asterBlancheReferral?: boolean;
   settledAt?: number;
+  pricingHold?: PricingHold;
 };
 export const weddingBatchRef = (id: string) =>
   firestoreDb.collection("weddingBatches").doc(safeId(id));
@@ -999,17 +1002,9 @@ export async function settleWeddingIntent(pi: Stripe.PaymentIntent) {
       paidHouseholds,
     });
     const settledAt = Date.now();
-    tx.update(weddingBatchRef(id), {
-      status: "held",
-      paymentIntentId: pi.id,
-      capturedCents: pi.amount_received,
-      settledAt,
-      dueAt: settledAt,
-      paymentMode: b.paymentMode || runtime.paymentMode,
-      storageEnv: b.storageEnv || runtime.storageEnv,
-    });
-    return {
-      ...b,
+    const pricingHold = pi.livemode ? createPricingHold(b.quote.count, settledAt) : undefined;
+    const settlement = {
+      ...(pricingHold ? { pricingHold } : {}),
       status: "held" as const,
       paymentIntentId: pi.id,
       capturedCents: pi.amount_received,
@@ -1017,8 +1012,13 @@ export async function settleWeddingIntent(pi: Stripe.PaymentIntent) {
       paymentMode: b.paymentMode || runtime.paymentMode,
       storageEnv: b.storageEnv || runtime.storageEnv,
     };
+    tx.update(weddingBatchRef(id), { ...settlement, dueAt: settledAt });
+    return { ...b, ...settlement };
   });
   await recordVerifiedWeddingCapture(settledBatch, pi.id, pi.amount_received);
+  if (settledBatch.pricingHold) {
+    await servicePricingHold("studio", id).catch(() => console.error("Pricing alert deferred to studio worker", id));
+  }
   await maybeSendWeddingConfirmationEmail(id);
   await maybeSendWeddingPurchaseConversion(settledBatch);
 }
@@ -1081,7 +1081,9 @@ async function materializeHeldCards(id: string) {
 
   const finished = await firestoreDb.runTransaction(async (tx) => {
     const b = await fetchBatch(tx, id);
-    if (b.status !== "held" || b.completedCount >= b.quote.count) return false;
+    if (b.status !== "held") return false;
+    // A worker may have stopped between the final materialization and enqueue.
+    if (b.completedCount >= b.quote.count) return !!b.pricingHold && !b.dispatchStatus;
     const group = b.quote.lines.slice(
       b.completedCount,
       b.completedCount + CHUNK,
@@ -1111,7 +1113,8 @@ async function materializeHeldCards(id: string) {
     const completedCount = b.completedCount + group.length;
     tx.update(weddingBatchRef(id), {
       completedCount,
-      dueAt: completedCount === b.quote.count ? null : Date.now() + 1,
+      dueAt: completedCount < b.quote.count ? Date.now() + 1
+        : b.pricingHold && dispatchEligible ? Date.now() + 300_000 : null,
     });
     return completedCount === b.quote.count;
   });

@@ -1,15 +1,18 @@
 'use client';
+import { SupplierClaimLink } from "./SupplierClaimLink";
+import { PricingHoldNotice } from "./PricingHoldNotice";
 import { useEffect, useState, useCallback } from 'react';
 import type { MailingAddress } from '@/lib/types';
 import type { MultiSendView } from '@/lib/multi-send/presentation';
 import { deliveryStatus } from '@/lib/multi-send/presentation';
 
-type Row = { id: string; number: number; state: string; stateVersion: number; amountInCents: number; hasSupplierId: boolean; hasRefundId: boolean };
+type Row = { id: string; number: number; state: string; stateVersion: number; amountInCents: number; supplierId: string | null; hasRefundId: boolean };
 type Action = { row: Row; type: 'refund' | 'correct-delivery'; key: string; reason: string; address?: MailingAddress; consent: boolean };
 
 export function MultiSendDeliveryPanel({ orderId, revealed }: { orderId: string; revealed?: MultiSendView }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState('');
+  const [pricingHold, setPricingHold] = useState<import("@/lib/large-order").PricingHold>();
   const [held, setHeld] = useState(false);
   const [resume, setResume] = useState<{ key: string; reason: string }>();
   const [busy, setBusy] = useState(false);
@@ -18,7 +21,7 @@ export function MultiSendDeliveryPanel({ orderId, revealed }: { orderId: string;
     const res = await fetch(`/api/admin/multi-send/deliveries?orderId=${encodeURIComponent(orderId)}`, { cache: 'no-store' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Could not load deliveries.');
-    setRows(data.deliveries); setHeld(data.held === true);
+    setPricingHold(data.pricingHold); setRows(data.deliveries); setHeld(data.held === true);
   }, [orderId]);
   useEffect(() => { setRows([]); setAction(undefined); load().catch(e => setError(e.message)); }, [load]);
   async function run(endpoint: string, body: Record<string, unknown>) {
@@ -34,6 +37,7 @@ export function MultiSendDeliveryPanel({ orderId, revealed }: { orderId: string;
   return <section aria-label="Multi-send deliveries" className="rounded-xl border border-stone-300 p-4 space-y-3">
     <h3 className="font-semibold">Individual card deliveries</h3>
     <p className="text-sm text-stone-600">One payment. Each card has its own delivery status. Reveal PII with an operational reason to inspect purchased messages and addresses.</p>
+    <PricingHoldNotice hold={pricingHold} />
     {held && <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm"><p>Pending cards are held. Resolve the payment, environment or operational-control issue before resuming. Accepted and uncertain cards will not be reset.</p><button className="underline mt-2" disabled={busy} onClick={() => setResume({ key: crypto.randomUUID(), reason: '' })}>Resume pending cards</button></div>}
     {resume && <form onSubmit={e => { e.preventDefault(); run('resume', { idempotencyKey: resume.key, reason: resume.reason }); }} className="space-y-2"><label className="block">Reason for resuming<textarea className="block border rounded w-full p-2" required minLength={5} maxLength={500} value={resume.reason} onChange={e => setResume({...resume, reason:e.target.value})} /></label><button disabled={busy} className="underline">Confirm resume of pending cards</button> <button type="button" disabled={busy} onClick={()=>setResume(undefined)}>Cancel</button></form>}
     {error && <p role="alert" className="text-red-800">{error}</p>}
@@ -45,7 +49,8 @@ export function MultiSendDeliveryPanel({ orderId, revealed }: { orderId: string;
         {content && <details><summary>Purchased message and delivery address</summary><p className="whitespace-pre-wrap my-2">{content.message}</p><p>{content.address.street1} {content.address.street2}, {content.address.city}, {content.address.state} {content.address.zip}</p></details>}
         {(row.state === 'DISPATCH_UNCERTAIN' || row.state === 'DISPATCHING') && <p>Do not resend or correct this card while its outcome is being checked.</p>}
         <div className="flex gap-3 flex-wrap">
-          {row.hasSupplierId && ['ACCEPTED', 'MAILED', 'DISPATCH_UNCERTAIN', 'DISPATCHING'].includes(row.state) && <button disabled={busy} className="underline" onClick={() => run('sync-delivery', { recipientId: row.id })}>Check supplier status</button>}
+          <SupplierClaimLink supplierId={row.supplierId} />
+          {row.supplierId && ['ACCEPTED', 'MAILED', 'DISPATCH_UNCERTAIN', 'DISPATCHING'].includes(row.state) && <button disabled={busy} className="underline" onClick={() => run('sync-delivery', { recipientId: row.id })}>Check supplier status</button>}
           {row.state === 'REFUND_PENDING' && <button disabled={busy} className="underline" onClick={() => run('reconcile-refund', { recipientId: row.id })}>Check refund status</button>}
           {row.state === 'REJECTED' && <>
             <button disabled={busy} className="underline" onClick={() => setAction({ row, type: 'refund', key: crypto.randomUUID(), reason: '', consent: false })}>Refund this card</button>

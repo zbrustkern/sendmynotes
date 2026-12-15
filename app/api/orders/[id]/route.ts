@@ -153,6 +153,7 @@ export async function GET(
       const purchaseMeasurement = await projectPurchaseMeasurementForOrder(order, order.purchaseMeasurement);
       const orderForResponse = stripPrivateRetention(stripPrivateOrderMedia(order)) as Order & { viewToken?: string };
       delete orderForResponse.viewToken;
+      delete orderForResponse.pricingHold;
       delete orderForResponse.socialAttribution;
       delete orderForResponse.checkoutStartedAt;
       delete orderForResponse.checkoutLineageId;

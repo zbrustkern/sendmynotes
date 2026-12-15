@@ -1,5 +1,7 @@
 "use client";
 
+import { SupplierClaimLink } from "./SupplierClaimLink";
+import { PricingHoldNotice } from "./PricingHoldNotice";
 import { FamilyControl } from "./FamilyControl";
 import { StudioMeasurementPanel } from "./StudioMeasurementPanel";
 import GroupPricePlan from "./GroupPricePlan";
@@ -36,6 +38,7 @@ type BatchRow = {
   paymentMode: string;
   buyerEmail: string | null;
   dispatchMode: "auto" | "manual_release";
+  pricingHold?: import("@/lib/large-order").PricingHold;
   dispatchStatus: string;
   dispatchError: string | null;
   preparedCardId: string | null;
@@ -77,6 +80,7 @@ type GlobalControl = {
 };
 
 const STATE_BADGES: Record<string, string> = {
+  pricing_hold: "bg-amber-50 text-amber-900 border-amber-300",
   queued: "bg-sky-50 text-sky-800 border-sky-200",
   pending: "bg-sky-50 text-sky-800 border-sky-200",
   dispatching: "bg-indigo-50 text-indigo-800 border-indigo-200",
@@ -312,6 +316,7 @@ export function WeddingBatchesPanel() {
           {batches.map((b) => {
             const isExpanded = expandedBatchId === b.batchId;
             const detail = detailByBatch[b.batchId];
+            const refundReview = b.dispatchStatus === "held" && b.pricingHold?.review === "refund";
             return (
               <div
                 key={b.batchId}
@@ -342,28 +347,30 @@ export function WeddingBatchesPanel() {
                       )}
                       {b.buyerEmail && <span>Buyer: {b.buyerEmail}</span>}
                     </div>
+                    <PricingHoldNotice hold={b.pricingHold} />
                     {b.dispatchError && (
                       <p className="text-xs text-rose-700 font-medium">{b.dispatchError}</p>
                     )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {b.dispatchStatus === "awaiting_release" && (
+                    {(b.dispatchStatus === "awaiting_release" || refundReview) && (
                       <button
                         type="button"
                         disabled={busyKey !== null || globalControl?.paused}
-                        onClick={() =>
-                          runAction(
+                        onClick={() => {
+                          if (refundReview && !window.confirm("Have you reviewed the refunds? Release only the remaining cards for paid fulfillment?")) return;
+                          void runAction(
                             `release_${b.batchId}`,
                             { action: "release", batchId: b.batchId },
                             `Batch ${b.batchId} released to dispatch queue.`,
                             isExpanded ? b.batchId : undefined,
-                          )
-                        }
+                          );
+                        }}
                         className="h-8 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
                       >
                         <Send className="w-3 h-3" />
-                        <span>Dispatch Batch</span>
+                        <span>{refundReview ? "Release remaining cards" : "Dispatch Batch"}</span>
                       </button>
                     )}
 
@@ -455,6 +462,7 @@ export function WeddingBatchesPanel() {
                                     HW: {d.supplierOrderId}
                                   </span>
                                 )}
+                                <SupplierClaimLink supplierId={d.supplierOrderId} />
                                 {d.refundStatus && (
                                   <span className="px-2 py-0.5 rounded bg-stone-200 text-stone-800 text-[10px] font-semibold">
                                     refund: {d.refundStatus}

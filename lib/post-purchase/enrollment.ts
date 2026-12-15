@@ -18,7 +18,8 @@ export function getPostPurchaseEligibility(order: Order, permission: string | un
   if (["unsubscribed", "bounced", "complained", "denied"].includes(permission || "")) return { eligible: false, reason: "unsubscribed" };
   if (permission !== "granted") return { eligible: false, reason: "permission_unknown" };
   if (alreadyEnrolled) return { eligible: false, reason: "already_enrolled" };
-  if (order.fulfillmentError || /fail|support|hold|cancel/i.test(`${order.status} ${order.fulfillmentStatus || ""}`)) return { eligible: false, reason: "paused_for_support" };
+  if (!order.fulfillmentError && order.fulfillmentStatus === "MULTI_SEND_PRICING_HOLD") return { eligible: false, reason: "mailing_unknown" };
+  if (order.fulfillmentError || /fail|support|hold|held|cancel/i.test(`${order.status} ${order.fulfillmentStatus || ""}`)) return { eligible: false, reason: "paused_for_support" };
   if (order.addressDeferred || order.address_deferred || order.status === "AWAITING_RECIPIENT_ADDRESS") return { eligible: false, reason: "address_pending" };
   const country = (order.quote?.countryCode || order.recipientAddress?.country || "US").toUpperCase();
   if (order.isInternationalPreview || !["US", "USA", "UNITED STATES"].includes(country)) return { eligible: false, reason: "mailing_unknown" };
