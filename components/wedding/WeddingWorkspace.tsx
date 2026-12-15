@@ -946,16 +946,7 @@ export function WeddingWorkspace({
               <ReviewPanel
                 {...props}
                 onAddRecipients={() => void navigate(1)}
-                onEditReturnAddress={async () => {
-                  await navigate(0);
-                  requestAnimationFrame(() => {
-                    const details = document.getElementById("wed-return-address") as HTMLDetailsElement | null;
-                    if (details) {
-                      details.open = true;
-                      details.querySelector("input")?.focus();
-                    }
-                  });
-                }}
+                registerFlush={registerFlush}
                 paymentReturn={paymentReturn.current}
                 fixRow={row=>{
                   if (!weddingAddressReady(row)) {setEditId(row.id); void navigate(1);return;}

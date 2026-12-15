@@ -906,6 +906,8 @@ export function WritingPanel(props: WritingProps) {
                   rowFlush.current = cb;
                 }}
                 onApprove={() => work(() => approve(person))}
+                sharedDirty={shared.dirty}
+                hasNext={visible.some(r => r.id !== person.id && !isApproved(p, r))}
                 busy={busy}
                 suggestion={suggestions[person.id]}
                 onAcceptSuggestion={() =>
@@ -985,6 +987,8 @@ function RowWriter({
   mutate,
   register,
   onApprove,
+  sharedDirty,
+  hasNext,
   busy,
   suggestion,
   onAcceptSuggestion,
@@ -994,6 +998,8 @@ function RowWriter({
   beforePersonal: () => Promise<boolean>;
   register: (cb: () => Promise<boolean>) => void;
   onApprove: () => Promise<void>;
+  sharedDirty: boolean;
+  hasNext: boolean;
   busy: boolean;
   suggestion?: string;
   onAcceptSuggestion: () => void;
@@ -1225,13 +1231,17 @@ function RowWriter({
           To approve this card: {issues.join(" ")}
         </p>
       )}
-      <button
-        className="wed-primary"
-        disabled={busy || !!issues.length}
-        onClick={() => void onApprove()}
-      >
-        Looks great — next card →
-      </button>
+      {isApproved(p, row) && !draft.dirty && !sharedDirty ? (
+        <p className="wed-pill wed-pill-ready" role="status">Note approved ✓</p>
+      ) : (
+        <button
+          className="wed-primary"
+          disabled={busy || !!issues.length}
+          onClick={() => void onApprove()}
+        >
+          {hasNext ? "Looks great — next card →" : "Approve this note"}
+        </button>
+      )}
     </>
   );
 }

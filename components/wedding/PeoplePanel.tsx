@@ -224,6 +224,118 @@ export function PeoplePanel(
     </button>
   );
 
+  const editor = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (adding || source?.id) editor.current?.scrollIntoView({ block: "start" });
+  }, [adding, newId, source?.id]);
+
+  const savedContacts = (
+    <details>
+      <summary>Add from your saved contacts</summary>
+      {user ? (
+        <>
+          <label>
+            Contact
+            <select
+              value={contact}
+              onChange={(e) => setContact(e.target.value)}
+            >
+              <option value="">Choose a saved address</option>
+              {account?.savedAddresses?.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {[a.firstName, a.lastName].join(" ")} · {a.city}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            disabled={!contact}
+            onClick={async () => {
+              const a = account?.savedAddresses?.find(
+                (a) => a.id === contact,
+              );
+              if (!a) return;
+              if (!(await newRow())) return;
+              setPrefill({
+                ...newWeddingHousehold("new"),
+                envelopeName: [a.firstName, a.lastName]
+                  .filter(Boolean)
+                  .join(" "),
+                insideName: a.firstName,
+                firstName: a.firstName,
+                lastName: a.lastName,
+                address: {
+                  address1: a.street1,
+                  address2: a.street2 || "",
+                  city: a.city,
+                  state: a.state,
+                  zip: a.zip,
+                  country: a.country || "",
+                },
+              });
+            }}
+          >
+            Review this recipient
+          </button>
+        </>
+      ) : (
+        <button onClick={signIn}>Sign in to use saved contacts</button>
+      )}
+    </details>
+  );
+  const envelopeList = (
+    <section className="wed-panel">
+      <h2>{pluralize(state.households.length, "envelope")}</h2>
+      <p className="wed-meta">
+        One card per envelope · up to 250 envelopes.
+      </p>
+      <label>
+        Find a recipient
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={issuesOnly}
+          onChange={(e) => setIssuesOnly(e.target.checked)}
+        />
+        Show recipients needing a quick check
+      </label>
+      {!visible.length && (
+        <p>
+          {state.households.length
+            ? "No matching recipients."
+            : "Add your first recipient or upload your list above."}
+        </p>
+      )}
+      <ul className="wed-list wed-scroll">
+        {visible.map((r) => {
+          const badge = guestStatusBadge(locked(r) ? { ...r, paidBatchId: r.paidBatchId || "locked" } : r, stagingReviewOnly);
+          return (
+            <li key={r.id}>
+              <button
+                onClick={async () => {
+                  if (!(await formSave.current())) return;
+                  setAdding(false);
+                  setPrefill(null);
+                  setLink("");
+                  onEdit(r.id);
+                }}
+              >
+                {r.envelopeName || "Unnamed recipient"}
+              </button>
+              <span className={badge.tone}>{badge.label}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+
   return (
     <>
       <div className="wed-actions">
@@ -269,110 +381,10 @@ export function PeoplePanel(
           />
         </section>
       )}
-      <details>
-        <summary>Add from your saved contacts</summary>
-        {user ? (
-          <>
-            <label>
-              Contact
-              <select
-                value={contact}
-                onChange={(e) => setContact(e.target.value)}
-              >
-                <option value="">Choose a saved address</option>
-                {account?.savedAddresses?.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {[a.firstName, a.lastName].join(" ")} · {a.city}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              disabled={!contact}
-              onClick={async () => {
-                const a = account?.savedAddresses?.find(
-                  (a) => a.id === contact,
-                );
-                if (!a) return;
-                if (!(await newRow())) return;
-                setPrefill({
-                  ...newWeddingHousehold("new"),
-                  envelopeName: [a.firstName, a.lastName]
-                    .filter(Boolean)
-                    .join(" "),
-                  insideName: a.firstName,
-                  firstName: a.firstName,
-                  lastName: a.lastName,
-                  address: {
-                    address1: a.street1,
-                    address2: a.street2 || "",
-                    city: a.city,
-                    state: a.state,
-                    zip: a.zip,
-                    country: a.country || "",
-                  },
-                });
-              }}
-            >
-              Review this recipient
-            </button>
-          </>
-        ) : (
-          <button onClick={signIn}>Sign in to use saved contacts</button>
-        )}
-      </details>
+      {!adding && savedContacts}
       <div className="wed-columns">
-        <section className="wed-panel">
-          <h2>{pluralize(state.households.length, "envelope")}</h2>
-          <p className="wed-meta">
-            One card per envelope · up to 250 envelopes.
-          </p>
-          <label>
-            Find a recipient
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={issuesOnly}
-              onChange={(e) => setIssuesOnly(e.target.checked)}
-            />
-            Show recipients needing a quick check
-          </label>
-          {!visible.length && (
-            <p>
-              {state.households.length
-                ? "No matching recipients."
-                : "Add your first recipient or upload your list above."}
-            </p>
-          )}
-          <ul className="wed-list wed-scroll">
-            {visible.map((r) => {
-              const badge = guestStatusBadge(locked(r) ? { ...r, paidBatchId: r.paidBatchId || "locked" } : r, stagingReviewOnly);
-              return (
-                <li key={r.id}>
-                  <button
-                    onClick={async () => {
-                      if (!(await formSave.current())) return;
-                      setAdding(false);
-                      setPrefill(null);
-                      setLink("");
-                      onEdit(r.id);
-                    }}
-                  >
-                    {r.envelopeName || "Unnamed recipient"}
-                  </button>
-                  <span className={badge.tone}>{badge.label}</span>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-        <section className="wed-note">
+        {!adding && envelopeList}
+        <section className="wed-note" ref={editor}>
           {source && !locked(source) && !weddingAddressReady(source) && (
             <div className="wed-notice">
               <strong>Missing their address?</strong>
@@ -407,6 +419,7 @@ export function PeoplePanel(
             />
           ) : (
             <>
+              {state.households.length > 0 && <button type="button" onClick={newRow}>Add another recipient</button>}
               <h2>Review an envelope</h2>
               <p>
                 Choose a recipient to check the mailing address, greeting and personal details.
@@ -459,6 +472,12 @@ export function PeoplePanel(
             </p>
           )}
         </section>
+        {adding && (
+          <div>
+            {savedContacts}
+            {state.households.length > 0 && envelopeList}
+          </div>
+        )}
       </div>
     </>
   );
@@ -573,6 +592,7 @@ function PersonForm({
         <label>
           Name on the envelope
           <input
+            autoFocus={!existing && !paid}
             placeholder={profile === "kids" ? "Sam Rivera" : profile === "corporate" ? "Morgan Rivera" : "Mr. & Mrs. David Rivera"}
             value={form.envelopeName}
             onChange={(e) =>

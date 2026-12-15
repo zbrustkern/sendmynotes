@@ -240,7 +240,7 @@ export default async function OccasionPage({ params, searchParams }: PageProps) 
 
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100/80 text-amber-900 border border-amber-300/60">
-                $9.00 Flat All-Inclusive
+                $9 per U.S. card
               </span>
             </div>
           </div>
@@ -272,7 +272,7 @@ export default async function OccasionPage({ params, searchParams }: PageProps) 
             </span>
             <span className="flex items-center gap-1 px-3 py-1 rounded-xl bg-white border border-stone-200 shadow-xs">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              $9.00 Flat All-Inclusive
+              $9 per U.S. card
             </span>
           </div>
         </section>

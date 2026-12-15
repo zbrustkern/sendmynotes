@@ -36,6 +36,7 @@ import {
 import type { MeasuredStudio } from "@/lib/wedding/measurement";
 import {CardFaces} from "./CardFaces";
 import type {FoldedOrientation} from "@/lib/handwrytten-text-policy";
+import { ReturnAddress, returnAddressIssue, useReturnAddress } from "./ReturnAddress";
 import { handFont } from "./CardPanel";
 import { weddingReceiptMailingStatus, weddingReceiptPaymentStatus } from "@/lib/wedding/receipt-status";
 
@@ -177,6 +178,7 @@ function PayForm({
   const count = batch.quote?.count ?? batch.count ?? 0;
   return (
     <form
+      id="wed-payment"
       className="wed-pay-form"
       onSubmit={async (e) => {
         e.preventDefault();
@@ -265,9 +267,28 @@ export function ReviewPanel({
   paymentReturn = false,
   fixRow,
   onAddRecipients,
-  onEditReturnAddress,
-}: PanelProps & { purchasingOpen: boolean; stagingReviewOnly?: boolean; paymentReturn?: boolean; fixRow: (row: Person) => void; onAddRecipients: () => void; onEditReturnAddress: () => void }) {
+  registerFlush,
+  mutate,
+}: PanelProps & { purchasingOpen: boolean; stagingReviewOnly?: boolean; paymentReturn?: boolean; fixRow: (row: Person) => void; onAddRecipients: () => void; registerFlush: (cb: () => Promise<boolean>) => () => void }) {
   const { user } = useAuth();
+  const sender = useReturnAddress(p, mutate);
+  useEffect(() => registerFlush(sender.flush), [registerFlush, sender.flush]);
+  const senderIssue = returnAddressIssue(sender.value);
+  const senderReady = !senderIssue && !sender.dirty;
+  const senderError = sender.status === "error" || sender.status === "conflict";
+  const senderSaving = !senderIssue && !senderReady && !senderError;
+  const senderAction = senderError ? "Review address" : senderSaving ? "Saving address…" : "Add return address";
+  function showSender() {
+    const details = document.getElementById("wed-return-address") as HTMLDetailsElement | null;
+    if (!details) return;
+    details.open = true;
+    if (senderError) {
+      details.querySelector('[role="alert"]')?.scrollIntoView({ block: "center" });
+      return;
+    }
+    details.scrollIntoView({ block: "start" });
+    details.querySelector("input")?.focus({ preventScroll: true });
+  }
   const isPurchasable = (row: Person) => !isWeddingSampleHousehold(row.id) && isReady(p, row);
   const ready = households.filter(isPurchasable);
   const paidCount = households.filter(
@@ -303,6 +324,7 @@ export function ReviewPanel({
     ),
     [promotionCode, setPromotionCode] = useState(""),
     [offerReference, setOfferReference] = useState(""),
+    [showEmailIssue, setShowEmailIssue] = useState(false),
     [buyerEmail, setBuyerEmail] = useState(() => user?.email || ""),
     [preview, setPreview] = useState(""),
     [batch, setBatch] = useState<Batch | null>(null),
@@ -328,6 +350,8 @@ export function ReviewPanel({
     offerReference,
     projectRevision: p.revision,
   });
+  const emailReady = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail.trim());
+  const needsSender = !batch?.batchId && !senderReady;
   const enabled =
     purchasingOpen && (batch ? batch.checkoutEnabled !== false : true);
 
@@ -451,7 +475,7 @@ export function ReviewPanel({
   useEffect(() => {
     const seq = ++quoteSeqRef.current;
     if (active) return;
-    if (selected.length === 0) {
+    if (!senderReady || selected.length === 0) {
       setBatch((b) => (b?.batchId ? b : null));
       return;
     }
@@ -474,7 +498,7 @@ export function ReviewPanel({
         });
     }, delay);
     return () => clearTimeout(timer);
-  }, [quoteKey, active]);
+  }, [quoteKey, active, senderReady]);
 
   async function openPaymentForm(targetBatch: Batch) {
     if (!targetBatch.batchId) return;
@@ -498,12 +522,16 @@ export function ReviewPanel({
     setBatch({ ...targetBatch, ...b });
   }
 
+  useEffect(() => {
+    if (batch?.clientSecret) document.getElementById("wed-payment")?.scrollIntoView({ block: "start" });
+  }, [batch?.clientSecret]);
+
   async function continueToPayment() {
     const trimmedEmail = buyerEmail.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setError(
-        "Enter a valid email address for your receipt and private tracker link.",
-      );
+    if (!senderReady) return showSender();
+    if (!emailReady) {
+      setShowEmailIssue(true);
+      document.getElementById("wed-receipt-email")?.focus();
       return;
     }
     if (!selected.length) {
@@ -597,7 +625,7 @@ export function ReviewPanel({
   const hasRealCards = ready.length > 0 || waitingCount > 0 || paidCount > 0 || refundedCount > 0;
   const summaryParts = hasRealCards
     ? [
-        `${ready.length} ready`,
+        needsSender && ready.length ? `${pluralize(ready.length, "card")} awaiting a return address` : `${ready.length} ready`,
         `${waitingCount} waiting for a note or address`,
         `${paidCount} paid`,
         ...(sampleRows.length > 0
@@ -618,8 +646,8 @@ export function ReviewPanel({
           <h2>Choose your cards</h2>
           {!batch?.batchId && <p className="wed-meta">
             Choose even one ready card to mail first.
-            {" "}<button type="button" className="wed-link" onClick={onEditReturnAddress}>
-              {p.returnAddress?.address1 ? "Review your return address" : "Add your personal return address"}
+            {" "}<button type="button" className="wed-link" onClick={showSender}>
+              {senderIssue ? "Add your personal return address" : "Review your return address"}
             </button>
           </p>}
           <p>
@@ -734,9 +762,15 @@ export function ReviewPanel({
           {!stagingReviewOnly && <OrderPolicyNotice count={batch?.batchId ? settledCount : selected.length} />}
           {!batch?.batchId && (
             <>
-              <label>
+              <fieldset disabled={busy}>
+                <ReturnAddress senderDraft={sender} font={handFont(p.handwriting)} showIssue />
+              </fieldset>
+              <label id="wed-receipt">
                 Email for receipt &amp; private tracker link
                 <input
+                  id="wed-receipt-email"
+                  aria-invalid={showEmailIssue && !emailReady}
+                  aria-describedby={showEmailIssue && !emailReady ? "wed-email-error" : undefined}
                   type="email"
                   required
                   autoComplete="email"
@@ -745,10 +779,12 @@ export function ReviewPanel({
                   disabled={busy}
                   onChange={(e) => {
                     setBuyerEmail(e.target.value);
-                    setError("");
                   }}
                 />
               </label>
+              {showEmailIssue && !emailReady && (
+                <p role="alert" className="wed-notice" id="wed-email-error">Enter a valid email for your receipt and private tracker link.</p>
+              )}
               {offerReference ? (
                 <p className="wed-notice">
                   Linked offer saved.{" "}
@@ -853,7 +889,11 @@ export function ReviewPanel({
               </ul>
             )}
             {!batch?.batchId &&
-              (enabled ? (
+              (needsSender && enabled ? (
+                <button type="button" className="wed-primary" onClick={showSender} disabled={busy || senderSaving}>
+                  {senderAction}
+                </button>
+              ) : enabled ? (
                 <button
                   type="button"
                   disabled={
@@ -862,6 +902,7 @@ export function ReviewPanel({
                     !(actor.role === "owner" || actor.canPay)
                   }
                   className="wed-primary"
+                  id="wed-checkout"
                   onClick={() => void work(continueToPayment)}
                 >
                   {busy
@@ -884,6 +925,7 @@ export function ReviewPanel({
                   type="button"
                   className="wed-primary"
                   disabled={busy}
+                  id="wed-checkout"
                   onClick={() => void work(() => openPaymentForm(batch))}
                 >
                   {stagingReviewOnly
@@ -970,9 +1012,19 @@ export function ReviewPanel({
             <strong>{pluralize(selected.length, "card")}</strong>
             <span className="wed-price"> · {totalLabel}</span>
           </div>
-          <a href="#wed-review-total" className="wed-primary">
-            {batch?.clientSecret ? "Finish payment" : "Continue to checkout"}
-          </a>
+          {needsSender ? (
+            <button type="button" className="wed-primary" onClick={showSender} disabled={busy || senderSaving}>
+              {senderAction}
+            </button>
+          ) : batch?.clientSecret ? (
+            <a href="#wed-payment" className="wed-primary">Payment details</a>
+          ) : !batch?.batchId && !emailReady ? (
+            <a href="#wed-receipt" className="wed-primary">Add receipt email</a>
+          ) : enabled && (!batch?.batchId || ["ready", "awaiting_payment"].includes(batch.status || "")) ? (
+            <a href="#wed-checkout" className="wed-primary">Go to checkout</a>
+          ) : (
+            <a href="#wed-review-total" className="wed-primary">Review total</a>
+          )}
         </div>
       )}
     </>

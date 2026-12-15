@@ -96,6 +96,24 @@ function harness(initial = complete(), locked = false) {
   return {
     calls, register, render, settle, row: () => row, done: () => done,
     text: () => content(tree),
+    sender() {
+      const { useReturnAddress, returnAddressIssue } = load("components/wedding/ReturnAddress.tsx");
+      slots.length = 0;
+      const project = { returnAddress: { ...domain.blankWeddingAddress(), firstName: "", lastName: "" }, revision: 1 };
+      return {
+        issue: returnAddressIssue,
+        render() {
+          cursor = 0;
+          const draft = useReturnAddress(project, async (action: string, input: any) => {
+            calls.push({ action, ...input });
+            Object.assign(project, input.patch, { revision: project.revision + 1 });
+            return { project };
+          });
+          while (effects.length) effects.shift()!();
+          return draft;
+        },
+      };
+    },
     field(label: string) {
       const wrapper = nodes(tree).find((node) => node.type === "label" && content(node).trim().startsWith(label));
       assert.ok(wrapper, `field ${label} exists`);
@@ -136,6 +154,24 @@ function harness(initial = complete(), locked = false) {
 async function main() {
   let checks = 0;
   async function check(label: string, run: () => Promise<void>) { await run(); checks++; console.log(`PASS ${label}`); }
+  await check("Card and Review share a US sender draft that becomes ready after the first save", async () => {
+    const h = harness();
+    const sender = h.sender();
+    const draft = sender.render();
+    assert.ok(sender.issue(draft.value));
+    draft.update({ ...complete().address, country: "", firstName: "Sam", lastName: "" });
+    const edited = sender.render();
+    assert.equal(edited.dirty, true);
+    assert.equal(await edited.flush(), true);
+    const saved = sender.render();
+    assert.equal(saved.dirty, false);
+    assert.equal(saved.value.country, "US");
+    assert.equal(h.calls[0].patch.returnAddress.country, "US");
+    assert.equal(sender.issue(saved.value), "");
+    for (const key of ["firstName", "address1", "city", "state", "zip", "country"])
+      assert.ok(sender.issue({ ...saved.value, [key]: "" }), key);
+    assert.ok(sender.issue({ ...saved.value, state: "Invalid" }));
+  });
   await check("explicit Save confirms a valid manual recipient after autosave is clean", async () => {
     const h = harness();
     h.edit("Name on the envelope", "Avery Fictional II");
@@ -266,6 +302,23 @@ async function main() {
       assert.match(content(buttons[0]), profile === "kids" ? /^Add a recipient$/ : /^Upload your/);
       assert.ok(buttons.some((button) => content(button) === "Paste from spreadsheet"));
       assert.equal(nodes(panel).some((node) => node.type === "ListImport"), profile !== "kids");
+    }
+  });
+  await check("manual entry opens before contacts and existing envelopes without an empty search panel", async () => {
+    for (const profile of ["wedding", "corporate", "kids"] as const) {
+      for (const rows of [[], [complete()]]) {
+        const panel = harness().panel(profile, rows);
+        const add = nodes(panel.render()).find(node => node.type === "button" && content(node) === "Add a recipient")!;
+        await add.props.onClick();
+        const view = panel.render();
+        const order = nodes(view);
+        const formIndex = order.indexOf(panel.form(view)!);
+        assert.ok(formIndex >= 0);
+        assert.ok(order.findIndex(node => node.type === "summary" && content(node).includes("saved contacts")) > formIndex);
+        const search = order.findIndex(node => node.props.type === "search");
+        assert.ok(rows.length ? search > formIndex : search === -1);
+        assert.equal(order.some(node => node.type === "ListImport"), false);
+      }
     }
   });
   await check("the quick-check filter honors explicit greetings and greeting review holds", async () => {

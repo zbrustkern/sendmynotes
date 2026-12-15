@@ -988,8 +988,11 @@
 .wed td:last-child {
   padding-right: 0;
 }
-#wed-review-total {
+#wed-review-total, #wed-receipt, #wed-payment, #wed-return-address {
   scroll-margin-top: 20px;
+}
+#wed-checkout {
+  scroll-margin-top: min(42vh, 320px);
 }
 .wed-price {
   white-space: nowrap;
@@ -1390,14 +1393,15 @@
   .wed:has(.wed-front-next) {
     padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
   }
-  .wed:has(.wed-front-next) :is(input,textarea,button,summary,select,a) {
+  .wed:has(.wed-front-next, .wed-sticky-summary) :is(input,textarea,button,summary,select,a) {
     scroll-margin-bottom: calc(105px + env(safe-area-inset-bottom, 0px));
   }
-  .wed-sticky-summary a.wed-primary {
+  .wed-sticky-summary .wed-primary {
+    max-width: 58%;
     min-height: 40px;
     padding: 0.45rem 0.8rem;
     font-size: 0.86rem;
-    white-space: nowrap;
+    white-space: normal;
   }
   .wed-personal-mode > .wed-note {
     order: -1;

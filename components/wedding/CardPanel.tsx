@@ -22,10 +22,8 @@ import {
   weddingFontCssFamily,
   weddingFontDisplayName,
 } from "@/lib/wedding/fonts";
-import { AddressFields } from "./AddressFields";
-import { SaveStatus, useWeddingDraft } from "./useWeddingDraft";
+import { ReturnAddress, useReturnAddress } from "./ReturnAddress";
 import {
-  blankAddress,
   needsJpegCopy,
   noteFor,
   errorMessage,
@@ -38,7 +36,6 @@ import {
   type Cover,
   type PanelProps,
   type Project,
-  type Sender,
 } from "./client";
 
 export const handFont = weddingFontCssFamily;
@@ -279,23 +276,7 @@ export function CardPanel({
     notify("Your card front is saved.");
   };
 
-  const senderDraft = useWeddingDraft<Sender>(
-    p.returnAddress || {
-      ...blankAddress,
-      country: "US",
-      firstName: "",
-      lastName: "",
-    },
-    p.revision,
-    async (value, revision) => {
-      const r = await mutate("saveProject", {
-        revision,
-        patch: { returnAddress: { ...value, country: "US" } },
-      });
-      latest.current = r.project as Project;
-      return latest.current.revision;
-    },
-  );
+  const senderDraft = useReturnAddress(p, mutate, latest);
   async function commitFront(confirmDefault: boolean) {
     if (!(await senderDraft.flush())) throw new Error("Save your return address before continuing.");
     const current = latest.current;
@@ -361,32 +342,6 @@ export function CardPanel({
   const scale = fit === "cover" ? Math.max(ratio/imageRatio, 1) * zoom : Math.min(ratio/imageRatio, 1);
   const imageWidth = imageRatio * scale / ratio * 100;
   const imageHeight = scale * 100;
-  const returnName = [senderDraft.value.firstName, senderDraft.value.lastName]
-    .filter(Boolean)
-    .join(" ")
-    .trim();
-  const returnReady = Boolean(
-    returnName &&
-      senderDraft.value.address1?.trim() &&
-      senderDraft.value.city?.trim() &&
-      senderDraft.value.state?.trim() &&
-      senderDraft.value.zip?.trim(),
-  );
-  const returnPreviewText = [
-    returnName || "Your name",
-    senderDraft.value.address1?.trim() || "123 Maple Street",
-    senderDraft.value.address2?.trim(),
-    [
-      senderDraft.value.city?.trim() || "Chicago",
-      senderDraft.value.state?.trim() || "IL",
-      senderDraft.value.zip?.trim() || "60601",
-    ]
-      .filter(Boolean)
-      .join(" "),
-  ]
-    .filter(Boolean)
-    .join("\n");
-
   return (
     <div className="wed-columns">
       <section ref={editor} className="wed-panel wed-cover-editor" style={viewportHeight?{'--wed-editor-height':`${viewportHeight}px`} as CSSProperties:undefined}>
@@ -686,67 +641,7 @@ export function CardPanel({
           {sampleNote || "Your note will appear here."}
         </pre>
 
-        <details id="wed-return-address">
-          <summary>
-            <span>Your return address</span>
-            <span
-              className={
-                returnReady
-                  ? "wed-pill wed-pill-ready"
-                  : "wed-pill wed-pill-warn"
-              }
-            >
-              {returnReady ? `${returnName} ✓` : "Required before mailing"}
-            </span>
-          </summary>
-          <div
-            className="wed-return-preview"
-            style={{ fontFamily: handFont(activeFontId) }}
-            aria-label="Live return address preview"
-          >
-            {returnPreviewText}
-          </div>
-          <div className="wed-mini-grid">
-            <label>
-              Names on your envelope
-              <input
-                placeholder="e.g., Claire & Jordan Miller or The Millers"
-                value={senderDraft.value.firstName}
-                onChange={(e) =>
-                  senderDraft.update({
-                    ...senderDraft.value,
-                    firstName: e.target.value,
-                  })
-                }
-              />
-            </label>
-            <label>
-              Last name (optional — skip if included above)
-              <input
-                value={senderDraft.value.lastName}
-                onChange={(e) =>
-                  senderDraft.update({
-                    ...senderDraft.value,
-                    lastName: e.target.value,
-                  })
-                }
-              />
-            </label>
-          </div>
-          <AddressFields
-            domestic
-            value={senderDraft.value}
-            onChange={(a) => senderDraft.update({ ...senderDraft.value, ...a })}
-          />
-          <SaveStatus
-            draft={senderDraft}
-            other={
-              <p>
-                {Object.values(senderDraft.server).filter(Boolean).join(", ")}
-              </p>
-            }
-          />
-        </details>
+        <ReturnAddress senderDraft={senderDraft} font={handFont(activeFontId)} />
       </section>
     </div>
   );

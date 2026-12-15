@@ -184,7 +184,7 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
           </span>
           <span className="flex items-center gap-1 px-3 py-1 rounded-xl bg-white border border-stone-200 shadow-xs">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            $9.00 Flat All-Inclusive
+            $9 per U.S. card
           </span>
         </div>
       </section>

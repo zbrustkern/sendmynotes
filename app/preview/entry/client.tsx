@@ -98,6 +98,15 @@ export function EntryPrototypeClient({
   initialStep,
 }: EntryPrototypeClientProps = {}) {
   const searchParams = useSearchParams();
+  const embeddedFlow = useRef<HTMLDivElement>(null);
+  const scrollToStep = useCallback((behavior: ScrollBehavior) => {
+    if (!embeddedFlow.current) {
+      window.scrollTo({ top: 0, behavior });
+      return;
+    }
+    // Let the new step lay out before scrolling past the occasion introduction.
+    requestAnimationFrame(() => embeddedFlow.current?.scrollIntoView({ block: "start", behavior }));
+  }, []);
   const [isMultiSendFeatureEnabled, setIsMultiSendFeatureEnabled] = useState(multiSendEnabled === true);
   useEffect(() => {
     if (typeof multiSendEnabled === "boolean") { setIsMultiSendFeatureEnabled(multiSendEnabled); return; }
@@ -1102,13 +1111,13 @@ export function EntryPrototypeClient({
       if (stepParam && validSteps.includes(stepParam)) {
         setStep(stepParam);
         dispatch({ type: "SET_STEP", payload: stepParam });
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        scrollToStep("smooth");
       }
     };
 
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [dispatch]);
+  }, [dispatch, scrollToStep]);
 
   const privatePreviewReady = Boolean(
     draft.uploadSelection && user?.uid && draft.uploadOwnerUid === user.uid &&
@@ -1414,7 +1423,7 @@ export function EntryPrototypeClient({
         "",
         nextUrl
       );
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      scrollToStep("smooth");
     }
   };
 
@@ -1626,7 +1635,7 @@ export function EntryPrototypeClient({
         "",
         nextUrl
       );
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      scrollToStep("smooth");
     }
   };
 
@@ -1659,10 +1668,10 @@ export function EntryPrototypeClient({
           "",
           nextUrl
         );
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        scrollToStep("smooth");
       }
     }
-  }, [step, dispatch]);
+  }, [step, dispatch, scrollToStep]);
 
   // Validate address and transition to checkout (never disable button silently without explanation)
   const handleAddressSubmit = () => {
@@ -2059,7 +2068,7 @@ export function EntryPrototypeClient({
           "",
           nextUrl
         );
-        window.scrollTo({ top: 0, behavior: "instant" });
+        scrollToStep("instant");
       }
       return true;
     } catch (err) {
@@ -2317,7 +2326,7 @@ export function EntryPrototypeClient({
       } catch {
         // ignore
       }
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      scrollToStep("smooth");
     }
   };
 
@@ -2410,7 +2419,7 @@ export function EntryPrototypeClient({
   }
 
   return (
-    <div className={`min-h-screen bg-white text-stone-900 flex flex-col antialiased relative ${embedded ? "rounded-3xl border border-stone-200/90 shadow-xs overflow-hidden" : ""}`}>
+    <div ref={embedded ? embeddedFlow : undefined} className={`min-h-screen bg-white text-stone-900 flex flex-col antialiased relative ${embedded ? "scroll-mt-20 rounded-3xl border border-stone-200/90 shadow-xs overflow-hidden" : ""}`}>
       {/* 1. COMPACT SENDMYNOTES FLOW HEADER (suppressed when embedded in an occasion/scenario landing page with its own navbar) */}
       {!embedded && <FlowHeader showClearDraft={true} onClearDraft={resetEntireFlow} orderTotalCents={step === "pay" && orderId && !pricePending ? amountInCents : undefined} resetDisabled={paymentInFlight || isOrderConfirmed} />}
 

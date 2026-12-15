@@ -266,7 +266,7 @@ export default async function ScenarioPage({ params, searchParams }: PageProps) 
 
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100/80 text-amber-900 border border-amber-300/60">
-                $9.00 Flat All-Inclusive
+                $9 per U.S. card
               </span>
             </div>
           </div>
@@ -306,18 +306,6 @@ export default async function ScenarioPage({ params, searchParams }: PageProps) 
 
         {/* INTERACTIVE BUILDER (PRE-SEEDED) */}
         <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <div className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-4 mb-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-amber-950">
-            <div className="flex items-center gap-2">
-              <span className="text-base">✨</span>
-              <span>
-                <strong>Pre-seeded template loaded:</strong> Tasteful stationery art, sentiment, and etiquette note ready for your personal touch.
-              </span>
-            </div>
-            <span className="text-[11px] text-amber-800 font-medium">
-              Curated Etiquette Template • Ready to Personalize
-            </span>
-          </div>
-
           <Suspense
             fallback={
               <div className="min-h-[500px] bg-white rounded-3xl border border-stone-200 shadow-sm flex items-center justify-center p-8">
