@@ -1,5 +1,6 @@
 "use client";
 
+import { marketingPageContext, observeMarketingEntry } from "@/lib/marketing-policy";
 import { isPrivateStudioEntry } from "@/lib/wedding/measurement";
 import { useEffect, useRef, Suspense } from "react";
 import { useSearchParams, usePathname } from "next/navigation";
@@ -246,6 +247,7 @@ export function getStoredAttribution(): OrderAttribution | null {
 }
 
 function AttributionTrackerInner() {
+  observeMarketingEntry();
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const followupReference = searchParams.get("followupRef");
@@ -256,7 +258,8 @@ function AttributionTrackerInner() {
   // Campaign attribution is first-party and allowlisted. Coupon/link URLs still
   // retain safe UTM/click evidence, while bearer tokens and private routes do not.
   const acquisitionCaptureBlocked = studioPrivate || isPrivatePaymentPath || pathname === "/email/unsubscribe" || searchParams.has("token");
-  const isFirstRender = useRef(true);
+  const metaPath = useRef(typeof window === "undefined" ? "" : window.location.pathname);
+  const lastPageView = useRef<string | null>(null);
   const legacyDocumentEntry = useRef(true);
   const v2DocumentEntry = useRef(true);
   const socialDocumentEntry = useRef(true);
@@ -275,41 +278,35 @@ function AttributionTrackerInner() {
     return () => { active = false; };
   }, [followupReference]);
 
-  // Track Meta Pixel PageView on client-side route transitions (SPA navigation)
+  // Recheck the actual URL and both consent stores at dispatch, including late tags.
   useEffect(() => {
-    if (isPrivateTrackingPath) return;
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
-      return;
-    }
-    // Subsequent client-side route transitions
-    trackMetaPageView();
-  }, [isPrivateTrackingPath, pathname]);
+    if (typeof window === "undefined") return;
+    const previous = metaPath.current;
+    metaPath.current = window.location.pathname;
+    if (previous !== window.location.pathname && marketingPageContext()) trackMetaPageView();
+  }, [pathname, searchParams]);
 
-  // Tags can already be loaded when SPA navigation enters a private query URL.
-  // Send explicit page views with a path-only location so query values never
-  // become the referrer/page_location implicitly captured by the tag.
   useEffect(() => {
-    if (typeof window === "undefined" || isPrivateTrackingPath || !GA4_MEASUREMENT_ID) return;
-    const safePath = sanitizeUrlOrPath(pathname || window.location.pathname) || "/";
+    if (typeof window === "undefined" || !GA4_MEASUREMENT_ID) return;
+    const href = window.location.href;
     let active = true;
     let attempts = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const sendSafePageView = () => {
-      if (!active) return;
+      if (!active || window.location.href !== href || lastPageView.current === href) return;
+      const context = marketingPageContext();
+      if (!context) return;
       const win = window as unknown as { gtag?: (...args: unknown[]) => void };
       if (typeof win.gtag !== "function") {
         if (++attempts < 12) timer = setTimeout(sendSafePageView, 250);
         return;
       }
-      win.gtag("event", "page_view", {
-        page_location: `${window.location.origin}${safePath}`,
-        page_path: safePath,
-      });
+      win.gtag("event", "page_view", context);
+      lastPageView.current = href;
     };
     sendSafePageView();
     return () => { active = false; if (timer) clearTimeout(timer); };
-  }, [isPrivateTrackingPath, pathname]);
+  }, [pathname, searchParams]);
 
   useEffect(() => {
     const isDocumentEntry = legacyDocumentEntry.current;

@@ -1,5 +1,6 @@
 "use client";
 
+import { marketingConsentAllowed, marketingUrlIsPrivate } from "@/lib/marketing-policy";
 import { getStoredAttribution } from "@/components/AttributionTracker";
 import { GA4_MEASUREMENT_ID, GOOGLE_ADS_CONVERSION_LABEL, GOOGLE_ADS_ID } from "@/lib/google-ads";
 import { sanitizeAttributionSnapshot } from "@/lib/attribution-classifier";
@@ -8,7 +9,7 @@ import { safeSocialPath } from "@/lib/stats/social-touch";
 import { classifyTrafficProvenance, resolveConsentState } from "@/lib/journey-identity";
 import { trackMetaInitiateCheckout, trackMetaViewContent } from "@/lib/meta-ads";
 import { getSessionId, isFounderDevice, trackEventV2 } from "@/lib/telemetry";
-import { isPrivateStudioEntry, STUDIO_MEASUREMENT_VERSION, STUDIO_ORIGIN, type MeasuredStudio } from "./measurement";
+import { STUDIO_MEASUREMENT_VERSION, STUDIO_ORIGIN, type MeasuredStudio } from "./measurement";
 import { STUDIO_PROFILES, type StudioProfileId } from "./profiles";
 
 export type WeddingFunnelEventName =
@@ -82,11 +83,7 @@ export function trackWeddingFunnelEvent(
 function studioMetaAllowed() {
   const current = window.location;
   if (!current || !safeSocialPath(current.pathname)) return false;
-  const query = new URLSearchParams(current.search);
-  return !isPrivateStudioEntry(current.pathname, query, current.hash) &&
-    !query.getAll("return").includes("payment") &&
-    !new URLSearchParams(current.hash?.replace(/^#/, "")).has("wedding") &&
-    !["token", "viewToken", "discount", "code", "promo", "followupRef", "payment_intent", "payment_intent_client_secret", "redirect_status", "transfer", "transferToken", "secret"].some(key => query.has(key));
+  return !marketingUrlIsPrivate(new URL(current.href));
 }
 
 export function trackWeddingLanding(studio: StudioProfileId, stagingReviewOnly: boolean, founderPreview = false) {
@@ -95,6 +92,7 @@ export function trackWeddingLanding(studio: StudioProfileId, stagingReviewOnly: 
     stagingReviewOnly,
     uniqueBy: getSessionId(),
   })) return;
+  if (!marketingConsentAllowed()) return;
   const profile = STUDIO_PROFILES[studio];
   trackMetaViewContent({ contentId: studio, contentName: profile.label, contentUrl: STUDIO_ORIGIN + profile.path });
 }
@@ -161,7 +159,7 @@ export function trackWeddingReservation(params: BatchMeasurement & {
   }, {
     stagingReviewOnly: params.stagingReviewOnly,
     uniqueBy: params.batchId,
-  }) || !studioMetaAllowed()) return;
+  }) || !studioMetaAllowed() || !marketingConsentAllowed()) return;
   const profile = STUDIO_PROFILES[params.studioProfile];
   trackMetaInitiateCheckout({
     contentName: profile.label,
@@ -186,6 +184,7 @@ const purchaseKey = (batchId: string, destination: PurchaseDestination) =>
 function purchaseSuppression(params: BatchMeasurement): string | undefined {
   const suppression = measurementSuppression(params.stagingReviewOnly);
   if (suppression) return suppression;
+  if (!marketingConsentAllowed()) return "consent_suppressed";
   if (params.founderTest || params.sampleBatch) return "non_customer";
   if (params.measurementRestricted) return "consent_suppressed";
   if (!studioMetaAllowed()) return "private_path";

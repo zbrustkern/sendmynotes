@@ -36,7 +36,7 @@ export function getThankYouPageMetadata(): Metadata {
 }
 
 const previewImages = {
-  wedding: {url: "/wedding/hero-handwritten-note.jpg", width: 960, height: 960, alt: "Handwritten thank-you note written in real blue pen and ink on folded white cardstock"},
+  wedding: {url: "/wedding/hero-wedding-photo.jpg", width: 680, height: 880, alt: "Newlyweds walking through a sunlit garden"},
   corporate: {url: "/presets/thinking-of-you-misty-pines.jpg", width: 1275, height: 1650, alt: "Pine trees on a personal correspondence card"},
   kids: {url: "/presets/birthday-balloons.jpg", width: 896, height: 1200, alt: "Birthday balloons on a thank-you card"},
 };
@@ -47,7 +47,7 @@ export function getStudioPageMetadata(profile: StudioProfileId, occasion?: Group
   const description = profile === "wedding" ? WEDDING_PAGE_DESCRIPTION : studio.description;
   const canonical = "https://sendmynotes.com" + studio.path;
   const image = profile === "corporate" && occasion === "christmas-thank-you"
-    ? {url: "/presets/thank-you-laurel-wreath.jpg", alt: "Laurel wreath Christmas thank-you card"}
+    ? {url: "/presets/thank-you-laurel-wreath.jpg", width: 1275, height: 1650, alt: "Laurel wreath Christmas thank-you card"}
     : previewImages[profile];
   return {
     title: {absolute: title}, description,

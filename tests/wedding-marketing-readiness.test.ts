@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import sharp from "sharp";
 import { isFirestoreMock, firestoreDb } from "../lib/firebase-admin";
 import { GET, POST } from "../app/api/wedding/project/route";
 import { weddingAddressReady, resolveWeddingNote, weddingWordingIssues, WEDDING_DAY, type WeddingHousehold, type WeddingProject } from "../lib/wedding/domain";
@@ -40,7 +41,22 @@ async function run(){
   }
   assert.ok(isPrivateStudioEntry(CHRISTMAS_PATH,new URLSearchParams("return=payment")));
   assert.ok(isPrivateStudioEntry(CHRISTMAS_PATH,new URLSearchParams(),"#wedding=private"));
-  assert.equal(getStudioPageMetadata("corporate",occasion).alternates?.canonical, url.origin+CHRISTMAS_PATH);
+  const christmas = getStudioPageMetadata("corporate", occasion);
+  assert.equal(christmas.alternates?.canonical, url.origin+CHRISTMAS_PATH);
+  for (const [meta, path] of [
+    [christmas, "/presets/thank-you-laurel-wreath.jpg"],
+    [getStudioPageMetadata("corporate"), "/presets/thinking-of-you-misty-pines.jpg"],
+    [getStudioPageMetadata("kids"), "/presets/birthday-balloons.jpg"],
+  ] as const) {
+    const { width, height, format } = await sharp("public" + path).metadata();
+    assert.equal(format, "jpeg");
+    const images = meta.openGraph?.images;
+    assert.ok(Array.isArray(images) && images.length === 1);
+    const [image] = images;
+    assert.ok(typeof image === "object" && "alt" in image && image.alt);
+    assert.deepEqual(image, { url: path, width, height, type: "image/jpeg", alt: image.alt });
+    assert.deepEqual(meta.twitter?.images, [path]);
+  }
   assert.equal(getStudioPageMetadata("corporate").alternates?.canonical,url.origin+"/send/group");
   assert.deepEqual([5,8,10,11,12,20,25,26,50,99,100].map(n=>n*flatCardRate(n)),[4500,7200,9000,8250,9000,15000,18750,18200,35000,69300,65000]);
   const create={action:"create",new:true,sample:true};

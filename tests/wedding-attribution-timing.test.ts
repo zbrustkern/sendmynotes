@@ -1,3 +1,4 @@
+import { policyHarness } from './support/marketing-policy-browser';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -14,21 +15,25 @@ function harness(path:string) {
   // Deliberately stale router state: emulate native history.replaceState without a router update.
   const query=new URLSearchParams(win.location.search);
   const jsx=(_type:unknown,props:any)=>props;
+  const env:any={};
+  win.localStorage={getItem:()=>state.consent==='gpc_restricted'?'denied':state.consent};
+  win.sessionStorage={getItem:()=>null};
+  const {policy,nav}=policyHarness(win,env);
   const modules:Record<string,unknown>={
     'react':{useEffect:(effect:()=>void)=>effects.push(effect),useState:()=>[state.safeHref,(value:string|null)=>{state.safeHref=value;}]},
     'react/jsx-runtime':{jsx,jsxs:jsx},'next/script':{},
     'next/navigation':{usePathname:()=>win.location.pathname,useSearchParams:()=>query},
     '@/lib/google-ads':{GOOGLE_TAG_ID:'GT-SYNTHETIC',GOOGLE_ADS_ID:'AW-SYNTHETIC',GA4_MEASUREMENT_ID:'G-SYNTHETIC'},
     '@/lib/meta-ads':{META_PIXEL_ID:'SYNTHETIC'}, '@/lib/journey-identity':{resolveConsentState:()=>state.consent,SMN_CONSENT_KEY:'smn_privacy_consent'},
-    '@/lib/wedding/measurement':{isPrivateStudioEntry},
+    '@/lib/wedding/measurement':{isPrivateStudioEntry}, '@/lib/marketing-policy':policy,
   };
-  const exports:any={};const env:any={};
+  const exports:any={};
   vm.runInNewContext(compiled,{exports,require:(name:string)=>{assert.ok(name in modules);return modules[name];},window:win,URL,URLSearchParams,
     process:{env},setTimeout:(run:()=>void)=>{const id=++serial;timers.set(id,run);return id;},clearTimeout:(id:number)=>timers.delete(id)});
   const render=()=>exports.MarketingScripts();
   const mount=()=>{const result=render();effects.shift()!();return result;};
   const tick=()=>{const pending=[...timers.values()];timers.clear();pending.forEach(run=>run());};
-  return {win,state,env,render,mount,tick,pending:()=>timers.size};
+  return {win,state,env,policy,nav,render,mount,tick,pending:()=>timers.size};
 }
 function sourceNode(file:string,match:(node:ts.Node)=>boolean) {
   const source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
@@ -47,18 +52,25 @@ async function main() {
     assert.equal(h.win.location.search,'');assert.equal(paymentReturn.current,true);assert.equal(privateEntry.current,true);
     h.tick();const tags=h.render();assert.equal(tags.children.length,3,'Tags mount after real address-bar cleanup despite stale router query');
     assert.equal(tags.children[0].referrerPolicy,'no-referrer');
-    const tagContext:any={location:h.win.location,navigator:{},URLSearchParams,Date,localStorage:{getItem:()=>null},sessionStorage:{getItem:()=>null}};tagContext.window=tagContext;
+    const tagContext:any={window:h.win, navigator:{}, URL, URLSearchParams, Date};
+    Object.defineProperty(tagContext,'gtag',{get:()=>h.win.gtag});
     for(const tag of tags.children.slice(1)) {
       const code=tag.dangerouslySetInnerHTML.__html;
       assert.equal(code.includes('synthetic-secret'),false);
-      const privateContext:any={location:new URL('https://sendmynotes.com'+path+'?return=payment&payment_intent_client_secret=synthetic-secret'),navigator:{},URLSearchParams};privateContext.window=privateContext;
-      vm.runInNewContext(code,privateContext);assert.equal(privateContext.gtag,undefined);assert.equal(privateContext.fbq,undefined);
-      const withdrawn:any={location:h.win.location,navigator:{},URLSearchParams,localStorage:{getItem:()=> 'denied'},sessionStorage:{getItem:()=>null}};
-      withdrawn.window=withdrawn;
-      vm.runInNewContext(code,withdrawn);assert.equal(withdrawn.gtag,undefined);assert.equal(withdrawn.fbq,undefined);
+      const clean=h.win.location;
+      h.win.location=new URL('https://sendmynotes.com'+path+'?return=payment&payment_intent_client_secret=synthetic-secret');
+      vm.runInNewContext(code,tagContext);assert.equal(h.win.gtag,undefined);assert.equal(h.win.fbq,undefined);
+      h.win.location=clean;h.state.consent='denied';
+      vm.runInNewContext(code,tagContext);assert.equal(h.win.gtag,undefined);assert.equal(h.win.fbq,undefined);
+      h.state.consent='granted';
     }
     vm.runInNewContext(tags.children[1].dangerouslySetInnerHTML.__html,tagContext);
-    assert.equal(typeof tagContext.gtag,'function');assert.equal(JSON.stringify(tagContext.dataLayer).includes('synthetic-secret'),false);
+    assert.equal(typeof h.win.gtag,'function');assert.equal(JSON.stringify(h.win.dataLayer).includes('synthetic-secret'),false);
+    for(const args of h.win.dataLayer) if(args[0]==='config') {
+      assert.equal(args[2].page_location,'https://sendmynotes.com'+path);assert.equal(args[2].page_referrer,'');
+    }
+    const tracker=trackerHarness(h);tracker.attach();tracker.render();tracker.render();
+    assert.equal(tracker.calls.length,1);assert.equal(tracker.calls[0][2].page_location,'https://sendmynotes.com'+path);assert.equal(tracker.calls[0][2].page_referrer,'');
     for(const consent of ['denied','gpc_restricted']){h.state.consent=consent;assert.equal(h.render(),null);}h.state.consent='granted';
     h.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY='true';assert.equal(h.render(),null);
   }
@@ -89,4 +101,96 @@ async function main() {
   }
   console.log('Attribution timing: real Stripe-return cleanup, safe script mount, deferred initializer guards, reconciliation and public link IDs passed.');
 }
+
+// Execute the real tracker component's marketing effects with hook and tag spies.
+const trackerSource=sourceNode('components/AttributionTracker.tsx',node=>ts.isFunctionDeclaration(node)&&node.name?.text==='AttributionTrackerInner');
+function trackerHarness(h:ReturnType<typeof harness>) {
+  const refs:any[]=[];let cursor=0;const effects:Array<()=>any>=[];let cleanups:Array<()=>void>=[];
+  const calls:any[]=[];let meta=0;const timers=new Map<number,()=>void>();let serial=0;
+  const context:any={window:h.win,location:h.win.location,URL,URLSearchParams,GA4_MEASUREMENT_ID:'G-SYNTHETIC',isPrivateStudioEntry,
+    observeMarketingEntry:h.policy.observeMarketingEntry,marketingPageContext:h.policy.marketingPageContext,
+    useSearchParams:()=>new URLSearchParams(h.win.location.search),usePathname:()=>h.win.location.pathname,
+    useRef:(value:any)=>refs[cursor++]??(refs[cursor-1]={current:value}),
+    useEffect:(effect:()=>any)=>{if(/sendSafePageView|metaPath.current/.test(effect.toString()))effects.push(effect);},
+    trackMetaPageView:()=>{meta++;},setTimeout:(run:()=>void)=>{const id=++serial;timers.set(id,run);return id;},clearTimeout:(id:number)=>timers.delete(id),
+  };
+  vm.createContext(context);vm.runInContext(compile(trackerSource),context);
+  function render(){cleanups.forEach(fn=>fn());cleanups=[];effects.length=0;cursor=0;context.location=h.win.location;context.AttributionTrackerInner();for(const effect of effects){const cleanup=effect();if(cleanup)cleanups.push(cleanup);}}
+  return {render,calls,attach:()=>{h.win.gtag=(...args:any[])=>calls.push(args);},meta:()=>meta,pending:()=>timers.size,
+    tick:()=>{const runs=[...timers.values()];timers.clear();runs.forEach(run=>run());}};
+}
+for(const path of ['/','/thank-you/wedding','/thank-you/kids-birthday','/send/group','/send/group/christmas-thank-you']) {
+  for(const id of ['gclid','wbraid','gbraid','']) {
+    const query=id?`?${id}=Valid-click_1.~-&utm_source=google&utm_medium=cpc&utm_campaign=winter&utm_content=card&utm_term=thanks&unknown=synthetic-secret`:'';
+    const h=harness(path+query);h.mount();const tags=h.render();
+    const context:any={window:h.win,Date};Object.defineProperty(context,'gtag',{get:()=>h.win.gtag});
+    vm.runInNewContext(tags.children[1].dangerouslySetInnerHTML.__html,context);
+    const configs=h.win.dataLayer.filter((args:any)=>args[0]==='config');assert.equal(configs.length,3);
+    assert.deepEqual(Array.from(configs,(args:any)=>args[1]),['GT-SYNTHETIC','AW-SYNTHETIC','G-SYNTHETIC']);
+    for(const args of configs){const url=new URL(args[2].page_location);assert.equal(url.pathname,path);assert.equal(url.searchParams.get(id),id?'Valid-click_1.~-':null);assert.equal(args[2].send_page_view,false);assert.equal(args[2].page_referrer,'https://search.example');assert.equal(url.searchParams.has('unknown'),false);}
+    const tracker=trackerHarness(h);tracker.attach();tracker.render();tracker.render();
+    assert.equal(tracker.calls.length,1,'StrictMode and rerender do not duplicate entry');
+    assert.equal(tracker.calls[0][2].page_location,configs[0][2].page_location);assert.equal(tracker.calls[0][2].page_referrer,configs[0][2].page_referrer);
+    h.win.location=new URL('/thank-you'+query,'https://sendmynotes.com');tracker.render();tracker.render();
+    assert.equal(tracker.calls.length,2);assert.equal(tracker.calls[1][2].page_location,'https://sendmynotes.com/thank-you');assert.equal(tracker.calls[1][2].page_referrer,'');assert.equal(tracker.meta(),1);
+  }
+}
+{
+  const query = "?gclid=ad-1&utm_source=google&utm_medium=cpc&utm_campaign=winter&utm_content=card&utm_term=thanks";
+  const h = harness("/thank-you" + query);
+  h.mount();
+  const tracker = trackerHarness(h);
+  tracker.attach();
+  tracker.render();
+  assert.deepEqual(Object.fromEntries(new URL(tracker.calls[0][2].page_location).searchParams),
+    Object.fromEntries(new URLSearchParams(query)));
+  for (const path of ["/thank-you/wedding", "/thank-you"]) {
+    h.win.location = new URL(path + query, "https://sendmynotes.com");
+    tracker.render();
+    assert.equal(tracker.calls.at(-1)[2].page_location, "https://sendmynotes.com" + path);
+    assert.equal(tracker.calls.at(-1)[2].page_referrer, "");
+  }
+  assert.equal(tracker.calls.length, 3);
+}
+for(const suffix of ['?gclid=first&gclid=second','?utm_source=https%3A%2F%2Fsecret.example','?utm_source=user%40example.com','?utm_source='+ 'a'.repeat(101),'?gclid='+ 'a'.repeat(256),'?gbraid=bad%20click','?utm_term=%0Asecret','#secret']) {
+  const h=harness('/'+suffix);h.mount();assert.equal(h.policy.marketingPageContext().page_location,'https://sendmynotes.com/');
+}
+for(const referrer of ['https://sendmynotes.com/new','https://www.sendmynotes.com/new','https://staging.sendmynotes.com/new','https://checkout.stripe.com/c/pay','https://external.example/?return=payment','https://external.example/?token=secret','https://user:pass@external.example','javascript:secret','malformed']) {
+  const win:any={location:new URL('https://sendmynotes.com/'),localStorage:{getItem:()=>null},sessionStorage:{getItem:()=>null}};
+  assert.equal(policyHarness(win,{},referrer).policy.marketingPageContext().page_referrer,'');
+}
+for(const privatePath of ['/order/secret','/orders/secret','/comp-payment/secret','/email/unsubscribe','/thank-you/batch-receipt','/?viewToken=secret','/?transfer=secret','/?transferToken=secret','/?secret=secret','/?token=secret','/?discount=secret','/?code=secret','/?promo=secret','/?followupRef=secret','/?payment_intent=secret','/?payment_intent_client_secret=secret','/?redirect_status=secret','/?return=x&return=payment','/#wedding=secret']) {
+  const h=harness('/?gclid=entry');h.mount();const tags=h.render();const tracker=trackerHarness(h);tracker.render();tracker.render();assert.equal(tracker.pending(),1);
+  h.win.location=new URL(privatePath,'https://sendmynotes.com');
+  for(const tag of tags.children.slice(1))vm.runInNewContext(tag.dangerouslySetInnerHTML.__html,{window:h.win});
+  assert.equal(h.win.gtag,undefined);assert.equal(h.win.fbq,undefined);
+  tracker.attach();tracker.tick();tracker.render();assert.equal(tracker.calls.length,0);assert.equal(tracker.meta(),0);assert.equal(tracker.pending(),0);
+}
+for(const failure of ['localStorage','sessionStorage','both','denied','staging']) {
+  const h=harness('/?wbraid=entry');h.mount();const tracker=trackerHarness(h);tracker.render();
+  if(failure==='both'||failure==='localStorage')Object.defineProperty(h.win,'localStorage',{get:()=>{throw Error('unavailable');}});
+  if(failure==='both'||failure==='sessionStorage')h.win.sessionStorage={getItem:()=>{throw Error('unavailable');}};
+  if(failure==='denied')h.win.sessionStorage={getItem:()=> 'denied'};
+  if(failure==='staging')h.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY='true';
+  tracker.attach();tracker.tick();tracker.render();assert.equal(tracker.calls.length,['localStorage','sessionStorage'].includes(failure)?1:0);assert.equal(tracker.pending(),0);
+}
+console.log('Marketing policy and actual tracker effects: campaign matrix, SPA, StrictMode, delayed privacy and real consent fallback passed.');
+for(const failure of ['local','session','both','local-denied','session-denied','gpc','staging','write-only']) {
+  const h=harness('/?gclid=entry');h.mount();const tags=h.render();
+  const blocked={getItem:()=>{throw Error('unreadable');}};
+  if(failure==='local'||failure==='both')Object.defineProperty(h.win,'localStorage',{get:()=>{throw Error('access');}});
+  if(failure==='session'||failure==='both')h.win.sessionStorage=blocked;
+  if(failure==='local-denied')h.win.localStorage={getItem:()=> 'denied'};
+  if(failure==='session-denied')h.win.sessionStorage={getItem:()=> 'opt_out'};
+  if(failure==='gpc')h.nav.globalPrivacyControl=true;
+  if(failure==='staging')h.env.NEXT_PUBLIC_STAGING_REVIEW_ONLY='true';
+  if(failure==='write-only')h.win.localStorage={getItem:()=>null,setItem:()=>{throw Error('quota');}};
+  const meta:any[]=[];h.win.fbq=(...args:any[])=>meta.push(args);
+  const context:any={window:h.win,document:{},Date,fbq:h.win.fbq};Object.defineProperty(context,'gtag',{get:()=>h.win.gtag});
+  for(const tag of tags.children.slice(1))vm.runInNewContext(tag.dangerouslySetInnerHTML.__html,context);
+  const allowed=['local','session','write-only'].includes(failure);
+  assert.equal(typeof h.win.gtag==='function',allowed,failure);assert.equal(meta.length,allowed?2:0,failure);
+  assert.equal(Boolean(h.render()),allowed,failure);
+}
+
 main().catch(error=>{console.error(error);process.exitCode=1;});

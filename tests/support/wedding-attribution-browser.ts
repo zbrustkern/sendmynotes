@@ -1,3 +1,4 @@
+import { policyHarness } from './marketing-policy-browser';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -15,13 +16,20 @@ const compiled = ts.transpileModule(fs.readFileSync('lib/wedding/attribution-cli
 export function harness(data = new Map<string,string>()) {
   let now = 0, serial = 0;
   const timers = new Map<number,{at:number; run:()=>void}>();
-  const state = {consent:'granted', stored:null as any, founder:false, blocked:false, reads:0};
+  const state = {consent:'granted', stored:null as any, founder:false, blocked:false, localReadBlocked:false, sessionReadBlocked:false, localAccessBlocked:false, sessionAccessBlocked:false, localConsent:null as string|null, sessionConsent:null as string|null, reads:0};
   const calls: {destination:string; args:any}[] = [];
-  const storage = {getItem:(k:string)=>{if(state.blocked)throw Error('blocked');return data.get(k)??null;},setItem:(k:string,v:string)=>{if(state.blocked)throw Error('blocked');data.set(k,v);}};
-  const win:any = {location:new URL('https://sendmynotes.com/thank-you/wedding'),sessionStorage:storage,localStorage:storage};
+  const storage = (local:boolean) => ({getItem:(k:string)=>{
+    if(local ? state.localReadBlocked : state.sessionReadBlocked) throw Error('read blocked');
+    if(k==='smn_privacy_consent') return (local ? state.localConsent : state.sessionConsent) ?? state.consent;
+    return data.get(k)??null;
+  },setItem:(k:string,v:string)=>{if(state.blocked)throw Error('write blocked');data.set(k,v);}});
+  const win:any = {location:new URL('https://sendmynotes.com/thank-you/wedding')};
+  Object.defineProperty(win,'localStorage',{get:()=>{if(state.localAccessBlocked)throw Error('access blocked');return storage(true);}});
+  Object.defineProperty(win,'sessionStorage',{get:()=>{if(state.sessionAccessBlocked)throw Error('access blocked');return storage(false);}});
+  const {policy,nav}=policyHarness(win);
   const modules:Record<string,unknown> = {
     '@/components/AttributionTracker':{getStoredAttribution:()=>{state.reads++; return state.stored;}},
-    '@/lib/google-ads':google,
+    '@/lib/google-ads':google, '@/lib/marketing-policy':policy,
     '@/lib/attribution-classifier':{sanitizeAttributionSnapshot}, '@/lib/telemetry-schema':{sanitizeAttribution},
     '@/lib/stats/social-touch':{safeSocialPath},
     '@/lib/journey-identity':{resolveConsentState:()=>state.consent,classifyTrafficProvenance:()=>({role:state.founder?'founder':'customer'})},
@@ -30,7 +38,7 @@ export function harness(data = new Map<string,string>()) {
   };
   const exports:any = {};
   vm.runInNewContext(compiled,{exports,require:(name:string)=>{assert.ok(name in modules, 'Unmocked import');return modules[name];},
-    window:win,navigator:{},process:{env:{}},URLSearchParams,
+    window:win,navigator:{},process:{env:{}},URL,URLSearchParams,
     setTimeout:(run:()=>void,delay:number)=>{const id=++serial;timers.set(id,{at:now+delay,run});return id;},
     clearTimeout:(id:number)=>timers.delete(id),
   });
@@ -44,5 +52,5 @@ export function harness(data = new Map<string,string>()) {
     win.gtag=(_type:string,name:string,args:any)=>{if(fail===name)throw Error('synthetic failure');calls.push({destination:name,args});};
     win.fbq=(_type:string,_name:string,args:any)=>{if(fail==='meta')throw Error('synthetic failure');calls.push({destination:'meta',args});};
   }
-  return {state,win,calls,data,advance,attach,pending:()=>timers.size,fire:exports.fireWeddingBrowserPurchase,read:exports.readWeddingAttributionPayload};
+  return {state,win,nav,calls,data,advance,attach,pending:()=>timers.size,fire:exports.fireWeddingBrowserPurchase,read:exports.readWeddingAttributionPayload};
 }

@@ -15,6 +15,12 @@ import {
   type WeddingReturnAddress,
   type WeddingTemplate,
 } from "@/lib/wedding/domain";
+// Mobile photo pickers can convert the bytes to JPEG while keeping the HEIC filename.
+export function needsJpegCopy(file: Pick<File, "type" | "name">): boolean {
+  if (/^image\/(jpeg|png|webp)$/i.test(file.type)) return false;
+  return /^image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
+}
+
 export type Project = WeddingProject;
 export type Person = WeddingHousehold;
 export type Actor = WeddingActor;

@@ -32,6 +32,7 @@ function harness(enabled = true, path = "/") {
     react: { useEffect: (effect: () => unknown) => state.effects.push(effect), useRef: (current: unknown) => ({ current }) },
     "react/jsx-runtime": { jsx: () => null },
     "next/navigation": { useSearchParams: () => location.searchParams, usePathname: () => location.pathname },
+    "@/lib/marketing-policy": { observeMarketingEntry: () => {}, marketingPageContext: () => null },
     "@/lib/wedding/measurement": { isPrivateStudioEntry },
     "@/lib/stats/social-client": { clearSocialAttribution: () => {}, observeSocialEntry: () => {} },
     "@/lib/telemetry": { getGoogleClientId: () => undefined },

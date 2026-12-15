@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
-import { pluralize } from "../components/wedding/client";
+import { needsJpegCopy, pluralize } from "../components/wedding/client";
 import {
   ALLOWED_BROWSER_EVENT_NAMES,
   isAuthorityEvent,
@@ -207,7 +207,7 @@ async function testBrowserPurchaseHelper() {
     (globalThis as { window: unknown }).window = {
       fbq: (...args: unknown[]) => fbCalls.push(args),
       gtag: (...args: unknown[]) => gtagCalls.push(args),
-      location: { hostname: "sendmynotes.com", pathname: "/thank-you/kids-birthday", search: "", hash: "" },
+      location: new URL("https://sendmynotes.com/thank-you/kids-birthday"),
       sessionStorage: {
         getItem: (k: string) => storage.get(k) ?? null,
         setItem: (k: string, v: string) => storage.set(k, v),
@@ -354,11 +354,30 @@ function testMetadataGeneration() {
         "Wedding Thank-You Notes Written in Real Pen & Ink | SendMyNotes",
     });
     const ogImages = weddingMeta.openGraph?.images as Array<{ url: string }>;
-    assert.equal(ogImages[0].url, "/wedding/hero-handwritten-note.jpg");
+    assert.deepEqual(ogImages, [{
+      url: "/wedding/hero-wedding-photo.jpg", width: 680, height: 880, type: "image/jpeg",
+      alt: "Newlyweds walking through a sunlit garden",
+    }]);
+    assert.deepEqual(weddingMeta.twitter?.images, [ogImages[0].url]);
   } finally {
     if (prevStaging === undefined) delete process.env.STAGING_REVIEW_ONLY;
     else process.env.STAGING_REVIEW_ONLY = prevStaging;
   }
+}
+
+function testCameraRollTypes() {
+  for (const name of ["IMG.HEIC", "photo.heif"]) {
+    for (const type of ["", "application/octet-stream", "image/unknown"]) {
+      assert.ok(needsJpegCopy({ name, type }));
+    }
+    for (const type of ["image/jpeg", "image/png", "image/webp"]) {
+      assert.equal(needsJpegCopy({ name, type }), false);
+    }
+  }
+  for (const type of ["image/heic", "image/heif", "image/heic-sequence"]) {
+    assert.ok(needsJpegCopy({ name: "photo", type }));
+  }
+  assert.equal(needsJpegCopy({ name: "other.bin", type: "application/octet-stream" }), false);
 }
 
 function testGrammarAndTelemetrySchema() {
@@ -408,20 +427,21 @@ function testGrammarAndTelemetrySchema() {
 
 async function testExportedHeroImages() {
   const files = [
+    ["hero-wedding-photo.jpg", "jpeg", 680, 880],
     ["hero-handwritten-note.webp", "webp"],
     ["hero-handwritten-note.jpg", "jpeg"],
     ["hero-card-envelope.webp", "webp"],
     ["hero-card-envelope.jpg", "jpeg"],
   ] as const;
 
-  for (const [name, expectedFormat] of files) {
+  for (const [name, expectedFormat, width = 960, height = 960] of files) {
     const filePath = join(process.cwd(), "public", "wedding", name);
     const stat = statSync(filePath);
     assert.ok(stat.size > 1000, `${name} must be non-empty`);
     const meta = await sharp(filePath).metadata();
     assert.equal(meta.format, expectedFormat);
-    assert.equal(meta.width, 960);
-    assert.equal(meta.height, 960);
+    assert.equal(meta.width, width);
+    assert.equal(meta.height, height);
     assert.equal(meta.exif, undefined, `${name} must have no EXIF`);
     assert.equal(meta.icc, undefined, `${name} must have no ICC`);
     assert.equal(meta.iptc, undefined, `${name} must have no IPTC`);
@@ -520,6 +540,7 @@ async function main() {
   await testServerMetaCapiConversion();
   await testBrowserPurchaseHelper();
   testMetadataGeneration();
+  testCameraRollTypes();
   testGrammarAndTelemetrySchema();
   await testExportedHeroImages();
   testBridalFontCatalogAndCss();

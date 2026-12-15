@@ -24,6 +24,7 @@ import { AddressFields } from "./AddressFields";
 import { SaveStatus, useWeddingDraft } from "./useWeddingDraft";
 import {
   blankAddress,
+  needsJpegCopy,
   noteFor,
   errorMessage,
   pluralize,
@@ -139,7 +140,7 @@ export function CardPanel({
     setFit(crop?.fit || "contain");setZoom(crop?.zoom || 1);setX(crop?.x || 0);setY(crop?.y || 0);setLettering(crop?.lettering?.text || "");setTreatment(crop?.lettering?.treatment || "classic-serif");setModified(false);
   }
   const uploadArtworkFile = (file:File) => work(async()=>{
-    if (/^image\/hei[cf]/i.test(file.type) || (!file.type && /\.hei[cf]$/i.test(file.name))) {
+    if (needsJpegCopy(file)) {
       throw new Error("This photo is in HEIC format. Save a JPEG copy and choose it here. Your current design is unchanged.");
     }
     const a = await intake(file,orientation);

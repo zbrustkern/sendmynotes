@@ -1,3 +1,4 @@
+import { marketingUrlIsPrivate } from "../lib/marketing-policy";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { isCustomerPurchaseOrder } from "../lib/customer-purchase-classification";
@@ -13,7 +14,7 @@ assert(shell.includes("New comp card"), "admin entry action describes creating a
 const rootLayout = readFileSync(new URL("../app/layout.tsx", import.meta.url), "utf8");
 assert(rootLayout.includes("<MarketingScripts />"), "marketing tags use the path-aware client wrapper");
 const marketingScripts = readFileSync(new URL("../components/MarketingScripts.tsx", import.meta.url), "utf8");
-assert(marketingScripts.includes('marketingUrlIsPrivate') && marketingScripts.includes('comp-payment'), "private payment capabilities do not load advertising pixels");
+assert(marketingScripts.includes('marketingUrlIsPrivate') && marketingUrlIsPrivate(new URL("https://example.invalid/comp-payment/test")), "private payment capabilities do not load advertising pixels");
 const attributionTracker = readFileSync(new URL("../components/AttributionTracker.tsx", import.meta.url), "utf8");
 assert(attributionTracker.includes('pathname?.startsWith("/comp-payment/")'), "private payment capabilities skip attribution capture and route tracking");
 assert(attributionTracker.includes('process.env.NEXT_PUBLIC_ATTRIBUTION_V2_ENABLED === "true"'), "V2 attribution stays disabled unless explicitly enabled for staging");

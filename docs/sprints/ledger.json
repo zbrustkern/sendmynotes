@@ -513,6 +513,14 @@
       "updated_at": "2026-12-14",
       "acceptance_status": "local_verified_hosted_and_device_pending",
       "evidence": "docs/sprints/evidence/SPRINT-0043/REVIEW.md"
+    },
+    {
+      "id": "SPRINT-0044",
+      "title": "Studio attribution and staging corrections",
+      "path": "docs/sprints/SPRINT-0044.md",
+      "status": "in_progress",
+      "execution_base": "0f8ba0b",
+      "updated_at": "2026-12-14"
     }
   ]
 }

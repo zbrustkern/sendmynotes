@@ -1,9 +1,11 @@
-// Local dev server with mock Firestore only. Provide Playwright via NODE_PATH.
+// Default to local mock Firestore. --staging-samples permits only fictional
+// sample creation and reads on hosted staging. Provide Playwright via NODE_PATH.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const out = process.env.SMN_SCREEN_DIR || require('node:os').tmpdir();
-const origin = "http://127.0.0.1:3143";
+const hosted = process.argv.includes("--staging-samples");
+const origin = hosted ? "https://staging.sendmynotes.com" : "http://127.0.0.1:3143";
 const routes = [
   ["christmas","/send/group/christmas-thank-you",5,"$45.00","Laurel",3],
   ["wedding","/thank-you/wedding",100,"$650.00","wildflowers",5],
@@ -23,7 +25,21 @@ const routes = [
   const snap=async label=>{await page.evaluate(()=>document.fonts.ready); await page.screenshot({path:path.join(out,`smn43-${width}-${name}-${label}.png`)});};
   const checkWidth=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   const click=async text=>page.getByRole('button',{name:text,exact:true}).first().click({timeout:8000});
-  await page.route("**/*",r=>r.request().url().startsWith(origin+"/")?r.continue():r.abort());
+  const advertising = [];
+  await page.route("**/*", route => {
+    const req = route.request();
+    const target = new URL(req.url());
+    if (target.origin !== origin) {
+      if (/googletagmanager|google-analytics|facebook\.net|doubleclick/.test(target.hostname)) advertising.push(target.hostname);
+      return route.abort();
+    }
+    if (!hosted || req.method() === "GET") return route.continue();
+    if (req.method() === "POST" && target.pathname === "/api/wedding/project") {
+      const body = req.postDataJSON();
+      if (body.action === "create" && body.sample === true) return route.continue();
+    }
+    return route.abort();
+  });
   page.on('pageerror',e=>console.error("Browser error",e.message.slice(0,200)));
   try{
     const response=await page.goto(origin+url,{timeout:90000,waitUntil:"domcontentloaded"});
@@ -60,6 +76,12 @@ const routes = [
     assert.match(await page.locator('.wed-envelope-return').innerText(),/Example Lane/);
     assert.match(await page.locator('.wed-envelope-recipient').innerText(),/Chicago/);
     await snap('envelope');await checkWidth();
+    assert.deepEqual(advertising, []);
+    assert.equal(await page.evaluate(()=>Boolean(window.gtag || window.fbq)),false);
+    if (hosted) {
+      console.log("PASS hosted sample", width, name);
+      continue;
+    }
     if(width===390){
       await click('Explore the list');
       await page.getByText('Start my own project',{exact:true}).waitFor();
@@ -70,10 +92,8 @@ const routes = [
     }else await click(name==='christmas'?'Send my thank-yous':'Start my own project');
     await page.locator('.wed-steps').waitFor();
     await page.getByText('Your private card project is ready.',{exact:false}).waitFor({timeout:8000});
-    if(name==='kids'){
-      await page.locator('input[type=file]').first().setInputFiles({name:"test.heic",mimeType:"image/heic",buffer:Buffer.from("synthetic")});
-      await page.getByText(/Save a JPEG copy/).first().waitFor();
-    }
+    if(name==='kids') await require('../SPRINT-0044/photo.cjs')(page);
+    assert.equal(await page.evaluate(()=>Boolean(window.gtag || window.fbq)),false);
     if(name==='christmas'){
       await page.goto(origin+'/send/group');
       await page.locator('.wed-steps').waitFor();
@@ -98,7 +118,11 @@ const routes = [
       assert.equal(await page.getByLabel('Names on your envelope').inputValue(),"Demo edit");
     }
     console.log('PASS',width,name);
-  }catch(e){await snap('failed');console.error('FAIL',width,name,String(e).slice(0,460),(await page.locator('body').innerText()).slice(-280));process.exitCode=1;}
+  }catch(e){
+    if(!hosted) await snap('failed');
+    console.error('FAIL',width,name,String(e).slice(0,460));
+    process.exitCode=1;
+  }
   finally{await context.close();}
  }
  }finally{await browser.close();}

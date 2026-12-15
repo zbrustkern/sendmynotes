@@ -64,3 +64,23 @@ for(const consent of ['denied','gpc_restricted']) {
 for(const path of ['/','/new','/send','/thank-you','/thank-you/wedding','/thank-you/kids-birthday','/send/group'])assert.equal(safeSocialPath(path),path);
 assert.equal(safeSocialPath('/send/thank-you/unlisted'),null);
 console.log('Attribution queue: late tags, per-destination retries, reload, exhaustion, consent, privacy, deduplication and payer payload passed.');
+
+// Real marketing consent resolution, independent storage access/read failures.
+for(const failure of ['localReadBlocked','sessionReadBlocked','localAccessBlocked','sessionAccessBlocked'] as const) {
+  const allowed=harness();allowed.state[failure]=true;allowed.fire(params);allowed.attach();allowed.advance(60000);
+  assert.equal(allowed.calls.length,3,failure);assert.equal(allowed.pending(),0);
+  const denied=harness();denied.state[failure]=true;
+  if(failure.startsWith('local')) denied.state.sessionConsent='opt_out';else denied.state.localConsent='denied';
+  denied.attach();denied.fire(params);assert.equal(denied.calls.length,0);assert.equal(denied.pending(),0);
+}
+for(const local of ['denied','opt_out','granted']) {
+  const h=harness();h.state.localConsent=local;h.state.sessionConsent=local==='granted'?'denied':'granted';
+  h.attach();h.fire(params);assert.equal(h.calls.length,0);assert.equal(h.pending(),0);
+}
+for(const delayed of [false,true]) {
+  const h=harness();if(delayed)h.fire(params);
+  h.state.localAccessBlocked=true;h.state.sessionReadBlocked=true;h.attach();h.fire(params);h.advance(60000);
+  assert.equal(h.calls.length,0);assert.equal(h.pending(),0);
+  const gpc=harness();if(delayed)gpc.fire(params);gpc.nav.globalPrivacyControl=true;gpc.attach();gpc.fire(params);gpc.advance(60000);
+  assert.equal(gpc.calls.length,0);assert.equal(gpc.pending(),0);
+}
