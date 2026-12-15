@@ -15,3 +15,18 @@ Firebase reported 100% staging traffic on `sendmynotes-staging-build-2026-12-15-
 The founder walked through phone checkout without placing an order and cleared isolated editor development. Payment completion, decline and recovery, receipt and attribution, Apple Pay, camera-roll HEIC and in-app browsers remain unverified on a physical iPhone. See the [device matrix](../SPRINT-0044/REVIEW.md#physical-iphone-matrix). The desktop checks do not clear those cells.
 
 Local checks passed on the isolated branch. Chrome followed both shortcuts, selected seven holiday designs on the root aliases and /send, switched back to All, retained the test campaign and removed private query text. TypeScript and the card link, redirect, personal review, checkout resume, multi-send checkout and presentation, studio gallery and isolated artwork suites passed. Payment-mode and address assertions use local fixtures.
+
+## Second report and staging follow-up
+
+Firebase served `70972be` on staging build `2026-12-15-002` after the review fixes. Review-only flags, supplier test mode, manual release and the test publishable key were confirmed. Hosted Chrome prepared and reopened each landscape default and restored its portrait source. The Christmas routes and filters passed, including mixed-case Christmas. Personal review showed the test notice and $18 test action with both addresses and the correct second mailing summary. No payment was submitted.
+
+Repeated the empty-lettering test at 390 px with a uniform 1275 × 1650 JPEG. The prepared proof, saved image and reloaded image had zero nonuniform pixels and the saved text length was zero. Neither the reviewed main revision nor staging had the reported placeholder string in the builder. This does not rule out an older saved image, draft or a device-specific case.
+
+The additional live-site report led to these staging changes.
+
+- Use the project's note for the handwriting preview. Shared notes keep the shared wording. When gift details are present, explain how to use Personal notes to thank recipients individually. The separate sample tour still uses fictional gift-specific notes.
+- Match the catalog's Olive & Laurel Wreath title. Label the portrait artwork Floral bunting and the landscape artwork Birthday balloons. Keep both artwork files and existing cover IDs stable.
+- Recognize Greeting name in spreadsheets. Preserve a state or province entered before choosing a country and match full region names to codes when available.
+- Label the local estimate until the server returns a batch quote. A cleared selection invalidates prior requests. The server continues to validate the total and address before payment.
+
+The follow-up passed the optimized build, offline CI and a local Group walkthrough. A fictional recipient retained IL after choosing the US, a sign-off edit was approved on the first click, and the complete one-card project received a $9 quote. Performance, wallet availability and physical-device checks remain separate.

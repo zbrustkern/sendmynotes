@@ -14,6 +14,9 @@ async function main() {
   assert.ok(process.env.SMN_TEST_DATA_DIR, 'Use isolated local mock storage.');
   const {isFirestoreMock} = await import('../lib/firebase-admin');
   assert.ok(isFirestoreMock, 'Never run import fixtures against cloud Firestore.');
+  for (const header of ['Greeting', 'Greeting name', 'Greeting name inside']) {
+    assert.equal(inferredMapping([header])[header], 'insideNames');
+  }
   const {importPatch} = await import('../components/wedding/PeoplePanel');
   const P = await import('../lib/wedding/project');
   const S = await import('../lib/wedding/server');

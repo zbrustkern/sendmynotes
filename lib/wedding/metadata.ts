@@ -38,7 +38,7 @@ export function getThankYouPageMetadata(): Metadata {
 const previewImages = {
   wedding: {url: "/wedding/hero-wedding-photo.jpg", width: 680, height: 880, alt: "Newlyweds walking through a sunlit garden"},
   corporate: {url: "/presets/thinking-of-you-misty-pines.jpg", width: 1275, height: 1650, alt: "Pine trees on a personal correspondence card"},
-  kids: {url: "/presets/birthday-balloons.jpg", width: 896, height: 1200, alt: "Birthday balloons on a thank-you card"},
+  kids: {url: "/presets/birthday-balloons.jpg", width: 896, height: 1200, alt: "Floral bunting on a birthday card"},
 };
 
 export function getStudioPageMetadata(profile: StudioProfileId, occasion?: GroupOccasion): Metadata {

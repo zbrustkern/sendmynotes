@@ -43,9 +43,6 @@ import {
 
 export const handFont = weddingFontCssFamily;
 
-const BRIDAL_SAMPLE_NOTE =
-  "Dear Aunt Sarah,\n\nThank you so much for celebrating with us and for the lovely linen napkins. We think of you every time we set the table!\n\nWith love,\nClaire & Jordan";
-
 type Asset = { assetId: string; url: string; orientation?: FoldedOrientation; composition?:ArtworkComposition; warning?:string; sourcePresetId?:string };
 type Meta = {
   provider?: string;
@@ -645,11 +642,14 @@ export function CardPanel({
         )}
 
         <h3>Inside pen &amp; ink preview</h3>
+        <p className="wed-meta">{state.households.length
+          ? "Showing the note for the first recipient on your list."
+          : "Your shared wording will appear here as you write."}</p>
         <pre
           className="wed-letter wed-letter-preview"
           style={{ fontFamily: handFont(activeFontId) }}
         >
-          {!p.profile || p.profile === "wedding" ? BRIDAL_SAMPLE_NOTE : `Dear ${p.occasion ? "Aunt Clara" : p.profile === "kids" ? "Sam" : "Robin"},\n\n${profile.sampleBody}\n\n${profile.sampleSignOff}`}
+          {sampleNote || "Your note will appear here."}
         </pre>
 
         <details id="wed-return-address">

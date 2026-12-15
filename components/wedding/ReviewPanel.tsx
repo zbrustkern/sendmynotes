@@ -305,7 +305,6 @@ export function ReviewPanel({
     [buyerEmail, setBuyerEmail] = useState(() => user?.email || ""),
     [preview, setPreview] = useState(""),
     [batch, setBatch] = useState<Batch | null>(null),
-    [quoting, setQuoting] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const mounted = useRef(true);
@@ -449,15 +448,14 @@ export function ReviewPanel({
 
   // Auto-quote current selection whenever Review & send opens or selection/offer changes.
   useEffect(() => {
+    const seq = ++quoteSeqRef.current;
     if (active) return;
     if (selected.length === 0) {
       setBatch((b) => (b?.batchId ? b : null));
       return;
     }
-    const seq = ++quoteSeqRef.current;
     const delay = promotionCode.trim() ? 300 : 40;
     const timer = setTimeout(() => {
-      setQuoting(true);
       void api("quote", {
         selection: selected.map((r) => ({ id: r.id, revision: r.revision })),
         promotionCode: promotionCode.trim() || undefined,
@@ -472,11 +470,6 @@ export function ReviewPanel({
           if (!mounted.current || seq !== quoteSeqRef.current) return;
           setBatch((prev) => (prev?.batchId ? prev : null));
           setError(errorMessage(e));
-        })
-        .finally(() => {
-          if (mounted.current && seq === quoteSeqRef.current) {
-            setQuoting(false);
-          }
         });
     }, delay);
     return () => clearTimeout(timer);
@@ -792,7 +785,7 @@ export function ReviewPanel({
                 ? stagingReviewOnly
                   ? "Test order received"
                   : "Order confirmed"
-                : "Batch total"}{" "}
+                : batch?.quote ? "Batch total" : "Estimated total"}{" "}
               · <span className="wed-price">{totalLabel}</span>
             </h3>
             {batch?.quote ? (
@@ -831,9 +824,8 @@ export function ReviewPanel({
               <p className="wed-meta">
                 {selected.length === 0
                   ? "Select ready cards on the left to calculate your batch total."
-                  : priceBasis === "mixed" ? "Choose either saved-price cards or extra recipients." : quoting
-                    ? "Calculating exact batch total…"
-                    : `${pluralize(selected.length, "card")} selected · estimated ${dollars(summaryTotalCents)}.`}
+                  : priceBasis === "mixed" ? "Choose either saved-price cards or extra recipients."
+                    : `${pluralize(selected.length, "card")} selected. Review the final total before payment.`}
               </p>
             )}
             {batch?.status === "preparing" && (

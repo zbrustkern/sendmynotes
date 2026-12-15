@@ -5,7 +5,7 @@ import { canonicalFields, type FieldMapping, type ImportField, type ParsedWeddin
 const aliases: Record<ImportField, string[]> = {
   sourceId: ["Row ID", "Stable Row ID", "Recipient ID", "Stable ID", "Source ID", "Household ID", "Family ID", "Guest ID"], firstName: ["First Name", "Given Name"],
   lastName: ["Last Name", "Surname", "Family Name"], additionalGuest: ["Additional Guest", "Partner", "Plus One"],
-  envelopeName: ["Envelope Name", "Name", "Full Name","Addressee"], insideNames: ["Inside name", "Inside names", "Greeting name inside", "Greeting","Salutation"],
+  envelopeName: ["Envelope Name", "Name", "Full Name","Addressee"], insideNames: ["Inside name", "Inside names", "Greeting name inside", "Greeting name", "Greeting","Salutation"],
   street1: ["Address", "Address Line 1", "Street Address", "Street", "Mailing Address"],
   street2: ["Address Line 2", "Apt", "Apt or Suite","Unit","Apartment"], city: ["City","Town"],
   state: ["State","Province","Region","State or Province"], zip: ["ZIP","Zip Code","Postal Code","Postcode"],

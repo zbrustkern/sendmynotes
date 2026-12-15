@@ -5,6 +5,18 @@ import { studioProfile, type StudioProfileId } from '../lib/wedding/profiles';
 import { studioCookieName } from '../lib/wedding/server';
 
 async function run() {
+  const {studioArtworkPresets} = await import('../lib/wedding/artwork-policy');
+  const {regionForCountry} = await import('../components/wedding/AddressFields');
+  const {blankWeddingAddress} = await import('../lib/wedding/domain');
+  const states = [{countryCode:'US',countryName:'United States',available:true,regions:[{name:'Illinois',code:'IL'}]}];
+  const address = {...blankWeddingAddress(),state:'Illinois'};
+  assert.equal(regionForCountry(address,'US',states),'IL');
+  assert.equal(regionForCountry({...address,state:'il'},'US',states),'IL');
+  assert.equal(regionForCountry(address,'US',[]),'Illinois');
+  assert.equal(regionForCountry({...address,country:'US'},'CA',states),'');
+  assert.equal(studioArtworkPresets('kids')[0].title,'Floral bunting');
+  assert.equal(studioArtworkPresets('kids','landscape')[0].title,'Birthday balloons');
+  assert.equal(studioArtworkPresets('corporate').find(item=>item.id==='preset-thankyou-laurel')?.title,'Olive & Laurel Wreath');
   assert.ok(isFirestoreMock && process.env.SMN_TEST_DATA_DIR && process.env.NODE_ENV === 'test');
   const jar=new Map<string,string>(), ids=new Map<StudioProfileId,string>();
   const profiles:StudioProfileId[]=['wedding','corporate','kids'];

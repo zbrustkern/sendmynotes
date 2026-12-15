@@ -118,11 +118,11 @@ export const WEDDING_ARTWORK_PRESET_TITLES: Readonly<Record<WeddingArtworkPreset
   'preset-wedding-olive-crest': 'Olive & eucalyptus',
   'preset-wedding-champagne-florals': 'Ivory garden florals',
   'preset-wedding-botanical-arch': 'Botanical arch',
-  'preset-thankyou-laurel': 'Laurel wreath',
+  'preset-thankyou-laurel': 'Olive & Laurel Wreath',
   'preset-thankyou-botanical': 'Botanical',
   'preset-love-roses': 'Garden roses',
   'preset-thinking-misty-pines': 'Misty pines',
-  'preset-bday-balloons-arch': 'Birthday balloons',
+  'preset-bday-balloons-arch': 'Floral bunting',
 });
 export const STUDIO_ARTWORK_PRESET_IDS: Readonly<Record<'wedding' | 'corporate' | 'kids', readonly WeddingArtworkPresetId[]>> = Object.freeze({
   wedding: [
@@ -162,7 +162,8 @@ export function studioArtworkPresets(profile?: string, orientation: ArtworkOrien
   const key = profile === 'corporate' || profile === 'kids' ? profile : 'wedding';
   return STUDIO_ARTWORK_PRESET_IDS[key].map((id) => ({
     id,
-    title: WEDDING_ARTWORK_PRESET_TITLES[id],
+    title: id === 'preset-bday-balloons-arch' && orientation === 'landscape'
+      ? 'Birthday balloons' : WEDDING_ARTWORK_PRESET_TITLES[id],
     url: weddingArtworkPreset(id, orientation)!,
   }));
 }

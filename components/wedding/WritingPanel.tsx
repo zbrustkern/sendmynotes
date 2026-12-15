@@ -486,6 +486,11 @@ export function WritingPanel(props: WritingProps) {
           Personal notes
         </button>
       </div>
+      {mode === "shared" && openRows.some(row => row.gift.trim()) && (
+        <p className="wed-meta">
+          Everyone using this note gets the same wording. Choose Personal notes to thank someone for a specific gift.
+        </p>
+      )}
       <div
         className={
           "wed-columns" + (mode === "individual" ? " wed-personal-mode" : "")

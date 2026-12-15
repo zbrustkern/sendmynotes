@@ -9,6 +9,16 @@ type Destination = {
   postalCodeRequired?: boolean;
   regions?: { code: string; name: string }[];
 };
+export function regionForCountry(value: Address, country: string, options: Destination[]) {
+  const entered = value.state?.trim() || "";
+  const regions = options.find(d => d.countryCode === country)?.regions;
+  const normalized = entered.toLowerCase();
+  const match = regions?.find(r => r.code.toLowerCase() === normalized || r.name.toLowerCase() === normalized);
+  if (match) return match.code;
+  // The first country choice may follow free text. Never silently lose it.
+  return !value.country || !country || value.country === country ? entered : "";
+}
+
 export function AddressFields({
   value = blankAddress,
   onChange,
@@ -41,7 +51,7 @@ export function AddressFields({
           <select
             value={value.country}
             onChange={(e) =>
-              onChange({ ...value, country: e.target.value, state: "" })
+              onChange({ ...value, country: e.target.value, state: regionForCountry(value, e.target.value, options) })
             }
           >
             <option value="">Choose country</option>
@@ -102,6 +112,9 @@ export function AddressFields({
               onChange={(e) => set("state", e.target.value)}
             >
               <option value="">Choose region</option>
+              {value.state && !dest.regions.some(r => r.code === value.state) && (
+                <option value={value.state}>{value.state} · check region</option>
+              )}
               {dest.regions.map((r) => (
                 <option key={r.code} value={r.code}>
                   {r.name}
