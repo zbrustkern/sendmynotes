@@ -1,7 +1,6 @@
 "use client";
 
 import { OrderPolicyNotice } from "@/components/OrderPolicyNotice";
-import { isLargeOrder, LARGE_ORDER_DELAY_MS } from "@/lib/large-order";
 import React, { useState, useEffect, useMemo } from "react";
 import Image from "next/image";
 import {
@@ -29,7 +28,7 @@ import {
   Feather,
   Eye,
 } from "lucide-react";
-import { calculateDeliveryEstimate } from "@/lib/delivery-estimate";
+import { orderDeliveryEstimate } from "@/lib/delivery-estimate";
 import { AddressData, isInternationalCountry } from "./Step3EnvelopeAddressing";
 import { evaluatePaymentSubmission } from "@/lib/payment-mode";
 import { checkoutEmailRequired, normalizeCheckoutEmail } from "@/lib/checkout-contact-policy";
@@ -231,7 +230,7 @@ function InnerPaymentForm({
   const [priceReconfirmationRequired, setPriceReconfirmationRequired] = useState(false);
 
   const cardCount = multiSendRecipients?.length || 1;
-  const deliveryEstimate = useMemo(() => calculateDeliveryEstimate(undefined, isLargeOrder(cardCount) ? LARGE_ORDER_DELAY_MS : 0), [cardCount]);
+  const deliveryEstimate = useMemo(() => orderDeliveryEstimate(cardCount), [cardCount]);
 
   // Excerpt of handwritten note
   const noteExcerpt = useMemo(() => {

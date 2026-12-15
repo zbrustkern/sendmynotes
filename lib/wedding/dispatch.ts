@@ -1222,6 +1222,46 @@ export async function runWeddingDispatchPass(
   }
 }
 
+// A dashboard refund lacks a household allocation. Never guess which card to skip.
+async function reviewedRefunds(
+  db: FirebaseFirestore.Firestore, tx: FirebaseFirestore.Transaction,
+  ref: FirebaseFirestore.DocumentReference, batch: FirebaseFirestore.DocumentData,
+) {
+  if (batch.refundReservedCents > 0 || batch.refundedCents >= batch.capturedCents) {
+    throw new Error("A refund is pending or the entire payment has been refunded.");
+  }
+  const [cards, jobs, facts] = await Promise.all([
+    tx.get(ref.collection("cards").limit(101)),
+    tx.get(db.collection("weddingRefunds").where("batchId", "==", ref.id)),
+    tx.get(db.collection(FINANCIAL_FACTS_COLLECTION).where("paymentIntentId", "==", batch.paymentIntentId)),
+  ]);
+  const mismatch = "Reconcile each refund with a specific card before release.";
+  const byId = new Map(jobs.docs.map(doc => [doc.id, doc.data()]));
+  const confirmed = new Map<string, number>();
+  for (const doc of facts.docs) {
+    const fact = doc.data();
+    if (fact.factType !== "refund" || ["failed", "canceled"].includes(fact.providerRefundStatus)) continue;
+    if (fact.providerRefundStatus !== "succeeded" || fact.provider !== "stripe" || fact.currency !== "usd" ||
+        fact.livemode !== (batch.paymentMode === "live") || !fact.providerObjectId) throw new Error(mismatch);
+    confirmed.set(fact.providerObjectId, fact.amountCents);
+  }
+  const refunded = new Set<string>();
+  let cents = 0;
+  for (const doc of cards.docs) {
+    const card = doc.data();
+    if (!card.refundStatus) continue;
+    const job = byId.get(card.refundRequestId);
+    if (card.refundStatus !== "succeeded" || job?.status !== "succeeded" ||
+        job.householdId !== doc.id || job.paymentIntentId !== batch.paymentIntentId ||
+        job.cents !== card.line?.totalCents || confirmed.get(job.providerId) !== job.cents) throw new Error(mismatch);
+    confirmed.delete(job.providerId);
+    refunded.add(doc.id);
+    cents += job.cents;
+  }
+  if (cards.size !== batch.quote?.count || confirmed.size || cents !== batch.refundedCents) throw new Error(mismatch);
+  return refunded;
+}
+
 export async function releaseWeddingBatch(
   batchId: string,
   actor: string,
@@ -1260,11 +1300,24 @@ export async function releaseWeddingBatch(
     if (!["awaiting_release", "paused", "held"].includes(String(b.dispatchStatus || ""))) {
       throw new Error(`Batch cannot be released from dispatch status "${String(b.dispatchStatus || "unknown")}".`);
     }
+    const review = (b.pricingHold as PricingHold | undefined)?.review;
+    if (review === "payment") throw new Error("Reconcile the missing payment reference before release.");
+    const refunded = review === "refund" ? await reviewedRefunds(db, tx, ref, b) : new Set<string>();
+    if (review && delSnap.size !== (b.quote as WeddingQuote).count) throw new Error("Incomplete delivery manifest.");
     const at = now();
     let releasedCount = 0;
     for (const doc of delSnap.docs) {
       const d = doc.data() as Record<string, unknown>;
       const st = normalizeDeliveryState(d);
+      if (refunded.has(doc.id)) {
+        if (st === "pending" || st === "held") {
+          tx.update(doc.ref, { state: "refunded", status: "refunded", dueAt: null,
+            stateVersion: Number(d.stateVersion || 0) + 1, updatedAt: at });
+        }
+        continue;
+      }
+      // Automatic batches already have pending children when the pricing review starts.
+      if (review && st === "pending") releasedCount++;
       if (st === "held" && d.holdReason !== "destination_review") {
         tx.update(doc.ref, {
           state: "pending",
@@ -1277,6 +1330,7 @@ export async function releaseWeddingBatch(
         releasedCount++;
       }
     }
+    if (review && !releasedCount) throw new Error("No remaining cards are eligible for release.");
     tx.update(ref, {
       dispatchStatus: "queued",
       dispatchEligibleAt: at,

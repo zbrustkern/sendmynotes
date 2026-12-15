@@ -14,6 +14,7 @@
  * - Eliminates artificial 2 PM cutoffs and "same-day" dispatch promises.
  */
 
+import { isLargeOrder, LARGE_ORDER_DELAY_MS } from "./large-order";
 import { PRODUCT_TIMING } from "./product-facts";
 
 /**
@@ -158,4 +159,12 @@ export function calculateDeliveryEstimate(scheduledDateString?: string, preparat
     isEstimate: true,
     guidanceText: PRODUCT_TIMING.summaryGuidance,
   };
+}
+
+/** Use the paid deadline when available so a delayed receipt never restarts the hold. */
+export function orderDeliveryEstimate(count: number, scheduledDate?: string, releaseAt?: number) {
+  if (!isLargeOrder(count)) return calculateDeliveryEstimate(scheduledDate);
+  const delay = releaseAt && Number.isSafeInteger(releaseAt)
+    ? Math.max(0, releaseAt - Date.now()) : LARGE_ORDER_DELAY_MS;
+  return calculateDeliveryEstimate(scheduledDate, delay);
 }

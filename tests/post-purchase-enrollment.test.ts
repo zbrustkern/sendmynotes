@@ -13,6 +13,8 @@ async function main(){await withSafeTestHarness(async()=>{
  const first=order("source","synthetic@example.invalid"); await getOrdersCollection().doc(first.id).set(first);
  let draft=await savePostPurchaseDraft({},0,"test"); const v1=await publishPostPurchaseConfig(draft.revision,"test");
  assert.equal(getPostPurchaseEligibility({...first,postPurchaseMailedAt:undefined,handwryttenMailedDate:"2026-10-01",handwryttenStatus:"mailed"},"granted").eligible,false,"legacy inferred dates never start clock");
+ assert.equal(getPostPurchaseEligibility({...first,status:"QUEUED_FOR_FULFILLMENT",fulfillmentStatus:"MULTI_SEND_PRICING_HOLD"},"granted").reason,"mailing_unknown");
+ assert.equal(getPostPurchaseEligibility({...first,status:"QUEUED_FOR_FULFILLMENT",fulfillmentStatus:"MULTI_SEND_HELD"},"granted").reason,"paused_for_support");
  await assert.rejects(enrollPostPurchaseOrder(first.id,"test"),/permission_unknown/);
  await recordPostPurchaseConsent({orderId:first.id,email:first.customerEmail,optedIn:true,disclosureVersion:"test",at:now});
  const reviewed=await onVerifiedPostPurchaseOrder(first);assert.equal(reviewed?.state,"review");

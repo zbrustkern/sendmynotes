@@ -6,6 +6,8 @@ import {
   sendDeferredAddressReceiptEmail,
   sendOrderPenningReceiptEmail,
 } from "@/lib/email/transactional";
+import { LARGE_ORDER_NOTICE, LARGE_ORDER_DELAY_MS } from "../lib/large-order";
+import { calculateDeliveryEstimate } from "../lib/delivery-estimate";
 import { Order } from "@/lib/types";
 
 console.log("=================================================");
@@ -106,6 +108,34 @@ async function runTests() {
   assert.strictEqual(resScenarioB.success, true, "Scenario B email dispatch must succeed");
   console.log("Scenario B Dispatch result:", resScenarioB);
   console.log("✅ PASS: Scenario B penning confirmation email generated and dispatched successfully");
+
+  const monday = new Date(2026, 11, 14, 12).getTime();
+  const clock = mock.method(Date, "now", () => monday);
+  try {
+    const shifted = calculateDeliveryEstimate(undefined, LARGE_ORDER_DELAY_MS).formattedRange;
+    const regular = calculateDeliveryEstimate().formattedRange;
+    assert.notEqual(shifted, regular);
+    for (const count of [10, 11]) {
+      const batch = {
+        ...mockCompletedOrder,
+        multiSend: {kind: "parent", recipients: Array(count).fill({})},
+        ...(count === 11 ? {pricingHold: {until: monday + LARGE_ORDER_DELAY_MS}} : {}),
+      } as Order;
+      let rendered = false;
+      const receipt = await sendOrderPenningReceiptEmail({order: batch, customerEmail: testEmail}, async payload => {
+        for (const body of [payload.text, payload.html]) {
+          assert(body.includes(count === 11 ? shifted : regular));
+          assert.equal(body.includes(LARGE_ORDER_NOTICE), count === 11);
+          if (count === 11) assert.doesNotMatch(body, /penning|preparing to ink|we are preparing|robotic equipment is queuing/i);
+        }
+        rendered = true;
+        return {data: {id: "test-receipt"}};
+      });
+      assert(receipt.success && rendered);
+    }
+  } finally {
+    clock.mock.restore();
+  }
 
   // Test 5: Re-export compatibility check
   console.log("\n--- 5. Testing src/lib/email/resend.ts Re-export Parity ---");

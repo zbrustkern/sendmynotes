@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import React from "react";
+import { mock } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { firestoreDb, isFirestoreMock } from "../lib/firebase-admin";
 import { createPricingHold, LARGE_ORDER_NOTICE } from "../lib/large-order";
@@ -55,6 +56,44 @@ async function main() {
   assert.equal(keys.length, 2);
   for (const status of ["paused", "awaiting_release", "held", "complete"]) {
     assert.equal((await studio.doc(status).get()).data()?.dispatchStatus, status);
+  }
+  const missing = studio.doc("missing-intent");
+  await missing.set({ ...seed, dispatchStatus: "pricing_hold", paymentIntentId: null });
+  const healthy = studio.doc("sibling");
+  await healthy.set({ ...seed, dispatchStatus: "pricing_hold", paymentIntentId: "pi_sibling" });
+  const broken = studio.doc("broken");
+  await broken.set({ ...seed, dispatchStatus: "pricing_hold", paymentIntentId: "pi_broken",
+    pricingHold: {...hold, nextCheckAt: at - 1} });
+  const log = mock.method(console, "error", () => {});
+  try {
+    const failure = mock.method(firestoreDb, "runTransaction");
+    try {
+      failure.mock.mockImplementationOnce(async () => { throw Object.assign(new Error("private@example.invalid"), {code: 14}); });
+      await serviceDuePricingHolds("studio", options);
+    } finally {
+      failure.mock.restore();
+    }
+    assert.equal((await broken.get()).data()?.dispatchStatus, "pricing_hold");
+    assert.equal((await healthy.get()).data()?.dispatchStatus, "queued");
+    assert.equal((await missing.get()).data()?.pricingHold.review, "payment");
+    assert.equal((await missing.get()).data()?.dispatchStatus, "held");
+    const scan = mock.method(studio, "where", () => { throw new Error("private@example.invalid"); });
+    try { await serviceDuePricingHolds("studio", options); } finally { scan.mock.restore(); }
+    await serviceDuePricingHolds("studio", options);
+    assert.equal((await broken.get()).data()?.dispatchStatus, "queued");
+    const alert = studio.doc("alert-diagnostics");
+    await alert.set({ ...seed, dispatchStatus: "pricing_hold" });
+    await servicePricingHold("studio", alert.id, {now: () => at, send: async () => {
+      throw {name: "rate_limit_exceeded", statusCode: 429, message: "private@example.invalid"};
+    }});
+    const diagnostics = JSON.stringify(log.mock.calls.map(c => c.arguments));
+    assert.match(diagnostics, /rate_limit_exceeded/);
+    assert.match(diagnostics, /429/);
+    assert.match(diagnostics, /Queue scan failed/);
+    assert.match(diagnostics, /Order check failed/);
+    assert.doesNotMatch(diagnostics, /private@example/);
+  } finally {
+    log.mock.restore();
   }
   const policy = renderToStaticMarkup(<ReturnPolicy />);
   const terms = renderToStaticMarkup(<Terms />);

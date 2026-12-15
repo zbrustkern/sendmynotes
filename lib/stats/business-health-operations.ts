@@ -4,10 +4,10 @@ import { Timestamp, type Firestore, type Query, type DocumentSnapshot, type Tran
 // path as a tie breaker, including when many studios have the same dueAt.
 export const OPERATION_CAPS = { orders: 2000, batches: 2000, deliveries: 4000, refunds: 2000, outbox: 2000, incidents: 2000 };
 const orderStatuses = ["PAYMENT_RECEIVED", "AWAITING_RECIPIENT_ADDRESS", "DISPATCHING", "DISPATCH_UNCERTAIN", "PROCESSING_HANDWRYTTEN", "QUEUED_FOR_FULFILLMENT", "PAYMENT_VERIFICATION_FAILED", "FAILED"];
-const multiStatuses = ["MULTI_SEND_HELD", "MULTI_SEND_PREPARATION_UNCERTAIN", "MULTI_SEND_READY", "MULTI_SEND_CHECKING", "MULTI_SEND_PARTIAL"];
-const batchStatuses = ["awaiting_release", "queued", "dispatching", "paused", "checking", "partial", "held"];
+const multiStatuses = ["MULTI_SEND_PRICING_HOLD", "MULTI_SEND_HELD", "MULTI_SEND_PREPARATION_UNCERTAIN", "MULTI_SEND_READY", "MULTI_SEND_CHECKING", "MULTI_SEND_PARTIAL"];
+const batchStatuses = ["pricing_hold", "awaiting_release", "queued", "dispatching", "paused", "checking", "partial", "held"];
 const openStates = ["PENDING", "DISPATCHING", "DISPATCH_UNCERTAIN", "REJECTED", "REFUND_PENDING", "held", "pending", "dispatching", "retry", "quarantined", "rejected"];
-const sharedFields = ["status", "paymentMode", "isTest", "isFounderTest", "founderTest", "createdAt", "updatedAt", "completedAt", "dueAt", "isComp"];
+const sharedFields = ["pricingHold.until", "pricingHold.count", "status", "paymentMode", "isTest", "isFounderTest", "founderTest", "createdAt", "updatedAt", "completedAt", "dueAt", "isComp"];
 const orderFields = [...sharedFields, "scheduledSendDate", "dispatchStartedAt", "fulfillmentStatus", "adminCompLifecycle", "isInternationalPreview",
   "multiSend.kind", "multiSend.version", "multiSend.manifestComplete", "purchaseMeasurement.itemCount"];
 const batchFields = [...sharedFields, "dispatchStatus", "dispatchEligibleAt", "capturedCents", "settledAt", "completedCount", "quote.count"];
@@ -49,6 +49,10 @@ function refundChild(job: Data) {
   return safe(job.batchId) && safe(job.householdId) ? "weddingBatches/" + job.batchId + "/deliveries/" + job.householdId : null;
 }
 const chicago = new Intl.DateTimeFormat("en-CA", {timeZone:"America/Chicago", year:"numeric", month:"2-digit", day:"2-digit"});
+function pricingDeadline(p: Data) {
+  const timed = p.fulfillmentStatus === "MULTI_SEND_PRICING_HOLD" || p.dispatchStatus === "pricing_hold";
+  return timed && validTime(p.pricingHold?.until) ? p.pricingHold.until as number : null;
+}
 function classify(p: Data, d: Data, refund: boolean, paused: boolean, now: number, today: string): State {
   const state = d.state ?? d.status;
   if (state === "REJECTED" || state === "rejected" || p.status === "FAILED" || p.fulfillmentStatus === "MULTI_SEND_PREPARATION_REJECTED") return "rejected";
@@ -64,6 +68,8 @@ function classify(p: Data, d: Data, refund: boolean, paused: boolean, now: numbe
       (state === "held" && d.holdReason !== "awaiting_enqueue") || ["held", "paused", "awaiting_release"].includes(p.dispatchStatus) ||
       p.fulfillmentStatus === "MULTI_SEND_HELD") return "authorized_hold";
   if (p.status === "AWAITING_RECIPIENT_ADDRESS") return "awaiting_address";
+  const release = pricingDeadline(p);
+  if (release !== null) return release > now ? "scheduled" : "overdue";
   const schedule = p.scheduledSendDate;
   const dated = typeof schedule === "string" && /^\d{4}-\d{2}-\d{2}$/.test(schedule) &&
     Number.isFinite(Date.parse(schedule)) && new Date(schedule).toISOString().slice(0,10) === schedule;
@@ -144,12 +150,20 @@ function summarize(parents: Rows, children: Rows, jobs: Rows, paused: {ordinary:
       }
       const s = classify(p,d,Boolean(d.refund),hold,now,today);
       record(s,1,s === "refund_pending" ? d.refundCreatedAt ?? d.updatedAt ?? when :
-        s === "overdue" ? d.dueAt ?? p.dispatchEligibleAt ?? p.dueAt ?? when : d.updatedAt ?? d.createdAt ?? when);
+        s === "overdue" ? pricingDeadline(p) ?? d.dueAt ?? p.dispatchEligibleAt ?? p.dueAt ?? when : d.updatedAt ?? d.createdAt ?? when);
     }
     // Open manifests were loaded in full (including terminal children). A completed parent
     // only contributes independently discovered child exceptions or an active refund job.
     if (complete) continue;
-    const expected = studio ? p.quote?.count : p.purchaseMeasurement?.itemCount;
+    const expected = studio ? p.quote?.count : p.purchaseMeasurement?.itemCount ?? p.pricingHold?.count;
+    // Only personal batches deliberately defer the entire manifest until release.
+    // Keep partial manifests, incomplete studio batches and expired holds actionable.
+    const release = pricingDeadline(p);
+    if (!studio && p.status === "QUEUED_FOR_FULFILLMENT" && !manifestSize && !p.multiSend?.manifestComplete && release !== null && release > now) {
+      record(hold ? "authorized_hold" : "scheduled", count(expected) ? expected : null, release);
+      if (!count(expected)) gap = "missing_count";
+      continue;
+    }
     if (p.status === "reconciliation" && !rows.size) {
       record("uncertain",count(expected) ? expected : null,when);
       if (!count(expected)) gap = "missing_count";
@@ -158,7 +172,7 @@ function summarize(parents: Rows, children: Rows, jobs: Rows, paused: {ordinary:
     if ((count(expected) && expected !== manifestSize) || !manifestSize || (!studio && p.multiSend?.manifestComplete !== true)) {
       const missing = count(expected) && expected >= manifestSize ? expected - manifestSize : null;
       const s = classify(p,{},false,hold,now,today);
-      record(s === "rejected" || s === "uncertain" ? s : "missing_manifest",missing,when);
+      record(s === "rejected" || s === "uncertain" ? s : "missing_manifest",missing,release !== null && release <= now ? release : when);
       if (missing === null) gap = count(expected) ? "count_mismatch" : "missing_count";
     }
   }

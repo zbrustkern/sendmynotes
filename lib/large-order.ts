@@ -9,6 +9,8 @@ export function isLargeOrder(count: number) {
 // Store the deadline and the notification job on the paid parent in one commit.
 // Never derive a new deadline on replay.
 export type PricingHold = {
+  count?: number;
+  review?: "refund" | "payment";
   until: number;
   nextCheckAt: number | null;
   attempts: number;
@@ -17,7 +19,7 @@ export type PricingHold = {
 
 export function createPricingHold(count: number, paidAt: number): PricingHold | undefined {
   if (!isLargeOrder(count)) return;
-  return { until: paidAt + LARGE_ORDER_DELAY_MS, nextCheckAt: paidAt, attempts: 0, notifiedAt: null };
+  return { count, until: paidAt + LARGE_ORDER_DELAY_MS, nextCheckAt: paidAt, attempts: 0, notifiedAt: null };
 }
 
 export function pricingHoldActive(hold: PricingHold | undefined, now = Date.now()) {

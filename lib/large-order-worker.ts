@@ -12,6 +12,17 @@ function parentCollection(queue: Queue) {
   return firestoreDb.collection(queue === "studio" ? "weddingBatches" : ORDERS_COLLECTION);
 }
 
+// Provider bodies and exception text can contain private addresses and credentials.
+function diagnostic(error: unknown) {
+  const e = error as { name?: string; statusCode?: number; code?: string | number; message?: string };
+  const tag = (value: unknown) => typeof value === "number" || (typeof value === "string" && /^[a-z0-9_-]{1,48}$/i.test(value)) ? value : undefined;
+  const message = e?.message;
+  return {
+    name: tag(e?.name) ?? "unknown", status: tag(e?.statusCode), code: tag(e?.code),
+    reason: message && ["Alert unavailable", "Email unavailable", "No email ID"].includes(message) ? message : undefined,
+  };
+}
+
 async function sendAlert(alert: Alert) {
   const to = process.env.LARGE_ORDER_ALERT_EMAIL?.trim();
   if (!to || isFirestoreMock || process.env.NODE_ENV !== "production" ||
@@ -22,7 +33,8 @@ async function sendAlert(alert: Alert) {
     from: process.env.RESEND_FROM_EMAIL || "SendMyNotes <alerts@sendmynotes.com>",
     to: [to], text: alert.text, subject: alert.subject,
   }, { idempotencyKey: alert.key, signal: AbortSignal.timeout(6000) });
-  if (result.error || !result.data?.id) throw new Error("Email rejected");
+  if (result.error) throw result.error;
+  if (!result.data?.id) throw new Error("No email ID");
 }
 
 // A short transaction leases the alert. No provider call inside a retryable transaction.
@@ -48,13 +60,15 @@ export async function servicePricingHold(queue: Queue, id: string, options: Opti
       const update: FirebaseFirestore.DocumentData = { pricingHold: { ...hold, nextCheckAt: null } };
       if (waiting) {
         const intent = studio ? row.paymentIntentId : row.stripePaymentId;
-        const facts = await tx.get(firestoreDb.collection(FINANCIAL_FACTS_COLLECTION).where("paymentIntentId", "==", intent));
-        const refund = facts.docs.some(doc => {
+        const missingIntent = typeof intent !== "string" || !intent.trim();
+        const facts = missingIntent ? null : await tx.get(firestoreDb.collection(FINANCIAL_FACTS_COLLECTION).where("paymentIntentId", "==", intent));
+        const refund = facts?.docs.some(doc => {
           const fact = doc.data();
           return fact.factType === "refund" && !["failed", "canceled"].includes(fact.providerRefundStatus);
         });
-        const review = refund || row.refundedCents > 0 || row.refundReservedCents > 0;
-        const reason = "Check refund activity before releasing this order.";
+        const review = missingIntent ? "payment" : refund || row.refundedCents > 0 || row.refundReservedCents > 0 ? "refund" : null;
+        if (review) update.pricingHold.review = review;
+        const reason = missingIntent ? "Missing payment reference. Reconcile before release." : "Check refund activity before releasing this order.";
         if (studio) {
           update.dispatchStatus = review ? "held" : "queued";
           update.dispatchEligibleAt = review ? null : at;
@@ -94,16 +108,27 @@ export async function servicePricingHold(queue: Queue, id: string, options: Opti
         tx.update(ref, { pricingHold: { ...hold, notifiedAt: now(), nextCheckAt: hold.until } });
       }
     });
-  } catch {
-    console.error("[Pricing hold] Founder notification not confirmed. Retry pending.", queue, id, claim.attempts);
+  } catch (error) {
+    console.error("[Pricing hold] Founder notification not confirmed. Retry pending.", { queue, id, attempt: claim.attempts, ...diagnostic(error) });
   }
 }
 
 export async function serviceDuePricingHolds(queue: Queue, options: Options = {}) {
   if (isStagingRuntime() || process.env.HANDWRYTTEN_TEST_MODE === "true") return;
-  const due = await parentCollection(queue)
-    .where("pricingHold.nextCheckAt", ">", 0)
-    .where("pricingHold.nextCheckAt", "<=", (options.now ?? Date.now)())
-    .orderBy("pricingHold.nextCheckAt").limit(10).get();
-  await Promise.all(due.docs.map(doc => servicePricingHold(queue, doc.id, options)));
+  try {
+    const due = await parentCollection(queue)
+      .where("pricingHold.nextCheckAt", ">", 0)
+      .where("pricingHold.nextCheckAt", "<=", (options.now ?? Date.now)())
+      .orderBy("pricingHold.nextCheckAt").limit(10).get();
+    await Promise.all(due.docs.map(async doc => {
+      try {
+        await servicePricingHold(queue, doc.id, options);
+      } catch (error) {
+        // The transaction left the job due. Let siblings and ordinary orders continue.
+        console.error("[Pricing hold] Order check failed.", { queue, id: doc.id, ...diagnostic(error) });
+      }
+    }));
+  } catch (error) {
+    console.error("[Pricing hold] Queue scan failed.", { queue, ...diagnostic(error) });
+  }
 }
