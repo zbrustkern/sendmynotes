@@ -27,7 +27,7 @@ import { ORDER_PRICE_VERSION } from "@/lib/order-pricing";
 import { checkoutLineageKey, checkoutMeasurement } from "@/lib/stats/social-checkout";
 import { prepareCheckoutOrderAttribution } from "@/lib/order-attribution";
 import { getFeatureFlags } from "@/lib/feature-flags";
-import { composeRecipientMessage, normalizedMailingAddressKey, resolveGreeting, validateMultiSendInput } from "@/lib/multi-send/contracts";
+import { validUSZip, validPersonalMessage, personalNoteError, composeRecipientMessage, normalizedMailingAddressKey, resolveGreeting, validateMultiSendInput } from "@/lib/multi-send/contracts";
 import { abortMultiSendCheckoutClaim, blockMultiSendCheckout, claimMultiSendCheckout, claimMultiSendRetry, finishMultiSendCheckout, multiSendCheckoutOwnerKey, multiSendCheckoutRef, resetMultiSendCheckoutAfterCanceledReplacement, recoverMultiSendCheckout, verifyMultiSendCheckoutOwner } from "@/lib/multi-send/checkout";
 
 async function retirePriorCheckout(req: NextRequest, proof: unknown, userId: string | undefined, allowMultiSend: boolean) {
@@ -113,22 +113,26 @@ export async function POST(req: NextRequest) {
       if (senderCountry !== "US") return NextResponse.json({ error: "A personal United States return address is required." }, { status: 400 });
       const senderCheck = validatePersonalSender(body.returnAddress);
       if (!senderCheck.valid) return NextResponse.json({ error: senderCheck.error || "Complete return address is required." }, { status: 400 });
+      if (!validUSZip(body.returnAddress.zip)) return NextResponse.json({error:"Check the ZIP code on your return address."}, {status:400});
       const checkedAddresses: Array<{ id: string; address: MailingAddress }> = [];
       for (const recipient of multiSend.recipients) {
         const country = recipient.address.country === undefined ? "US" : normalizeCountryCode(recipient.address.country);
-        if (country !== "US") return NextResponse.json({ error: `Recipient ${recipient.id}: multi-send currently supports U.S. addresses only.`, recipientId: recipient.id }, { status: 400 });
+        if (country !== "US") return NextResponse.json({ error: `multi-send currently supports U.S. addresses only.`, recipientId: recipient.id }, { status: 400 });
         const address = { ...recipient.address, country: "US" };
+        if (!address.firstName?.trim() || !validUSZip(address.zip)) return NextResponse.json({ error: "Enter the recipient’s name and a valid U.S. ZIP code.", recipientId: recipient.id }, { status: 400 });
+        const noteError = personalNoteError(multiSend.note.text, resolveGreeting(multiSend.note.salutation || "", recipient.greeting), multiSend.note.signOff);
+        if (noteError) return NextResponse.json({error: noteError, recipientId:recipient.id, code:"RECIPIENT_NOTE_INVALID"}, {status:400});
         const addressCheck = validateMailingAddress(address);
-        if (!addressCheck.valid) return NextResponse.json({ error: `Recipient ${recipient.id}: ${addressCheck.errors[0] || "Complete U.S. address is required."}`, recipientId: recipient.id }, { status: 400 });
+        if (!addressCheck.valid) return NextResponse.json({ error: `${addressCheck.errors[0] || "Complete U.S. address is required."}`, recipientId: recipient.id }, { status: 400 });
         const printedMessage = composeRecipientMessage(multiSend.note, recipient.greeting);
-        if (printedMessage.length > 450) return NextResponse.json({ error: `Recipient ${recipient.id}: complete card message exceeds the 450 character limit.`, recipientId: recipient.id, code: "RECIPIENT_MESSAGE_TOO_LONG" }, { status: 400 });
+        if (printedMessage.length > 450) return NextResponse.json({ error: `complete card message exceeds the 450 character limit.`, recipientId: recipient.id, code: "RECIPIENT_MESSAGE_TOO_LONG" }, { status: 400 });
         const addressKey = normalizedMailingAddressKey(address);
         const nameKey = `${address.firstName} ${address.lastName}`.trim().toLocaleLowerCase().replace(/\s+/g, " ");
         for (const previous of checkedAddresses) {
           if (normalizedMailingAddressKey(previous.address) !== addressKey) continue;
           const previousName = `${previous.address.firstName} ${previous.address.lastName}`.trim().toLocaleLowerCase().replace(/\s+/g, " ");
           if (previousName === nameKey) return NextResponse.json({ error: "The same recipient address appears more than once.", recipientId: recipient.id, code: "DUPLICATE_RECIPIENT" }, { status: 400 });
-        if (!recipient.householdAcknowledgedWith?.some((ack: { id: string; addressKey: string }) => ack.id === previous.id && ack.addressKey === addressKey)) return NextResponse.json({ error: `Confirm that ${recipient.id} and ${previous.id} are separate people at this address.`, recipientId: recipient.id, code: "HOUSEHOLD_CONFIRMATION_REQUIRED" }, { status: 400 });
+          if (!Array.isArray(recipient.householdAcknowledgedWith) || !recipient.householdAcknowledgedWith.some((ack: {id:string;addressKey:string}) => ack?.id === previous.id && ack.addressKey === addressKey)) return NextResponse.json({ error: "Confirm that these people should receive separate cards at this address.", recipientId: recipient.id, code: "HOUSEHOLD_CONFIRMATION_REQUIRED" }, { status: 400 });
         }
         checkedAddresses.push({ id: recipient.id, address });
       }
@@ -382,6 +386,16 @@ export async function POST(req: NextRequest) {
       if (!returnAddress || (!returnAddress.firstName && !returnAddress.lastName)) {
         return NextResponse.json({ error: "Sender name is required." }, { status: 400 });
       }
+    }
+
+    if (!canonicalRecipientAddress?.firstName?.trim() || !canonicalReturnAddress?.firstName?.trim()) {
+      return NextResponse.json({ error:"Enter both the recipient and sender names." }, {status:400});
+    }
+    if (!isAddressDeferred && (!validUSZip(canonicalReturnAddress.zip) || (normalizedCountry === "US" && !validUSZip(canonicalRecipientAddress.zip)))) {
+      return NextResponse.json({ error:"Enter a five-digit ZIP or ZIP+4." }, {status:400});
+    }
+    if (!validPersonalMessage(handwrittenNote, body.noteFields)) {
+      return NextResponse.json({error:"Complete your note before continuing.", code:"NOTE_REQUIRED"}, {status:400});
     }
 
     const accountAssociation = await resolveAccountOrderAssociation(req, body);

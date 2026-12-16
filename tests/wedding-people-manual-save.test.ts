@@ -1,3 +1,4 @@
+import * as review from "../lib/wedding/recipient-review";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
@@ -55,7 +56,7 @@ function harness(initial = complete(), locked = false) {
     formatAddress: (value: any) => [value.envelopeName, value.address?.address1, value.address?.city, value.address?.state, value.address?.zip, value.address?.country].filter(Boolean).join("\n"),
   };
   const modules: Record<string, any> = {
-    react, "react/jsx-runtime": { jsx: (type: any, props: any) => ({ type, props }), jsxs: (type: any, props: any) => ({ type, props }) },
+    "@/lib/wedding/recipient-review": review, react, "react/jsx-runtime": { jsx: (type: any, props: any) => ({ type, props }), jsxs: (type: any, props: any) => ({ type, props }) },
     "./client": clients, "@/lib/wedding/domain": domain, "@/lib/wedding/profiles": profiles,
     "@/lib/mailing-destinations": mailing,
     "@/context/AuthContext": { useAuth: () => ({ user: null, account: null }) },
@@ -126,6 +127,7 @@ function harness(initial = complete(), locked = false) {
     holdNext() { hold = true; }, release() { assert.ok(release); release(); },
     conflictNext() { rejectNext = true; },
     status: () => nodes(tree).find((node) => node.type === modules["./useWeddingDraft"].SaveStatus)!.props.draft,
+    addressErrors: () => nodes(tree).find(node=>node.type==="AddressFields")!.props.issues.join(" "),
     disabled: () => nodes(tree).find((node) => node.type === "fieldset")!.props.disabled,
     panel(profile: profiles.StudioProfileId, households: domain.WeddingHousehold[] = []) {
       slots.length = 0;
@@ -188,12 +190,12 @@ async function main() {
     assert.equal(h.row().addressConfirmed, true);
     assert.equal(h.done(), 1);
   });
-  await check("typing and navigation persist unnamed incomplete drafts without confirming them", async () => {
+  await check("blank recipients stay local and cannot be submitted", async () => {
     const h = harness(domain.newWeddingHousehold("unfinished"));
     h.edit(profiles.studioProfile("corporate").detail, "A memory for later");
-    assert.equal(await h.register.current(), true);
+    assert.equal(await h.register.current(), false);
     await h.settle();
-    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls.length, 0);
     assert.equal(h.row().envelopeName, "");
     assert.equal(h.row().identityConfirmed, false);
     assert.equal(h.row().addressConfirmed, false);
@@ -208,12 +210,13 @@ async function main() {
     assert.equal(h.row().insideNameConfirmed, true);
     assert.equal(h.row().addressConfirmed, false);
     assert.equal(h.done(), 0);
-    assert.match(h.text(), /country/i);
+    assert.match(h.addressErrors(), /country/i);
   });
   await check("invalid fields stay unconfirmed with their precise reason", async () => {
     for (const [variant, issue] of [
       [{ ...complete(), address: { ...complete().address, state: "invalid" } }, /Select a valid region/],
       [{ ...complete(), address: { ...complete().address, zip: "" } }, /Postal code is required/],
+      [{ ...complete(), address: { ...complete().address, zip: "6270" } }, /five-digit ZIP/],
       [{ ...complete(), firstName: "A".repeat(81) }, /at most 80 characters/],
       [{ ...complete(), firstName: "   " }, /first name|entire label/i],
     ] as const) {
@@ -221,7 +224,7 @@ async function main() {
       await h.submit();
       assert.equal(h.row().addressConfirmed, false);
       assert.equal(h.done(), 0);
-      assert.match(h.text(), issue);
+      assert.match(h.text()+" "+h.addressErrors(), issue);
     }
   });
   await check("manual confirmation waits for in-flight autosave and uses its new revision", async () => {

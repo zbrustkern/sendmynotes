@@ -273,22 +273,22 @@ export default async function ScenarioPage({ params, searchParams }: PageProps) 
         </header>
 
         {/* HERO INTRO */}
-        <section className="max-w-4xl mx-auto px-4 sm:px-6 pt-10 pb-6 text-center space-y-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold uppercase tracking-wider">
+        <section className="max-w-4xl mx-auto px-4 sm:px-6 pt-3 pb-1 sm:pt-10 sm:pb-6 text-center sm:space-y-4">
+          <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold uppercase tracking-wider">
             <Sparkles className="w-3.5 h-3.5 text-amber-700" />
             <span>{scenario.badgeText}</span>
           </div>
 
-          <h1 className="font-serif text-3xl sm:text-4xl lg:text-5xl font-bold text-stone-950 tracking-tight leading-tight">
+          <h1 className="font-serif text-xl sm:text-4xl lg:text-5xl font-bold text-stone-950 tracking-tight leading-tight">
             {scenario.h1Title}
           </h1>
 
-          <p className="text-base sm:text-lg text-stone-600 max-w-2xl mx-auto leading-relaxed">
+          <p className="hidden sm:block text-base sm:text-lg text-stone-600 max-w-2xl mx-auto leading-relaxed">
             {scenario.heroTagline}
           </p>
 
           {/* Value Props Pill Row */}
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2 text-xs font-medium text-stone-600">
+          <div className="hidden sm:flex flex-wrap items-center justify-center gap-3 pt-2 text-xs font-medium text-stone-600">
             <span className="flex items-center gap-1 px-3 py-1 rounded-xl bg-white border border-stone-200 shadow-xs">
               <PenTool className="w-3.5 h-3.5 text-amber-600" />
               Real Pen-and-Ink Handwriting

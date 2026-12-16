@@ -152,8 +152,7 @@ export function policySampleTime(policy: PromotionPolicy) {
 
 
 // The ordinary schedules have one possible price for a domestic or an international
-// line. Wedding batches can combine destinations and four price tiers. Establish a
-// conservative lower bound across all possible lines, including ordinals past 99.
+// line. Studio orders can combine destinations and allocate uneven pennies.
 export function verifyPromotionPayableDomain(policy: PromotionPolicy): void {
   const at = policySampleTime(policy);
   const [minCount, maxCount] = PROMOTION_COUNTS[policy.workflow];
@@ -173,22 +172,20 @@ export function verifyPromotionPayableDomain(policy: PromotionPolicy): void {
     for (const country of countries) for (let count = minCount; count <= maxCount; count++) verify(country, count);
   } else {
     for (const country of countries) {
-      for (const prior of [0, 9, 10, 24, 25, 98, 99, 100]) {
-        for (const count of new Set([minCount, policy.minimumQuantity ?? minCount, maxCount])) verify(country, count, prior);
-      }
+      for (const count of new Set([minCount, policy.minimumQuantity ?? minCount, 5, 6, maxCount])) verify(country, count);
     }
     if (policy.payableFloor === "reject") {
-      const minimumGross = 650 * (policy.minimumQuantity ?? 1);
+      const minimumGross = 700 * (policy.minimumQuantity ?? 1);
       const maximumOrder = Math.min(policy.maxDiscountCentsPerOrder ?? Infinity, policy.maxDiscountCentsPerProject ?? Infinity);
       const { benefit } = policy;
       for (const country of policy.countryCodes.includes("US") ? ["US", "international"] : ["international"]) {
         const surcharge = country === "US" ? 0 : 500;
-        const eligible = (policy.chargeTypes.includes("card_base") ? 650 : 0) + (policy.chargeTypes.includes("destination_surcharge") ? surcharge : 0);
+        const eligible = (policy.chargeTypes.includes("card_base") ? 700 : 0) + (policy.chargeTypes.includes("destination_surcharge") ? surcharge : 0);
         if (!eligible) continue;
         const perUnit = benefit.type === "percentage" ? Math.round(eligible * benefit.basisPoints / 10_000)
           : benefit.type === "locked_unit_rate" ? Math.max(0, eligible - benefit.unitCents)
             : Math.min(eligible, benefit.amountCents);
-        const perUnitNet = 650 + surcharge - perUnit;
+        const perUnitNet = 700 + surcharge - perUnit;
         if (perUnitNet < 50 && minimumGross - maximumOrder < 50) {
           throw new PromotionAdminError("Mixed wedding destinations and graduated rates cannot be proven payable under these rules. Set a lower benefit or choose a payable-total cap.");
         }
@@ -204,7 +201,8 @@ export function maximumPromotionOrderSubsidy(policy: PromotionPolicy): number {
     const [min, max] = PROMOTION_COUNTS.wedding;
     const international = policy.countryCodes.find((country) => country !== "US");
     const countryCode = international ?? "US";
-    const sampleCounts = [...new Set([min, policy.minimumQuantity ?? min, 10, 25, 99, max].filter((count) => count >= min && count <= max))];
+    // A per-order or project cap can put the maximum subsidy anywhere in 1–250.
+    const sampleCounts = Array.from({length: max-min+1}, (_,i) => i+min);
     let maximum = Math.max(0, ...sampleCounts.map((count) =>
       evaluatePromotion(policy, buildSyntheticPromotionBasket(policy, { countryCode, count }), at).discountCents,
     ));

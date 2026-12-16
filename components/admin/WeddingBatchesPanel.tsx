@@ -45,6 +45,7 @@ type BatchRow = {
   preparationState: string | null;
   count: number;
   capturedCents: number;
+  pricingDetails?: string[];
   refundedCents: number;
   createdAt: number;
   settledAt: number | null;
@@ -341,6 +342,7 @@ export function WeddingBatchesPanel() {
                     <div className="text-xs text-stone-500 flex flex-wrap gap-x-3 gap-y-1">
                       <span>Project: {b.projectId}</span>
                       <span>Cards: {b.count}</span>
+                      {b.pricingDetails?.map((detail, index) => <span key={index}>{detail}</span>)}
                       <span>Paid: ${(b.capturedCents / 100).toFixed(2)}</span>
                       {b.refundedCents > 0 && (
                         <span className="text-rose-700">Refunded: ${(b.refundedCents / 100).toFixed(2)}</span>

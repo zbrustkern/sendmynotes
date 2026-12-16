@@ -1,3 +1,4 @@
+import { WEDDING_CHECKOUT_LIMIT } from "../wedding-pricing";
 // Local settlement and recovery fixture. It has no supplier client or HTTP entry point.
 import { isAbsolute } from "node:path";
 import type { Transaction } from "firebase-admin/firestore";
@@ -138,13 +139,13 @@ export async function createMockWeddingDispatcher(now = Date.now) {
       const [source, existing, deliveries] = await Promise.all([
         tx.get(batch),
         tx.get(parent),
-        tx.get(batch.collection("deliveries").limit(101)),
+        tx.get(batch.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1)),
       ]);
       const b = source.data() as Batch | undefined;
       if (
         !isPaid(b, id) ||
         !b.quote.count ||
-        b.quote.count > 100 ||
+        b.quote.count > WEDDING_CHECKOUT_LIMIT ||
         deliveries.size !== b.quote.count
       )
         throw Error(

@@ -19,6 +19,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "private, no-store" };
 
+// 250 maximum-length recipient IDs, revisions, attribution and offer metadata.
+const CHECKOUT_BODY_LIMIT = 64 * 1024;
+
 export async function POST(req: NextRequest) {
   try {
     if (!isSameOrigin(req))
@@ -28,13 +31,13 @@ export async function POST(req: NextRequest) {
       );
     if (
       !req.headers.get("content-type")?.startsWith("application/json") ||
-      Number(req.headers.get("content-length")) > 32768
+      Number(req.headers.get("content-length")) > CHECKOUT_BODY_LIMIT
     )
       throw new WeddingCheckoutError(
-        "Send a selection of up to 100 cards.",
+        "Send checkout details as JSON up to 64 KiB.",
         400,
       );
-    const body = await readWeddingBody(req, 32768);
+    const body = await readWeddingBody(req, CHECKOUT_BODY_LIMIT);
     const actor = await requireWeddingActor(
       req,
       ["quote", "status", "card"].includes(String(body.action))

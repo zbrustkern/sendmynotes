@@ -759,7 +759,7 @@ function InnerPaymentForm({
       </section>}
 
       {/* SLEEK 1-ROW ORDER SUMMARY BAR (Mobile only) */}
-      <div className="lg:hidden bg-[#FAF8F5] rounded-2xl p-3 sm:p-3.5 border border-stone-200 shadow-2xs flex items-center justify-between gap-3 min-h-[84px]">
+      <div className="lg:hidden bg-[#FAF8F5] rounded-2xl p-3 sm:p-3.5 border border-stone-200 shadow-2xs flex flex-wrap items-center justify-between gap-3 min-h-[84px]">
         {/* Left: Thumbnail + Recipient info + Delivery + Preview/Edit */}
         <div className="flex items-center gap-3 min-w-0">
           <div className="relative w-12 h-16 sm:w-14 sm:h-[75px] rounded-lg overflow-hidden border border-stone-300 shadow-2xs shrink-0 bg-stone-100">
@@ -774,7 +774,7 @@ function InnerPaymentForm({
 
           <div className="min-w-0 space-y-0.5">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="font-serif font-bold text-sm text-stone-900 truncate max-w-[140px] sm:max-w-[200px]">
+              <span className="font-serif font-bold text-sm text-stone-900 break-words">
                 {cardTitle}
               </span>
               <span className="text-[10px] text-stone-400">•</span>
@@ -811,6 +811,22 @@ function InnerPaymentForm({
           </div>
         </div>
       </div>
+
+      <section className="lg:hidden space-y-3 text-sm break-words" aria-label="Card and envelope">
+        <div>
+          <h2 className="font-semibold">{isMultiSend ? "Preview for " + recipientDisplayName : "Inside your card"}</h2>
+          <p className="whitespace-pre-wrap">{combinedPreviewMessage}</p>
+        </div>
+        {!isMultiSend && <div>
+          <h3 className="font-semibold">Mailing to {recipientDisplayName}</h3>
+          {previewRecipient.street1?.trim() ? <PostalAddress address={previewRecipient} /> : "Address to be added later"}
+        </div>}
+        <div>
+          <h3 className="font-semibold">Return address</h3>
+          <div>{sender.fullName}</div>
+          <PostalAddress address={sender} />
+        </div>
+      </section>
 
       {/* 2-COLUMN DESKTOP SPLIT SCREEN WORKBENCH */}
       <div className="lg:grid lg:grid-cols-12 lg:gap-12 lg:items-start">
@@ -972,7 +988,7 @@ function InnerPaymentForm({
             <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2">
               <dt>Card subtotal</dt><dd className="text-right tabular-nums">{formatCents(checkoutPrice.basePriceCents)}</dd>
               <dt>Mailing</dt><dd className="text-right tabular-nums">{checkoutPrice.internationalSurchargeCents ? formatCents(checkoutPrice.internationalSurchargeCents) : "Included"}</dd>
-              <dt>{appliedDiscount?.secondCard ? "Second-card thank-you" : "Savings"}</dt><dd className="text-right tabular-nums">{checkoutPrice.discountCents ? `−${formatCents(checkoutPrice.discountCents)}` : formatCents(0)}</dd>
+              {checkoutPrice.discountCents > 0 && <><dt>{appliedDiscount?.secondCard ? "Second-card thank-you" : "Savings"}</dt><dd className="text-right tabular-nums">{checkoutPrice.discountCents ? `−${formatCents(checkoutPrice.discountCents)}` : formatCents(0)}</dd></>}
               <dt className="border-t border-stone-200 pt-2 font-semibold">Amount due</dt><dd className="border-t border-stone-200 pt-2 text-right font-semibold tabular-nums">{formatCents(checkoutPrice.totalCents)}</dd>
             </dl>
             {checkoutPrice.lines.length > 1 && <details className="border-t border-stone-100 pt-2">

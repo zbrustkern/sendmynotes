@@ -52,7 +52,9 @@ async function main() {
         ...(scenario.profile === "corporate" ? { studioProfile: scenario.profile } : {}),
         paymentMode: "stripe_test",
         capturedCents: scenario.amount,
-        quote: { count: scenario.count, totalCents: 123, lines: [{ envelopeName: "hidden-recipient" }] },
+        quote: { count: scenario.count, totalCents: 123,
+          ...(scenario.profile === "kids" ? {bands: [{quantity: 3, unitCents: 900}], mailingCents: 500, promotion:{savingsCents:700}} : {}),
+          lines: [{ envelopeName: "hidden-recipient" }] },
         dispatchStatus: "status" in scenario ? scenario.status : null,
       });
 
@@ -118,6 +120,13 @@ async function main() {
       assert.match(result.headers.get("content-security-policy") || "", /default-src 'none'/);
       const html = await result.text();
       assert.ok(html.includes(scenario.label));
+      if (scenario.profile === "kids") {
+        for (const text of [html, payload.html, payload.text]) {
+          assert.ok(text.includes("3 × $9.00 = $27.00"));
+          assert.ok(text.includes("International mailing +$5.00"));
+          assert.ok(text.includes("Offer savings −$7.00"));
+        }
+      } else assert.ok(!html.includes("<dt>Pricing</dt>"));
       assert.ok(html.includes("Test payment received"));
       assert.ok(html.includes(`<dd>${scenario.count}</dd>`));
       assert.ok(html.includes(`$${(scenario.amount / 100).toFixed(2)} USD`));

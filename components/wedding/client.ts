@@ -38,6 +38,7 @@ export type Member = {
   label?: string;
 };
 export type Snapshot = {
+  reviewSelection?: {id:string;revision:number}[] | null;
   project: Project;
   households: Person[];
   actor: Actor;
@@ -90,8 +91,12 @@ export function formatAddress(row: { envelopeName: string; address: Address }) {
     .filter(Boolean)
     .join("\n");
 }
+// A later tab can change the same studio's HttpOnly cookie. Reject cross-project edits.
+let activeProject = "";
+export function scopeProject(projectId: string) { activeProject = projectId; }
 export async function authHeaders(): Promise<Record<string, string>> {
   const headers:Record<string,string> = typeof location==='undefined'?{}:{'x-smn-studio':studioProfileFromPath(location.pathname)};
+  if (activeProject) headers['x-smn-project'] = activeProject;
   let user;
   try {
     user = getFirebaseAuth().currentUser;

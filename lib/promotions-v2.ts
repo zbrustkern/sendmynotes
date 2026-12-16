@@ -1,12 +1,12 @@
 import { BASE_PRICE_CENTS, INTERNATIONAL_SURCHARGE_CENTS, ORDER_PRICE_VERSION } from "./order-pricing";
-import { flatCardRate, WEDDING_PRICE_VERSION } from "./wedding-pricing";
+import { allocateWeddingBase, flatCardRate, quoteWeddingBatch, WEDDING_CHECKOUT_LIMIT, WEDDING_PRICE_VERSION } from "./wedding-pricing";
 import { allocateTotalCents } from "./multi-send/contracts";
 
 export const MULTISEND_PROMOTION_SCHEDULE = "multi-send-900-v1";
 export const PROMOTION_SELECTION = "eligible_line_order_v1";
 export const PROMOTION_CHARGES = ["card_base", "destination_surcharge"] as const;
 export const PROMOTION_SCHEDULES = { single: ORDER_PRICE_VERSION, multisend: MULTISEND_PROMOTION_SCHEDULE, wedding: WEDDING_PRICE_VERSION } as const;
-export const PROMOTION_COUNTS = { single: [1, 1], multisend: [2, 25], wedding: [1, 100] } as const;
+export const PROMOTION_COUNTS = { single: [1, 1], multisend: [2, 25], wedding: [1, WEDDING_CHECKOUT_LIMIT] } as const;
 export type PromotionWorkflow = keyof typeof PROMOTION_SCHEDULES;
 export type PromotionCharge = (typeof PROMOTION_CHARGES)[number];
 export type PromotionBenefit =
@@ -339,13 +339,17 @@ export function buildSyntheticPromotionBasket(policy: PromotionPolicy, input: {
     !Number.isSafeInteger(prior + input.count) || input.countryCodes && input.countryCodes.length !== input.count) {
     throw new RangeError("Choose a supported card count and previously purchased quantity.");
   }
+  const cardId = (index: number) => `card-${String(index + 1).padStart(3, "0")}`;
+  const allocated = policy.workflow === "wedding" && policy.scheduleVersion === WEDDING_PRICE_VERSION
+    ? allocateWeddingBase(Array.from({length: input.count}, (_, i) => cardId(i)), quoteWeddingBatch(input.count, prior).subtotalCents)
+    : undefined;
   const lines: PromotionLine[] = Array.from({ length: input.count }, (_, i) => {
     const ordinal = prior + i + 1;
     const countryCode = input.countryCodes ? input.countryCodes[i] : input.countryCode;
-    const id = `card-${String(i + 1).padStart(3, "0")}`;
+    const id = cardId(i);
     const wedding = policy.workflow === "wedding";
     const grossCents = wedding
-      ? flatCardRate(policy.scheduleVersion === "wedding-graduated-pilot-v1" ? ordinal : input.count)
+      ? allocated?.get(id) ?? flatCardRate(policy.scheduleVersion === "wedding-graduated-pilot-v1" ? ordinal : input.count)
       : BASE_PRICE_CENTS;
     const taxPolicyVersion = wedding ? "pilot-all-in-1" : "included-v1";
     const components: PromotionComponent[] = [{ id: `${id}-base`, chargeType: "card_base", grossCents, taxPolicyVersion }];

@@ -68,3 +68,19 @@ export function clearEntryDraft(storage: DraftStorage, context: string) {
   const active = loadDraft(storage);
   if (!active || draftEntryContext(active) === context) clearDraft(storage);
 }
+
+// Only one previous personal card per entry and tab. Use the normal sanitizer and expiry.
+// Payment credentials and checkout authority are never part of the backup.
+export function previousCard(tab: DraftStorage, context: string) {
+  const slot = scopedStorage(tab, "previous:" + context);
+  return {
+    read() {
+      const saved = loadDraft(slot);
+      return saved && !saved.completed && draftEntryContext(saved) === context ? saved : null;
+    },
+    save(draft: DraftState) {
+      return !draft.completed && saveDraft({ ...draft, entryContext: context,
+        currentStep: draft.currentStep === "pay" ? "address" : draft.currentStep }, slot);
+    },
+  };
+}

@@ -15,7 +15,7 @@ export const WEDDING_DEVICE_COOKIE = 'smn_wedding_device';
 export const WEDDING_PRIVATE_HEADERS = {'Cache-Control':'private, no-store, max-age=0','Referrer-Policy':'no-referrer','Vary':'Cookie, Authorization','X-Content-Type-Options':'nosniff'};
 export class WeddingError extends Error { constructor(public code: string,message: string,public status = 400) {super(message);this.name='WeddingError';} }
 export type WeddingScope = 'edit'|'pay'|'export'|'owner';
-export interface WeddingMember {id: string; role: 'owner'|'editor'; uid: string|null; canPay: boolean; canExport: boolean; revoked: boolean; createdAt: number; updatedAt: number}
+export interface WeddingMember {reviewSelection?: {id:string;revision:number}[]; id: string; role: 'owner'|'editor'; uid: string|null; canPay: boolean; canExport: boolean; revoked: boolean; createdAt: number; updatedAt: number}
 export interface WeddingSession {projectId: string;actorId: string;expiresAt: number;revoked: boolean;createdAt: number}
 export interface WeddingInvite {id: string;projectId: string|null;kind:'device'|'partner'|'address'|'pilot';actorId: string;householdId: string|null;expiresAt:number;revoked:boolean;consumedAt:number|null;createdAt:number;consumedProjectId?:string}
 export const weddingProjectRef = (id: string) => firestoreDb.collection('weddingProjects').doc(weddingId(id));
@@ -138,6 +138,8 @@ export async function requireWeddingActor(req:Request,scope:WeddingScope='edit')
   const [p,m,identity]=await Promise.all([ref.get(),ref.collection('members').doc(session.actorId).get(),weddingIdentity(req)]);
   const project=p.data() as WeddingProject|undefined,member=m.data() as WeddingMember|undefined;
   if(!project||!member)throw new WeddingError('not_found','Project not found.',404);
+  const expected=req.headers.get("x-smn-project");
+  if(expected && project.id!==expected)throw new WeddingError("project_switched","Another tab switched projects. Reload to reopen your cards.",409);
   const actor:WeddingActor={projectId:project.id,actorId:session.actorId,role:member.role,verified:!!identity&&identity.uid===member.uid,uid:identity?.uid===member.uid?identity.uid:null,canPay:member.role==='owner'||member.canPay,canExport:member.role==='owner'||member.canExport,authTime:identity?.authTime||0,sessionId,pilot:false,pilotInviteId:project.pilotInviteId||null,founderCohort};
   // Unclaimed memberships may sign in and claim; they do not acquire privileges merely by sending a bearer.
   if(identity&&member.uid&&member.uid!==identity.uid)throw new WeddingError('account_mismatch','Use the account linked to this project membership.',403);

@@ -1,7 +1,8 @@
 import { studioExamples } from "@/lib/wedding/examples";
 import { weddingFontCssFamily } from "@/lib/wedding/fonts";
 import { entryProfile, type GroupOccasion, type StudioProfileId } from "@/lib/wedding/profiles";
-import { flatCardRate } from "@/lib/wedding-pricing";
+import { STUDIO_RATE_COPY } from "@/lib/wedding/profiles";
+import { quoteWeddingBatch } from "@/lib/wedding-pricing";
 import { dollars } from "./client";
 
 // Original sample artwork. Both the loose sheet and folded proof use the same drawing.
@@ -50,9 +51,10 @@ export function StudioExample({profile,occasion}: {profile:StudioProfileId;occas
 export function MailedPrices({profile,quantity}: {profile: StudioProfileId;quantity:number}) {
   const counts = profile === "kids" ? [5,8,12,20] : [quantity];
   return <div className="wed-pricing-bar" aria-label="Domestic mailing prices">
+    <strong>{STUDIO_RATE_COPY}</strong>
     <div className="wed-example-prices">{counts.map(n=>
-      <span key={n}>{n} {profile === "kids" ? "guests" : "cards"} <strong className="wed-price">{dollars(flatCardRate(n)*n)}</strong></span>
+      <span key={n}>{n} {profile === "kids" ? "guests" : "cards"} <strong className="wed-price">{dollars(quoteWeddingBatch(n).subtotalCents)}</strong></span>
     )}</div>
-    <span className="wed-meta">Includes addressing, domestic postage and tax.</span>
+    <span className="wed-meta">Up to 250 cards per order · Addressing and tax included</span>
   </div>;
 }

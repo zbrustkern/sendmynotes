@@ -47,7 +47,8 @@ The founder approved three entries for group sending. Wedding, kids’ birthday 
 | --- | --- |
 | A2 portrait | Supplier dimension 4, side-fold, 4.25 × 5.5 inches closed, upright 1275 × 1650 pixel trim artwork. |
 | A2 landscape | Supplier dimension 3, top-fold, 5.5 × 4.25 inches closed, 5.5 × 8.5 inches open, upright 1650 × 1275 pixel trim artwork. Dedicated upright back colophon. |
-| Price | One tax-inclusive USD unit rate for the full qualifying quantity. 1–10 at $9, 11–25 at $7.50, 26–99 at $7 and 100+ at $6.50. Add $5 per eligible international envelope. The founder accepted the total-price drops at the boundaries. |
+| Studio price · December 15 staging decision | Each checkout includes up to 250 selected cards. The first five are $9 each and every additional card is $7. Tax and domestic mailing are included. Add $5 per eligible international envelope. The count restarts for each separate payment. Personal cards remain $9 each before offers. |
+| Earlier studio checkouts | Preserve the frozen quote and receipts. Previously one rate applied to all selected cards at 1–10 for $9 each, 11–25 for $7.50, 26–99 for $7 and 100+ for $6.50. |
 | Planned cards | A founder-approved project list can lock its unit price for later payments within its term. The ordinary rate applies to a fresh selection without an approved plan. Charge only selected cards. |
 | Proof acceptance | The founder accepts Handwrytten dashboard proofs for this release. Saved design 471270 is portrait and 471271 is landscape. Both have a 0.30-inch supplier writing inset. The production fit check uses a conservative 450-character limit and estimates line breaks by handwriting and orientation. Each real note can wrap differently in the supplier tool. |
 

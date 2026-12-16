@@ -5,6 +5,10 @@ import {
   expectedMultiSendTotal,
   formatTwoLineSignOff,
   normalizeBodyText,
+  normalizedMailingAddressKey,
+  personalNoteError,
+  validPersonalMessage,
+  validUSZip,
   normalizeGreetingText,
   normalizeSignOffText,
   quoteMultiSend,
@@ -78,6 +82,21 @@ assert.equal(resolvePreviewMessage("  Dear Maya,\n", "\nThinking of you.\n\nWarm
 
 // C4 — Single-name carryover guard
 const sarahAddr = { firstName: "Sarah", lastName: "Lee", street1: "1 Main St", city: "Chicago", state: "IL", zip: "60601" };
+const normalized = normalizedMailingAddressKey(sarahAddr);
+for (const country of [" USA ", "US", "United States", "us"]) {
+  assert.equal(normalizedMailingAddressKey({ ...sarahAddr, country }), normalized);
+}
+assert.notEqual(normalizedMailingAddressKey({ ...sarahAddr, street2:"Unit 2" }), normalized);
+assert.equal(validUSZip("6060"), false);
+assert.equal(validUSZip("60601-0132"), true);
+assert.ok(personalNoteError(" \u200b\n", "Dear Maya,", "Warmly,\nSam"));
+assert.ok(personalNoteError(note.text, "Dear Dear Maya,,"));
+assert.ok(personalNoteError(note.text, "Dear Maya,", "Warmly,\n[Your Name]"));
+assert.equal(personalNoteError(note.text), null);
+assert.equal(validPersonalMessage(expectedCanonicalLetter, twoLineSignOffNote), true);
+assert.equal(validPersonalMessage(expectedCanonicalLetter, {...twoLineSignOffNote, text:""}), false);
+assert.equal(validPersonalMessage("Dear Maya,\n\nWarmly,\nSam"), false);
+assert.equal(validPersonalMessage("I love you."), true);
 const bobAddr = { firstName: "Uncle Bob", lastName: "Smith", street1: "2 Oak Ave", city: "Chicago", state: "IL", zip: "60602" };
 const mismatches = findInheritedGreetingNameMismatches("Dear Sarah,", [
   { id: "r1", address: sarahAddr, greeting: { mode: "inherit" } },

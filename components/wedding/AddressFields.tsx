@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { getSupplierCountry } from "@/lib/mailing-destinations";
 import { blankAddress, type Address } from "./client";
 type Destination = {
   countryCode: string;
@@ -23,10 +24,12 @@ export function AddressFields({
   value = blankAddress,
   onChange,
   domestic = false,
+  issues = [],
 }: {
   value: Address;
   onChange: (v: Address) => void;
   domestic?: boolean;
+  issues?: string[];
 }) {
   const [options, setOptions] = useState<Destination[]>([]);
   useEffect(() => {
@@ -39,7 +42,11 @@ export function AddressFields({
     return () => ac.abort();
   }, [domestic]);
   const set = (k: keyof Address, v: string) => onChange({ ...value, [k]: v });
-  const dest = options.find((d) => d.countryCode === value.country);
+  const dest = value.country === "US" && !domestic ? getSupplierCountry("US") : options.find((d) => d.countryCode === value.country);
+  const fieldError=(pattern:RegExp)=>{
+    const message=issues.find(issue=>pattern.test(issue));
+    return message ? <small className="wed-field-error">{message}</small> : null;
+  };
   const effectiveCountry = domestic || !value.country ? "US" : value.country;
   return (
     <>
@@ -49,6 +56,7 @@ export function AddressFields({
         <label>
           Mailing country
           <select
+            aria-invalid={issues.some(issue=>/country|destination is/i.test(issue))}
             value={value.country}
             onChange={(e) =>
               onChange({ ...value, country: e.target.value, state: regionForCountry(value, e.target.value, options) })
@@ -69,6 +77,7 @@ export function AddressFields({
                 </option>
               ))}
           </select>
+          {fieldError(/country|destination is/i)}
         </label>
       )}
       {!domestic && value.country && value.country !== "US" && (
@@ -80,10 +89,12 @@ export function AddressFields({
       <label>
         Street address
         <input
+          aria-invalid={issues.some(issue=>/street/i.test(issue))}
           value={value.address1 || ""}
           onChange={(e) => set("address1", e.target.value)}
           autoComplete="off"
         />
+        {fieldError(/street/i)}
       </label>
       <label>
         Apartment, unit or additional line
@@ -95,9 +106,11 @@ export function AddressFields({
       <label>
         City or locality
         <input
+          aria-invalid={issues.some(issue=>/city/i.test(issue))}
           value={value.city || ""}
           onChange={(e) => set("city", e.target.value)}
         />
+        {fieldError(/city/i)}
       </label>
       <div className="wed-mini-grid">
         <label>
@@ -108,6 +121,7 @@ export function AddressFields({
               : "Region"}
           {dest?.regions?.length ? (
             <select
+              aria-invalid={issues.some(issue=>/region/i.test(issue))}
               value={value.state || ""}
               onChange={(e) => set("state", e.target.value)}
             >
@@ -123,17 +137,21 @@ export function AddressFields({
             </select>
           ) : (
             <input
+              aria-invalid={issues.some(issue=>/region/i.test(issue))}
               value={value.state || ""}
               onChange={(e) => set("state", e.target.value)}
             />
           )}
+          {fieldError(/region/i)}
         </label>
         <label>
           {effectiveCountry === "US" ? "ZIP code" : "Postal code"}
           <input
+            aria-invalid={issues.some(issue=>/postal|ZIP/i.test(issue))}
             value={value.zip || ""}
             onChange={(e) => set("zip", e.target.value)}
           />
+          {fieldError(/postal|ZIP/i)}
         </label>
       </div>
     </>

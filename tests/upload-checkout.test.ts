@@ -29,7 +29,7 @@ async function main() {
  const {POST}=await import('../app/api/checkout/create-intent/route');
  const address={firstName:'Test',lastName:'Sender',street1:'1 Test Street',city:'Austin',state:'TX',zip:'78701',country:'US'};
  for (const discountCode of [undefined,'FREE']) {
-  const response=await POST(new NextRequest(req.url,{method:'POST',headers:{host:'localhost:3000',origin:'http://localhost:3000','content-type':'application/json'},body:JSON.stringify({uploadDesign:selection,userId:'owner',recipientAddress:address,returnAddress:address,discountCode})}));
+  const response=await POST(new NextRequest(req.url,{method:'POST',headers:{host:'localhost:3000',origin:'http://localhost:3000','content-type':'application/json'},body:JSON.stringify({handwrittenNote:'A test note.',uploadDesign:selection,userId:'owner',recipientAddress:address,returnAddress:address,discountCode})}));
   assert.equal(response.status,401,'Upload requires verified actor before paid or discount side effects');
  }
  const {getOrdersCollection}=await import('../lib/firebase-admin');assert.equal((await getOrdersCollection().get()).size,0);

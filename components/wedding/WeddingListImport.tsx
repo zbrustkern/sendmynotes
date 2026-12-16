@@ -7,6 +7,7 @@ import {
   type WeddingImportPreview,
   type WeddingImportRow,
 } from "@/lib/wedding/import-contract";
+import { reviewImport } from "@/lib/wedding/recipient-review";
 import { prepareWeddingAiExcerpt } from "@/lib/wedding/ai-schema";
 import { errorMessage, pluralize, postWedding, weddingRequest } from "./client";
 
@@ -128,7 +129,7 @@ export default function WeddingListImport({
     [sourceIndex, setSourceIndex] = useState<number | null>(null);
   const [excerpt, setExcerpt] = useState(""),
     [deferred, setDeferred] = useState<number[]>([]),
-    [includeUS, setIncludeUS] = useState(false);
+    [includeUS, setIncludeUS] = useState(true);
   const [assigned, setAssigned] = useState<Record<string, string>>({}),
     [smart, setSmart] = useState<
       { name: string; gift: string; memory: string }[]
@@ -183,6 +184,11 @@ export default function WeddingListImport({
     }
   }
 
+  useEffect(()=>{
+    if(error) document.getElementById("wed-import-error")?.scrollIntoView({block:"center"});
+    else if(preview) document.getElementById("wed-import-review")?.scrollIntoView({block:"start"});
+  },[error,preview]);
+
   function show(p: WeddingImportPreview, selected?: string[]) {
     setPreview(p);
     setRows(p.rows);
@@ -195,7 +201,7 @@ export default function WeddingListImport({
     setConsent(false);
     setDeferred([]);
     setAssigned({});
-    setIncludeUS(false);
+    setIncludeUS(true);
   }
 
   async function upload(body: File | string, format: string) {
@@ -284,16 +290,22 @@ export default function WeddingListImport({
     return [{ id: r.id, name: prior.envelopeName, changed }];
   });
 
+  const review = reviewImport(rows, existingHouseholds, includeUS);
+  const additions = review.filter(item => !item.existing && !item.duplicate);
+  const repeatedRows = review.filter(item => item.duplicate);
+  const usRows = additions.filter(item => item.likelyUS);
+  const overCapacity = existingHouseholds.length + additions.length > 250;
   const current = rows.find((r) => r.id === rowId);
   const prepared = prepareWeddingAiExcerpt(excerpt);
   const permittedSmart = Boolean(meta.provider && meta.model);
 
   async function apply() {
     if (!preview) return;
-    let selected = rows.map((row) => ({
+    if (!additions.length || overCapacity) return;
+    let selected = additions.map(({row}) => ({
       ...row,
       firstName: row.firstName || row.envelopeName,
-      country: row.country || (includeUS ? "US" : ""),
+      sourceId: row.sourceId && rows.some(other => other!==row && other.sourceId===row.sourceId) ? row.id : row.sourceId,
     }));
     if (selected.some((r) => !r.envelopeName.trim()))
       throw Error(
@@ -325,6 +337,7 @@ export default function WeddingListImport({
   return (
     <div className="wed-list-import">
       <h3>Import your {studio.list}</h3>
+      <p className="wed-meta">Only share your private project with people you trust. Importing your list never sends a card.</p>
       <p className="wed-meta">
         {profile === "wedding" ? "Use an export from Zola, The Knot, Joy or Minted, or choose a spreadsheet." : "Choose a spreadsheet with names, addresses and optional personal notes."} CSV, TSV, XLSX, VCF and text files up to 5 MB.
       </p>
@@ -409,13 +422,13 @@ export default function WeddingListImport({
       </fieldset>
       {busy && <p role="status">Working on your list…</p>}
       {error && (
-        <p role="alert" className="wed-notice">
+        <p id="wed-import-error" role="alert" className="wed-notice">
           {error}
         </p>
       )}
       {preview && (
         <fieldset disabled={busy}>
-          <legend>Review your imported list</legend>
+          <legend id="wed-import-review">Review your imported list</legend>
           <p>
             Found {pluralize(rows.length, "envelope")} (
             {pluralize(preview.counts.guests, studio.recipient)}) in your list.
@@ -748,12 +761,34 @@ export default function WeddingListImport({
           )}
           {!!rows.length && (
             <>
-              <p>
-                {pluralize(preview.counts.missingAddresses, "address", "addresses")}{" "}
-                {preview.counts.missingAddresses === 1 ? "needs" : "need"} a
-                quick check · {rows.filter((r) => r.alreadyThanked).length}{" "}
-                marked already thanked.
+              {!!usRows.length && <label>
+                <input type="checkbox" checked={includeUS} onChange={e=>setIncludeUS(e.target.checked)} />
+                Use United States for {usRows.length} missing {usRows.length===1?"country":"countries"} with a U.S. state and ZIP
+              </label>}
+              <p role="status">
+                {additions.length} new · {additions.filter(item=>item.addressIssue).length} addresses to check ·{" "}
+                {additions.filter(({row})=>!row.insideNames && !row.body.trim()).length} greetings to complete ·{" "}
+                {repeatedRows.length} duplicates skipped
               </p>
+              {!!repeatedRows.length && <p className="wed-notice">
+                These names and addresses already appear in your project or this file. Edit a row to correct it.{" "}
+                {repeatedRows.map(({row})=>rowLabel(row)+" ("+row.source+")").join(", ")}
+              </p>}
+              {!!additions.length && <>
+                <h4>Check your envelopes and greetings</h4>
+                <p className="wed-meta">Confirming the list accepts these suggestions. You’ll approve the notes separately. Gifts and details are for your reference.</p>
+                <ul className="wed-list wed-scroll">
+                  {additions.map(({row,addressIssue})=><li key={row.id}>
+                    <button type="button" onClick={()=>{setRowId(row.id);requestAnimationFrame(()=>document.getElementById("wed-row-editor")?.focus());}}>
+                      {rowLabel(row)} · Edit
+                    </button>
+                    <div>{row.body.trim() ? row.body : row.insideNames ? "Dear "+row.insideNames+"," : "Choose a greeting in Words"}</div>
+                    <small>{[row.street1,row.street2,row.city,row.state,row.zip,row.country].filter(Boolean).join(" ")}
+                      {addressIssue && " · Check address"}{row.alreadyThanked && " · Already thanked"}
+                    </small>
+                  </li>)}
+                </ul>
+              </>}
               <label>
                 Review a recipient
                 <select
@@ -761,23 +796,19 @@ export default function WeddingListImport({
                   onChange={(e) => setRowId(e.target.value)}
                 >
                   <option value="">Choose a recipient</option>
-                  {[...rows]
-                    .sort((a, b) => b.issues.length - a.issues.length)
+                  {rows
                     .map((r) => (
                       <option value={r.id} key={r.id}>
                         {rowLabel(r)} · {r.source}
-                        {r.issues.length ? " · check" : ""}
+
                       </option>
                     ))}
                 </select>
               </label>
               {current && (
-                <section>
+                <section id="wed-row-editor" tabIndex={-1}>
                   <p>
                     {current.sources.join(", ")}
-                    {current.issues.length
-                      ? " · " + current.issues.join(" ")
-                      : ""}
                   </p>
                   {editFields.map((f) => (
                     <label key={f}>
@@ -836,30 +867,19 @@ export default function WeddingListImport({
                   </button>
                 </section>
               )}
-              {rows.some((r) => !r.country) && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={includeUS}
-                    onChange={(e) => setIncludeUS(e.target.checked)}
-                  />
-                  Use United States for rows without a country
-                </label>
-              )}
               <div className="wed-actions">
                 <button
                   type="button"
                   className="wed-primary"
-                  disabled={rows.length > 250}
+                  disabled={overCapacity || additions.length===0}
                   onClick={() => void work(apply)}
                 >
-                  Confirm and add {pluralize(rows.length, "envelope")}
+                  Confirm and add {pluralize(additions.length, "envelope")}
                 </button>
               </div>
-              {rows.length > 250 && (
+              {overCapacity && (
                 <p>
-                  Split this list or leave recipients out to fit the 250-envelope
-                  project limit.
+                  You can add {Math.max(0,250-existingHouseholds.length)} more envelopes. Leave out extra rows to fit this 250-envelope project.
                 </p>
               )}
             </>

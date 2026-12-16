@@ -111,6 +111,39 @@ export function composeRecipientMessage(
   return [greeting, body, signOff].filter(Boolean).join("\n\n");
 }
 
+export function validUSZip(zip?: string): boolean {
+  return typeof zip === "string" && /^\d{5}(-\d{4})?$/.test(zip.trim());
+}
+
+export function hasTemplateField(value: string): boolean {
+  return /\[(?:(?:your|recipient'?s?|their|first|last|full|guest|interviewer|child'?s?)\s+)?(?:name|gift|recipient|guest|sign[- ]?off|message|signature|date|company|role|occasion|memory|detail)\]|\{\{[^}]+\}\}/i.test(value);
+}
+
+export function personalNoteError(text: string, salutation = "", signOff = ""): string | null {
+  if (typeof text !== "string" || !text.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, ""))
+    return "Write a short note before continuing.";
+  if ([text, salutation, signOff].some(hasTemplateField))
+    return "Replace the unfinished template fields before continuing.";
+  if (/^\s*dear\s+dear\s+|,,\s*$/i.test(salutation))
+    return "Check your greeting for repeated words or commas.";
+  return null;
+}
+
+// Validate the body separately from the composed message sent to fulfillment.
+export function validPersonalMessage(message: unknown, fields?: unknown): boolean {
+  if (typeof message !== "string" || personalNoteError(message)) return false;
+  if (fields === undefined) {
+    // Older clients sent only the composed note. Reject a bare opening or closing.
+    const body = message.trim().replace(/^dear [^,\n]+,(?:\s*\n|$)/i, "").trim();
+    return Boolean(body) && !/^(?:warmly|sincerely|with love|love|regards|cheers),(?:\s*\n[^\n]+)?$/i.test(body);
+  }
+  if (!fields || typeof fields !== "object") return false;
+  const {text, salutation, signOff} = fields as Partial<MultiSendCheckoutInput["note"]>;
+  return typeof text === "string" && typeof salutation === "string" && typeof signOff === "string"
+    && !personalNoteError(text, salutation, signOff)
+    && composeRecipientMessage({text, salutation, signOff, style:""}, {mode:"inherit"}) === message;
+}
+
 export const MAX_MULTI_SEND_RECIPIENTS = 25;
 
 export function validateMultiSendInput(value: unknown): value is MultiSendCheckoutInput {
@@ -132,7 +165,8 @@ export function validateMultiSendInput(value: unknown): value is MultiSendChecko
 }
 
 export function normalizedMailingAddressKey(address: MailingAddress): string {
-  return [address.street1, address.street2 || "", address.city, address.state, address.zip, address.country || "US"]
+  const country = address.country?.trim() || "US";
+  return [address.street1, address.street2 || "", address.city, address.state, address.zip, /^(us|usa|united states(?: of america)?)$/i.test(country) ? "US" : country]
     .map((part) => part.trim().toLocaleLowerCase().replace(/\s+/g, " "))
     .join("|");
 }

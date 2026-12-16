@@ -89,7 +89,7 @@ const mockModules = {
   "next/image": `import React from "react"; export default (props) => React.createElement("img", props);`,
   "next/link": `import React from "react"; export default (props) => React.createElement("a", props, props.children);`,
   "@/lib/card-presets": `exports.CARD_PRESETS = [{ id: "test-card", title: "Test Card", imageUrl: "/test.png", occasion: "Birthday", defaultHandwrittenNote: "Hello" }]; exports.OCCASIONS = ["Birthday", "General"]; exports.FONT_OPTIONS = [{ id: "hwDavid", name: "David" }]; exports.matchOccasionToPreset = () => exports.CARD_PRESETS[0]; exports.getTopPresetForOccasion = () => exports.CARD_PRESETS[0]; exports.canonicalOccasion = (x) => String(x || "general").toLowerCase();`,
-  "@/lib/draft": `exports.useDraft = () => ({ draft: { createdAt: 123, customGeneration:{status:"idle"}, checkoutContact: {choice:"untouched",email:""}, ...(window.__draft || { selectedDesign: null, note: { text: "", style: "hwDavid", salutation: "", signOff: "" }, recipient: {}, sender: {}, discountCode: null, appliedOffer: null, currentStep: "pay", completed: false }) }, dispatch: () => {}, clearDraft: () => {}, isLoaded: true });`,
+  "@/lib/draft": `exports.useDraft = () => ({ draft: { createdAt: 123, customGeneration:{status:"idle"}, checkoutContact: {choice:"untouched",email:""}, ...(window.__draft || { selectedDesign: null, note: { text: "Thank you so much!", style: "hwDavid", salutation: "", signOff: "" }, recipient: {}, sender: {}, discountCode: null, appliedOffer: null, currentStep: "pay", completed: false }) }, dispatch: () => {}, clearDraft: () => {}, isLoaded: true });`,
   "@/lib/account/use-builder-account": `exports.useBuilderAccount = () => ({ready:true});`,
   "@/components/account/AccountBuilderTools": `exports.AccountBuilderTools = exports.AccountBuilderActions = () => null;`,
   "@/components/account/AccountRecipientPicker": `exports.AccountRecipientPicker = () => null;`,
@@ -250,6 +250,13 @@ async function reset({ kind = "entry", initialStep, draft, search = "" } = {}) {
 }
 
 try {
+  await reset({
+    kind: "entry", initialStep: "pay",
+    draft: { selectedDesign: null, note: { text: "  ", style: "hwDavid", salutation: "Dear Iris,", signOff: "Sam" }, recipient: {}, sender: {}, discountCode: null, currentStep: "pay", completed: false },
+  });
+  assert.equal(await page.getByTestId("parent-payment").count(), 0, "a restored empty note cannot mount payment");
+  assert.equal(await page.evaluate(() => window.__calls.some(call => call.url === "/api/checkout/create-intent")), false);
+
   // A valid promo followed by failed intent creation must not become the accepted UI state.
   await reset({ kind: "entry", initialStep: "pay" });
   await page.waitForFunction(() => window.__calls.some((call) => call.url === "/api/checkout/create-intent"));
@@ -276,7 +283,7 @@ try {
   await reset({
     kind: "entry",
     initialStep: "pay",
-    draft: { selectedDesign: null, note: { text: "", style: "hwDavid", salutation: "", signOff: "" }, recipient: {}, sender: {}, discountCode: "FREE", currentStep: "pay", completed: false },
+    draft: { selectedDesign: null, note: { text: "Thank you so much!", style: "hwDavid", salutation: "", signOff: "" }, recipient: {}, sender: {}, discountCode: "FREE", currentStep: "pay", completed: false },
   });
   await page.waitForFunction(() => window.__latestPaymentProps?.isFree === true && window.__latestPaymentProps?.appliedDiscount?.code === "FREE");
   await page.waitForTimeout(300);

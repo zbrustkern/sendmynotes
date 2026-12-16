@@ -15,10 +15,11 @@ async function main() {
   assert.ok(isFirestoreMock && process.env.SMN_TEST_DATA_DIR && process.env.NODE_ENV === "test");
   const at = Date.parse("2026-11-01T03:00:00Z"); // crosses the Chicago fall clock change
   assert.equal(createPricingHold(10, at), undefined);
-  const hold = createPricingHold(100, at)!;
+  assert.equal(createPricingHold(100, at)?.until, at + 86_400_000);
+  const hold = createPricingHold(250, at)!;
   assert.equal(hold.until - at, 86_400_000);
   const studio = firestoreDb.collection("weddingBatches");
-  const seed = { pricingHold: hold, paymentMode: "live", paymentIntentId: "pi_synthetic", quote: { count: 100 } };
+  const seed = { pricingHold: hold, paymentMode: "live", paymentIntentId: "pi_synthetic", quote: { count: 250 } };
   const ref = studio.doc("fixture");
   await ref.set({ ...seed, dispatchStatus: "pricing_hold" });
   const keys: string[] = [];
@@ -26,6 +27,7 @@ async function main() {
   const options = {
     now: () => time,
     send: async (alert: { text: string; key: string }) => {
+      assert.match(alert.text, /250 cards/);
       keys.push(alert.key);
       if (keys.length === 1) throw new Error("simulated timeout");
     },

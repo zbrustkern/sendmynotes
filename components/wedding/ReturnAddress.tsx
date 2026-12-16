@@ -1,4 +1,5 @@
 "use client";
+import {validUsZip} from "@/lib/wedding/recipient-review";
 import { validateMailingAddress } from "@/lib/mailing-destinations";
 import { AddressFields } from "./AddressFields";
 import { SaveStatus, useWeddingDraft } from "./useWeddingDraft";
@@ -34,6 +35,7 @@ export function returnAddressIssue(a: Sender) {
   if (!a.firstName.trim()) return "Enter the sender’s name as it should appear on the envelope.";
   if ([...a.firstName].length > 80 || [...a.lastName].length > 80) return "Use up to 80 characters in each name field.";
   if (a.country !== "US") return "Add a US return address.";
+  if (!validUsZip(a.zip)) return "Enter a five-digit ZIP or ZIP+4.";
   return validateMailingAddress({ ...a, street1: a.address1, street2: a.address2 }).errors[0] || "";
 }
 
@@ -49,13 +51,13 @@ export function ReturnAddress({senderDraft, font, showIssue = false}: {
   const issue = returnAddressIssue(senderDraft.value);
   const returnReady = !issue;
   const returnPreviewText = [
-    returnName || "Your name",
-    senderDraft.value.address1?.trim() || "123 Maple Street",
+    returnName,
+    senderDraft.value.address1?.trim(),
     senderDraft.value.address2?.trim(),
     [
-      senderDraft.value.city?.trim() || "Chicago",
-      senderDraft.value.state?.trim() || "IL",
-      senderDraft.value.zip?.trim() || "60601",
+      senderDraft.value.city?.trim(),
+      senderDraft.value.state?.trim(),
+      senderDraft.value.zip?.trim(),
     ]
       .filter(Boolean)
       .join(" "),
@@ -82,13 +84,13 @@ export function ReturnAddress({senderDraft, font, showIssue = false}: {
         style={{ fontFamily: font }}
         aria-label="Live return address preview"
       >
-        {returnPreviewText}
+        {returnPreviewText || "Your return address will appear here."}
       </div>
       <div className="wed-mini-grid">
         <label>
           Names on your envelope
           <input
-            placeholder="e.g., Claire & Jordan Miller or The Millers"
+            placeholder="e.g., Alex Rivera or The Rivera Family"
             value={senderDraft.value.firstName}
             onChange={(e) =>
               senderDraft.update({
@@ -118,7 +120,7 @@ export function ReturnAddress({senderDraft, font, showIssue = false}: {
       />
       {issue && showIssue && <p className="wed-meta">{issue}</p>}
       <SaveStatus
-        draft={senderDraft}
+        draft={senderDraft} savedLabel={returnReady ? undefined : "Incomplete return address"}
         other={
           <p>
             {Object.values(senderDraft.server).filter(Boolean).join(", ")}

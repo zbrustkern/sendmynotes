@@ -426,8 +426,8 @@ export function EntryCardStep({
                     )}
                   </div>
 
-                  <div className="p-2 sm:p-2.5 flex items-center justify-between gap-1.5">
-                    <span className="text-xs font-semibold text-stone-900 truncate font-serif">
+                  <div className="p-2 sm:p-2.5 flex flex-col items-start gap-1">
+                    <span className="text-xs font-semibold text-stone-900 break-words max-w-full font-serif">
                       Your Custom Cover
                     </span>
                     <span className="text-[10px] text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded font-semibold uppercase tracking-wider shrink-0">
@@ -488,8 +488,8 @@ export function EntryCardStep({
                   </div>
 
                   {/* Card Title (Short, No Paragraphs) */}
-                  <div className="p-2 sm:p-2.5 flex items-center justify-between gap-1.5">
-                    <span className="text-xs font-semibold text-stone-900 truncate font-serif">
+                  <div className="p-2 sm:p-2.5 flex flex-col items-start gap-1">
+                    <span className="text-xs font-semibold text-stone-900 break-words max-w-full font-serif">
                       {preset.title}
                     </span>
                     <span className="text-[10px] text-stone-500 uppercase tracking-wider shrink-0">

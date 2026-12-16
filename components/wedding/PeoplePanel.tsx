@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { SaveStatus, useWeddingDraft } from "./useWeddingDraft";
 import { useAuth } from "@/context/AuthContext";
 import {entryProfile, type GroupOccasion, type StudioProfileId} from '@/lib/wedding/profiles';
-import { newWeddingHousehold, weddingAddressReady } from "@/lib/wedding/domain";
+import { greetingName, suggestGreetingName, validUsZip, recipientKey, usCandidate } from "@/lib/wedding/recipient-review";
+import { newWeddingHousehold, weddingAddressReady, isWeddingSampleHousehold } from "@/lib/wedding/domain";
 import { validateMailingAddress } from "@/lib/mailing-destinations";
 import type { WeddingImportRow } from "@/lib/wedding/import-contract";
 import WeddingListImport from "./WeddingListImport";
@@ -60,7 +61,7 @@ export function importPatch(r: WeddingImportRow, rows: WeddingImportRow[]) {
     sourceId: repeated ? r.id : r.sourceId || r.id,
     sourceRowId: r.source,
     firstName: r.firstName || r.envelopeName,
-    addressConfirmed: Boolean(r.street1 && r.city && r.zip && r.country),
+    addressConfirmed: Boolean(r.street1 && r.city && r.zip && r.country && (r.country !== "US" || validUsZip(r.zip)) && validateMailingAddress(r).valid),
     identityConfirmed: Boolean(r.envelopeName),
     insideNameConfirmed: Boolean(r.insideNames),
     body: r.body.trim() ? r.body : "",
@@ -88,6 +89,7 @@ function addressIssues(row: RecipientDetails): string[] {
     street1: a.address1, street2: a.address2, city: a.city,
     state: a.state, zip: a.zip, country: a.country,
   }).errors;
+  if (a.country === "US" && a.zip.trim() && !validUsZip(a.zip)) issues.push("Enter a five-digit ZIP or ZIP+4.");
   // Show all missing fields even before the sender chooses a country. The
   // group-card mailing contract also requires a postal code for every country.
   if (!a.address1.trim() && !issues.includes("Street address is required.")) issues.push("Street address is required.");
@@ -173,9 +175,6 @@ export function PeoplePanel(
         (r.envelopeName + " " + r.insideName + " " + r.gift)
           .toLowerCase()
           .includes(search.toLowerCase()),
-    )
-    .sort(
-      (a, b) => Number(weddingAddressReady(a)) - Number(weddingAddressReady(b)),
     );
   const work = async (fn: () => Promise<void>) => {
     setError("");
@@ -199,6 +198,7 @@ export function PeoplePanel(
   async function apply(rows: WeddingImportRow[], importId: string) {
     await mutate("importHouseholds", {
       importId,
+      projectRevision: state.project.revision,
       rows: rows.map((r) => importPatch(r, rows)),
     });
     setImporting(false);
@@ -290,12 +290,35 @@ export function PeoplePanel(
       )}
     </details>
   );
+  const reviewRows = state.households.filter(r => !r.excluded && r.identityConfirmed && !locked(r) && !isWeddingSampleHousehold(r.id));
+  const needsUS = reviewRows.filter(r=>!r.pendingAddress && usCandidate(r.address));
+  const needsGreeting = reviewRows.filter(r=>r.greeting===null && !r.insideNameConfirmed && !r.greetingNeedsReview &&
+      (greetingName(r.insideName) || suggestGreetingName(r.envelopeName)));
+  const [confirming,setConfirming]=useState(false);
+  const corrections = (rows:Person[], field:"country"|"greeting") => rows.length > 0 && (
+    <details className="wed-notice">
+      <summary>{field==="country" ? "Check U.S. addresses" : "Check suggested greetings"} ({rows.length})</summary>
+      <ul className="wed-list wed-scroll wed-suggestions">
+        {rows.map(r=><li key={r.id}>
+          <strong>{r.envelopeName}</strong>
+          <div>{field==="country" ? formatAddress({...r,address:{...r.address,country:"US"}})
+            : "Dear "+(greetingName(r.insideName) || suggestGreetingName(r.envelopeName))+","}</div>
+          <button type="button" onClick={()=>onEdit(r.id)}>Edit</button>
+        </li>)}
+      </ul>
+      <button disabled={confirming} type="button" onClick={()=>void work(async()=>{
+        setConfirming(true);
+        try {
+          await mutate("confirmSuggestions",{projectRevision:state.project.revision, ids:rows.map(r=>r.id),[field]:true});
+          notify(field==="country"?"U.S. addresses confirmed.":"Greetings confirmed. Review the notes in Words.");
+        }finally{ setConfirming(false); }
+      })}>{field==="country"?"Confirm United States for these addresses":"Confirm these greetings"}</button>
+    </details>
+  );
   const envelopeList = (
     <section className="wed-panel">
       <h2>{pluralize(state.households.length, "envelope")}</h2>
-      <p className="wed-meta">
-        One card per envelope · up to 250 envelopes.
-      </p>
+      {!adding && !source && <>{corrections(needsUS,"country")}{corrections(needsGreeting,"greeting")}</>}
       <label>
         Find a recipient
         <input
@@ -345,6 +368,7 @@ export function PeoplePanel(
 
   return (
     <>
+      <p className="wed-meta">One card per envelope. Send up to 250 cards in one order.</p>
       <div className="wed-actions">
         {manualFirst && (
           <button className="wed-primary" onClick={newRow}>Add a recipient</button>
@@ -408,10 +432,11 @@ export function PeoplePanel(
               key={source?.id || newId}
               row={
                 editedRow || {
-                  ...(prefill || newWeddingHousehold(newId)),
+                  ...(prefill || {...newWeddingHousehold(newId), address:{...blankAddress, country:"US"}}),
                   id: newId,
                 }
               }
+              recipients={state.households}
               profile={state.project.profile}
               occasion={state.project.occasion}
               register={formSave}
@@ -492,6 +517,7 @@ export function PeoplePanel(
 }
 
 function PersonForm({
+  recipients = [],
   profile,
   occasion,
   row,
@@ -504,6 +530,7 @@ function PersonForm({
   profile?:StudioProfileId;
   occasion?:GroupOccasion;
   row: Person;
+  recipients?: Person[];
   existing: boolean;
   locked?: boolean;
   mutate: PanelProps["mutate"];
@@ -532,11 +559,16 @@ function PersonForm({
     row.revision,
     async (form, revision) => {
       if (paid) throw Error("Purchased cards cannot be edited.");
+      if (!form.envelopeName.trim()) throw Error("Enter the name on the envelope.");
+      const key = recipientKey(form.envelopeName, form.address);
+      if(key && recipients.some(r=>r.id!==row.id && recipientKey(r.envelopeName,r.address)===key))
+        throw Error("This name and address are already on your list. Check the existing envelope.");
       const patch = {
         ...form,
+        insideName:greetingName(form.insideName),
         firstName: form.firstName || form.envelopeName,
         identityConfirmed: form.identityConfirmed && !envelopeIssues(form).length,
-        insideNameConfirmed: form.insideNameConfirmed && !!form.insideName.trim(),
+        insideNameConfirmed: form.insideNameConfirmed && !!greetingName(form.insideName),
         addressConfirmed: form.addressConfirmed && !envelopeIssues(form).length && !addressIssues(form).length,
       };
       const next = await mutate("saveHousehold", {
@@ -556,6 +588,8 @@ function PersonForm({
   }, [register, draft.flush]);
   const form = draft.value;
   const nameProblems = envelopeIssues(form);
+  const suggestedName = suggestGreetingName(form.envelopeName);
+  const formRef=useRef<HTMLFormElement>(null);
   const mailingProblems = addressIssues(form);
   const canConfirmAddress = !nameProblems.length && !mailingProblems.length;
   const printedName = [form.firstName || form.envelopeName, form.lastName].filter(Boolean).join(" ");
@@ -565,6 +599,14 @@ function PersonForm({
     if (paid || saving.current) return;
     saving.current = true;
     setShowIssues(true);
+    if(nameProblems.length || mailingProblems.length || (row.greeting===null && !form.insideName.trim())) {
+      if(typeof requestAnimationFrame!=="undefined") requestAnimationFrame(()=>{
+        const invalid=formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        invalid?.focus({preventScroll:true});
+        invalid?.scrollIntoView({block:"center"});
+      });
+    }
+    if(!form.envelopeName.trim()){ saving.current=false;return; }
     setBusy(true);
     try {
       // Always enqueue the explicit review, even after autosave has made the
@@ -572,7 +614,7 @@ function PersonForm({
       const reviewed = {
         ...form,
         identityConfirmed: manual ? !nameProblems.length : form.identityConfirmed && !nameProblems.length,
-        insideNameConfirmed: manual ? !!form.insideName.trim() : form.insideNameConfirmed && !!form.insideName.trim(),
+        insideNameConfirmed: (manual || form.insideNameConfirmed) && !!greetingName(form.insideName),
         addressConfirmed: canConfirmAddress && (manual || form.addressConfirmed),
       };
       draft.update(reviewed);
@@ -588,7 +630,7 @@ function PersonForm({
     }
   }
   return (
-    <form
+    <form ref={formRef}
       onSubmit={(e) => {
         e.preventDefault();
         void save();
@@ -601,6 +643,7 @@ function PersonForm({
           Name on the envelope
           <input
             autoFocus={!existing && !paid}
+            aria-invalid={showIssues && nameProblems.length>0}
             placeholder={profile === "kids" ? "Sam Rivera" : profile === "corporate" ? "Morgan Rivera" : "Mr. & Mrs. David Rivera"}
             value={form.envelopeName}
             onChange={(e) =>
@@ -611,19 +654,23 @@ function PersonForm({
               })
             }
           />
+          {showIssues && nameProblems[0] && <small className="wed-field-error">{nameProblems[0]}</small>}
         </label>
         <label>
           Greeting name inside
-          <input
+          <input aria-invalid={showIssues && row.greeting===null && !form.insideName.trim()}
             placeholder={profile === "kids" ? "Sam" : profile === "corporate" ? "Morgan" : "Uncle David & Aunt Maria"}
             value={form.insideName}
             onChange={(e) => edit({ insideName: e.target.value, insideNameConfirmed: false })}
           />
+          {showIssues && row.greeting===null && !greetingName(form.insideName) && <small className="wed-field-error">Add a name or customize the greeting in Words.</small>}
           {row.greeting === null ? <small>
             Opens with: &ldquo;Dear{" "}
-            {form.insideName.trim() || (profile === "kids" ? "Sam" : profile === "corporate" ? "Morgan" : "Uncle David & Aunt Maria")},&rdquo;
+            {greetingName(form.insideName) || "…"},&rdquo;
           </small> : <small>This card keeps its custom greeting. Review the exact note in Write.</small>}
         </label>
+        {row.greeting===null && !form.insideName.trim() && suggestedName &&
+          <button type="button" onClick={()=>edit({insideName:suggestedName,insideNameConfirmed:true})}>Use “Dear {suggestedName},”</button>}
         <details>
           <summary>Envelope name as printed</summary>
           <label>
@@ -672,7 +719,9 @@ function PersonForm({
             onChange={(e) => edit({ gift: e.target.value })}
           />
         </label>
+        <small>This detail is for reference. You can add it to the note in Words.</small>
         <AddressFields
+          issues={showIssues ? mailingProblems : []}
           value={form.address || blankAddress}
           onChange={(a) => edit({ address: a, addressConfirmed: false })}
         />
@@ -688,7 +737,6 @@ function PersonForm({
         <section aria-label="Recipient field status" className="wed-notice" aria-live="polite">
           {showIssues && <div>
             {nameProblems.map(issue => <p key={issue}>{issue}</p>)}
-            {mailingProblems.map(issue => <p key={issue}>{issue}</p>)}
             {row.greetingNeedsReview && <p>Review the greeting in Write.</p>}
             {row.greeting === null && !form.insideName.trim() && <p>Enter a greeting name or customize the greeting in Write.</p>}
             {row.pendingAddress && <p>A submitted address is waiting for your review.</p>}
@@ -705,6 +753,7 @@ function PersonForm({
         </label>
         <SaveStatus
           draft={draft}
+          savedLabel={!form.envelopeName.trim() ? "Enter a recipient to begin." : (!form.addressConfirmed || !form.identityConfirmed || (row.greeting===null && !form.insideNameConfirmed)) ? "Draft · needs review" : undefined}
           other={
             <pre className="wed-letter">
               {[
@@ -717,6 +766,7 @@ function PersonForm({
             </pre>
           }
         />
+        {draft.status==="error" && <button type="button" onClick={draft.useTheirs}>Discard unsaved edits</button>}
         {manual && <p className="wed-meta">Check the envelope above, then save. You can finish a partial address later.</p>}
         <button className="wed-primary" type="submit">
           Save recipient

@@ -95,7 +95,7 @@ async function verifyPaidHistory(tx: Tx, ref: Ref, project: Stored, rows: Fireba
     }
     const {id: quoteId, ...quote} = batch.quote;
     const lines = quote.lines as WeddingQuoteLine[];
-    if (!Array.isArray(lines) || !lines.length || lines.length > 100 || quote.count !== lines.length ||
+    if (!Array.isArray(lines) || !lines.length || lines.length > MAX_HOUSEHOLDS || quote.count !== lines.length ||
         lines.length + accounted.size > project.purchasedCount || digest([ref.id, quote]) !== quoteId ||
         quote.currency !== 'USD' || !Number.isSafeInteger(quote.previouslyPurchased)) return 'quote_mismatch';
     const [factDoc, children, deliveries, refunds] = await Promise.all([

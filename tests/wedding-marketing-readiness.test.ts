@@ -10,20 +10,20 @@ import { isPrivateStudioEntry, measuredStudioFromPath } from "../lib/wedding/mea
 import { safeSocialPath, socialEntry } from "../lib/stats/social-touch";
 import { weddingHash } from "../lib/wedding/hash";
 import { WEDDING_DEVICE_COOKIE } from "../lib/wedding/server";
-import { flatCardRate } from "../lib/wedding-pricing";
+import { quoteWeddingBatch } from "../lib/wedding-pricing";
 
 const jar=new Map<string,string>();
-async function call(profile:string, body?:Record<string,unknown>, status=200) {
+async function call(profile:string, body?:Record<string,unknown>, status=200, scope="") {
   const request = new Request("https://studio.test/api/wedding/project", {
     method:body?"POST":"GET",headers:{origin:"https://studio.test",host:"studio.test","x-smn-studio":profile,
-      cookie:Array.from(jar,([k,v])=>k+"="+v).join("; ")},
+      ...(scope?{"x-smn-project":scope}:{}),cookie:Array.from(jar,([k,v])=>k+"="+v).join("; ")},
     ...(body?{body:JSON.stringify(body)}:{})
   });
   const res=await (body?POST(request):GET(request));
   const data=await res.json();
   assert.equal(res.status,status,JSON.stringify({status:res.status,code:data.code,error:data.error}));
   for(const {name,value} of res.cookies.getAll()) jar.set(name,value);
-  return data as {project:WeddingProject;households:WeddingHousehold[];link:string;code:string;projectCreated?:boolean};
+  return data as {reviewSelection?:unknown[];saved?:{id:string}[];project:WeddingProject;households:WeddingHousehold[];link:string;code:string;projectCreated?:boolean};
 }
 
 async function run(){
@@ -58,7 +58,7 @@ async function run(){
     assert.deepEqual(meta.twitter?.images, [path]);
   }
   assert.equal(getStudioPageMetadata("corporate").alternates?.canonical,url.origin+"/send/group");
-  assert.deepEqual([5,8,10,11,12,20,25,26,50,99,100].map(n=>n*flatCardRate(n)),[4500,7200,9000,8250,9000,15000,18750,18200,35000,69300,65000]);
+  assert.deepEqual([5,8,10,11,12,20,25,26,50,99,100].map(n=>quoteWeddingBatch(n).subtotalCents),[4500,6600,8000,8700,9400,15000,18500,19200,36000,70300,71000]);
   const create={action:"create",new:true,sample:true};
   const list=await call("wedding",create,201);
   assert.equal(list.households.length,100);
@@ -118,6 +118,21 @@ async function run(){
   assert.equal(group.households.length,50);
   await call("wedding",{...create,occasion},400);
   await call("corporate",{...create,occasion:"invalid"},400);
+  const rows=group.households.slice(-1).map(({id,revision})=>({id,revision}));
+  const choose={action:"rememberSelection",projectId:group.project.id,rows};
+  await call("corporate",choose);
+  assert.deepEqual((await call("corporate")).reviewSelection,rows);
+  await call("corporate",{...choose,rows:[...rows,...rows]},400);
+  const fresh=await call("corporate",{action:"create",new:true,keepCurrent:true,previousProjectId:group.project.id,occasion},201);
+  assert.equal(fresh.project.occasion,occasion);
+  assert.equal(fresh.reviewSelection,null);
+  assert.equal((await call("corporate",undefined,409,group.project.id)).code,"project_switched");
+  assert.equal((await call("corporate",{action:"savedProjects"})).saved?.[0].id,group.project.id);
+  const prior=await call("corporate",{action:"restoreProject",projectId:group.project.id});
+  assert.equal(prior.project.id,group.project.id);
+  assert.deepEqual(prior.reviewSelection,rows);
+  await call("corporate",{...choose,rows:[]});
+  assert.deepEqual((await call("corporate")).reviewSelection,[]);
   console.log("PASS samples, private switches, prices, Christmas routing, immutable occasion, recovery, device limit and expiry");
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

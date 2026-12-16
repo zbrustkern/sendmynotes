@@ -8,6 +8,7 @@ const dollars = (cents: number) => (cents / 100).toLocaleString("en-US", {style:
 
 export default function GroupPricePlan() {
   const [projectId, setProjectId] = useState("");
+  const [rate, setRate] = useState("");
   const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [term, setTerm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -16,7 +17,7 @@ export default function GroupPricePlan() {
   async function review() {
     setBusy(true); setMessage(""); setPreview(null);
     try {
-      const response = await fetch(endpoint + "?pricePlanProject=" + encodeURIComponent(projectId.trim()), {cache:"no-store"});
+      const response = await fetch(endpoint + "?pricePlanProject=" + encodeURIComponent(projectId.trim()) + "&unitCents=" + rate, {cache:"no-store"});
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setPreview(data);
@@ -31,10 +32,10 @@ export default function GroupPricePlan() {
       const endOfDay = Date.parse(term + "T23:59:59.999Z");
       const expiresAt = term === new Date(preview.expiresAt).toISOString().slice(0,10) ? preview.expiresAt : endOfDay;
       const response = await fetch(endpoint, {method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({action:"approve_price_plan",projectId:preview.projectId,digestId:preview.digestId,expiresAt})});
+        body:JSON.stringify({action:"approve_price_plan",projectId:preview.projectId,digestId:preview.digestId,unitCents:preview.unitCents,expiresAt})});
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      setPreview(null); setMessage("Saved " + data.plan.count + " planned envelopes at " + dollars(data.plan.unitCents) + " each.");
+      setPreview(null); setMessage("Saved " + data.plan.count + " planned envelopes at up to " + dollars(data.plan.unitCents) + " each.");
     } catch (error) {setMessage(error instanceof Error ? error.message : "Could not save this price.");}
     finally {setBusy(false);}
   }
@@ -43,9 +44,15 @@ export default function GroupPricePlan() {
     <h3 className="font-semibold">Approve a project price</h3>
     <label className="flex flex-wrap items-center gap-2">Project ID
       <input className="border rounded px-2 py-1" value={projectId} disabled={busy} onChange={e=>{setProjectId(e.target.value);setPreview(null);}}/>
-      <button type="button" className="underline" disabled={!projectId.trim() || busy} onClick={review}>Review list</button>
     </label>
-    {preview && <><p>{preview.count} envelopes at {dollars(preview.unitCents)} each · {preview.spent} purchased at a saved rate</p>
+    <label className="flex flex-wrap items-center gap-2">Agreed maximum per card
+      <select disabled={busy} value={rate} onChange={e=>{setRate(e.target.value);setPreview(null);}}>
+        <option value="">Choose a rate</option>
+        {[650,700,750,900].map(cents => <option key={cents} value={cents}>{dollars(cents)}</option>)}
+      </select>
+      <button type="button" className="underline" disabled={!projectId.trim() || !rate || busy} onClick={review}>Review list</button>
+    </label>
+    {preview && <><p>{preview.count} envelopes at up to {dollars(preview.unitCents)} each (lower regular totals apply automatically) · {preview.spent} already purchased</p>
       <details><summary>Review {preview.rows.length} unpaid recipients</summary><ul>{preview.rows.map(r=><li key={r.id}>{r.name}</li>)}</ul></details>
       <label className="flex flex-wrap gap-2">Through date (UTC) <input type="date" value={term} onChange={e=>setTerm(e.target.value)} /></label>
       {preview.activeCheckout ? <p>Finish or cancel the active checkout to change its plan.</p> :

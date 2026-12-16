@@ -4,8 +4,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type Stripe from "stripe";
-import { quoteWeddingBatch } from "../lib/wedding-pricing";
+import { quoteWeddingBatch, LEGACY_WEDDING_PRICE_VERSION, flatCardRate } from "../lib/wedding-pricing";
 import {
+  digest,
   priceWeddingSelection,
   type WeddingTaxCalculator,
 } from "../lib/wedding/finance";
@@ -119,22 +120,24 @@ async function main() {
   };
   setStripeClientFactoryForTests(() => sdk as unknown as Stripe);
   try {
-    for (const [count, expected] of [
-      [0, 0],
-      [1, 900],
-      [10, 9000],
-      [11, 8250],
-      [25, 18750],
-      [26, 18200],
-      [50, 35000],
-      [98, 68600],
-      [99, 69300],
-      [100, 65000],
-      [101, 65650],
-    ])
-      assert.equal(quoteWeddingBatch(count).subtotalCents, expected);
+    for (let count = 0; count <= 250; count++) {
+      const expected = Math.min(count, 5)*900 + Math.max(count-5, 0)*700;
+      const estimate = quoteWeddingBatch(count);
+      assert.equal(estimate.subtotalCents, expected);
+      assert.equal(estimate.lines.reduce((total, line) => total + line.quantity*line.unitCents, 0), expected);
+    }
+    for (const [count, cents] of [[5,4500],[6,5400],[10,9000],[11,8250],[12,9000],[20,15000],
+      [25,18750],[26,18200],[50,35000],[99,69300],[100,65000]]) {
+      assert.equal(flatCardRate(count)*count,cents);
+    }
+    assert.throws(() => quoteWeddingBatch(251));
+    assert.equal(quoteWeddingBatch(25, 0, 750).subtotalCents, 18500);
+    assert.equal(quoteWeddingBatch(25, 0, 650).subtotalCents, 16250);
+    const maxPayload = Array.from({length:250}, (_, i) => ({id:String(i).padStart(160,"H"),revision:Number.MAX_SAFE_INTEGER}));
+    assert.equal(C.readSelection(maxPayload).length, 250);
+    assert.ok(Buffer.byteLength(JSON.stringify({action:"reserve",selection:maxPayload, quoteHash:"a".repeat(64), promotionCode:"b".repeat(128)})) < 65536);
     for (let paid = 0; paid <= 220; paid++)
-      assert.equal(quoteWeddingBatch(21, paid).subtotalCents, 21 * 750);
+      assert.equal(quoteWeddingBatch(21, paid).subtotalCents, 15700);
     assert.throws(() =>
       C.readSelection([
         { id: "x", revision: 1 },
@@ -143,7 +146,7 @@ async function main() {
     );
     assert.throws(() =>
       C.readSelection(
-        Array.from({ length: 101 }, (_, i) => ({ id: "h" + i, revision: 1 })),
+        Array.from({ length: 251 }, (_, i) => ({ id: "h" + i, revision: 1 })),
       ),
     );
     const inputs = [
@@ -156,6 +159,10 @@ async function main() {
         contentHash: "synthetic",
       },
     ];
+    const dozen = Array.from({length:12}, (_, i)=>({...inputs[0],id:String(i).padStart(2,"0")}));
+    const lines = priceWeddingSelection("p",0,dozen).lines;
+    assert.deepEqual(lines.map(l=>l.baseCents),[784,784,784,784,783,783,783,783,783,783,783,783]);
+    assert.deepEqual(priceWeddingSelection("p",0,[...dozen].reverse()).lines.reverse().map(l=>l.baseCents),lines.map(l=>l.baseCents));
     for (const mode of ["inclusive", "added"] as const) {
       const tax: WeddingTaxCalculator = {
         policy: {
@@ -279,6 +286,10 @@ async function main() {
         result = await C.advanceWeddingPreparation(actor, batchId);
         assert.ok(result.preparedCount - prev <= 20);
         steps++;
+        if (sel.length === 250 && [100,240].includes(result.preparedCount)) {
+          result = await C.getWeddingBatch(actor, batchId);
+          assert.deepEqual(result.quote.lines.map(l=>l.householdId), sel.map(r=>r.id));
+        }
       }
       assert.equal(steps, Math.ceil(sel.length / 20));
       for (let i = 0; i < 2; i++) await C.issueWeddingIntent(actor, batchId);
@@ -293,6 +304,10 @@ async function main() {
     }
     {
       const { actor, sel, ref } = await setup(1);
+      const sender = (await ref.get()).data()!.returnAddress;
+      await ref.update({ returnAddress: { ...sender, zip: "0210" } });
+      await assert.rejects(C.quoteWeddingSelection(actor, sel), /ZIP/);
+      await ref.update({ returnAddress: sender });
       const realQuote = await C.quoteWeddingSelection(actor, sel);
       await assert.rejects(
         C.quoteWeddingSelection(actor, [{ id: "sample_001", revision: 1 }]),
@@ -431,14 +446,14 @@ async function main() {
       const foreign = await setup(1, false);
       await assert.rejects(C.quoteWeddingSelection(foreign.actor,foreign.sel,undefined,code), /unavailable/);
       const sample = await C.quoteWeddingSelection(actor,sel,undefined,code);
-      assert.equal(sample.quote.totalCents, 32500);
+      assert.equal(sample.quote.totalCents, 33500);
       const one = await reserve(actor,sel.slice(0,20),code);
       assert.equal(one.quote.totalCents,13000);
       one.pi.status="succeeded"; one.pi.amount_received=one.pi.amount;
       await C.settleWeddingIntent(one.pi);
       await C.settleWeddingIntent(one.pi);
       const two = await reserve(actor,sel.slice(20),code);
-      assert.equal(two.quote.totalCents,20500);
+      assert.equal(two.quote.totalCents,21500);
       two.pi.status="succeeded"; two.pi.amount_received=two.pi.amount;
       await C.settleWeddingIntent(two.pi);
       assert.equal((await ref.get()).data()?.purchasedCount,50);
@@ -452,7 +467,7 @@ async function main() {
       const code = mixed ? "MIXED-25" : undefined;
       if (code) await seedWeddingCredit(actor, code);
       const first = await reserve(actor, sel.slice(0, 98),code);
-      assert.equal(first.quote.totalCents, mixed ? 67100 : 68600);
+      assert.equal(first.quote.totalCents, mixed ? 68100 : 69600);
       assert.equal(first.quote.includedTaxCents, null);
       first.pi.status = "succeeded";
       first.pi.amount_received = first.pi.amount;
@@ -512,7 +527,7 @@ async function main() {
         assert.equal(saved.refundReservedCents, 0);
         assert.equal(
           first.pi.amount + second.pi.amount - saved.refundedCents,
-          68000,
+          69000,
         );
         const { exportWeddingTracker } = await import("../lib/wedding/project");
         const verifiedOwner = { ...actor, verified: true, uid: "test-owner" };
@@ -521,7 +536,7 @@ async function main() {
           .doc(actor.actorId)
           .update({ uid: verifiedOwner.uid });
         const tracker = await exportWeddingTracker(verifiedOwner);
-        assert.ok(tracker.includes('"Household 99","ordered","refunded"'));
+        assert.ok(tracker.includes('"Household 99","ordered","refunded","14.00","14.00"'));
         assert.ok(
           tracker.includes('"Household 100","ordered","ordered/on hold"'),
         );
@@ -588,19 +603,94 @@ async function main() {
         captureBeforeRevoke ? 2 : 0,
       );
     }
+    {
+      // Simulate an open eleven-card checkout from the prior release.
+      const {actor,sel} = await setup(11);
+      const {quote} = await C.quoteWeddingSelection(actor,sel);
+      assert.equal(quote.totalCents,8700);
+      const {id:_id,...base} = quote;
+      const frozen = {...base, pricingVersion: LEGACY_WEDDING_PRICE_VERSION,
+        bands:[{first:1,last:11,quantity:11,unitCents:750,subtotalCents:8250}],
+        baseCents:8250,totalCents:8250,lines:base.lines.map(line=>({...line,
+          components:{card:750,internationalMailing:0},baseCents:750,listedCents:750,totalCents:750}))};
+      const previous = {...frozen,id:digest([actor.projectId,frozen])};
+      await assert.rejects(C.quoteWeddingSelection(actor,sel,previous.id),/changed/);
+      const created = await C.quoteWeddingSelection(actor,sel,quote.id);
+      assert.ok("batchId" in created);
+      const id = created.batchId;
+      await C.weddingBatchRef(id).update({quote:previous});
+      await assert.rejects(C.quoteWeddingSelection(actor,sel.slice(1),previous.id), /existing checkout/);
+      assert.equal((await C.quoteWeddingSelection(actor,sel,previous.id)).quote.totalCents,8250);
+      await C.advanceWeddingPreparation(actor,id);
+      await C.issueWeddingIntent(actor,id);
+      const stored = (await C.weddingBatchRef(id).get()).data()!;
+      const pi = intents.get(stored.paymentIntentId)!;
+      assert.equal(pi.amount,8250);
+      pi.status="succeeded"; pi.amount_received=pi.amount;
+      await C.settleWeddingIntent(pi);
+      await C.confirmWeddingPayment(actor,id);
+      assert.equal((await R.refundWeddingCard(id,"H011","legacy-11","admin")).amountCents,750);
+    }
+    {
+      const {actor,sel} = await setup(12);
+      const {pi,batchId} = await reserve(actor,sel);
+      pi.status="succeeded"; pi.amount_received=pi.amount;
+      await C.settleWeddingIntent(pi);
+      await C.confirmWeddingPayment(actor,batchId);
+      let refunded = 0;
+      for (const {id} of sel)
+        refunded += (await R.refundWeddingCard(batchId,id,"all-12-" + id,"admin")).amountCents;
+      assert.equal(refunded,9400);
+      assert.equal((await C.weddingBatchRef(batchId).get()).data()?.capturedCents,9400);
+    }
+    {
+      const { createPricingHold, pricingHoldActive } = await import("../lib/large-order");
+      assert.equal(createPricingHold(10,0),undefined);
+      for (const quantity of [11,100,101,250]) {
+        const hold = createPricingHold(quantity,0);
+        assert.equal(hold?.until,86400000);
+        assert.ok(pricingHoldActive(hold,86399999));
+        assert.ok(!pricingHoldActive(hold,86400000));
+      }
+      const { actor, sel, ref } = await setup(250);
+      const { pi, batchId } = await reserve(actor, sel);
+      assert.equal(pi.amount,176000);
+      pi.status="succeeded"; pi.amount_received=pi.amount;
+      await C.settleWeddingIntent(pi);
+      await C.settleWeddingIntent(pi);
+      for(let i=0; i<13; i++) await C.confirmWeddingPayment(actor,batchId);
+      const batch = await C.getWeddingBatch(actor,batchId);
+      assert.equal(batch.completedCount,250);
+      assert.ok(Buffer.byteLength(JSON.stringify((await C.weddingBatchRef(batchId).get()).data())) < 1024*1024);
+      assert.equal(pi.metadata.weddingQuoteId,batch.quote.id);
+      assert.equal((await ref.get()).data()?.purchasedCount,250);
+      const children = await C.weddingBatchRef(batchId).collection("deliveries").get();
+      assert.deepEqual(children.docs.map(d=>d.id).sort(),sel.map(r=>r.id));
+      const { weddingReceiptSummary } = await import("../lib/wedding/receipt");
+      assert.equal(weddingReceiptSummary(batchId,batch,"wedding")?.cardCount,250);
+      assert.equal((await R.refundWeddingCard(batchId,"H250","max-250","admin")).amountCents,704);
+      const {exportWeddingTracker} = await import("../lib/wedding/project");
+      await assert.rejects(exportWeddingTracker(actor), {code: "export_forbidden"});
+      const verifiedOwner = { ...actor, verified: true, uid: "verified-250" };
+      await ref.collection("members").doc(actor.actorId).update({uid: verifiedOwner.uid});
+      const tracker = await exportWeddingTracker(verifiedOwner);
+      assert.ok(tracker.includes('"250","1760.00","5 × $9.00 = $45.00 · 245 × $7.00 = $1715.00"'));
+      assert.ok(tracker.includes('"Household 250","ordered","refunded","7.04","7.04"'));
+    }
     const planService = await import("../lib/wedding/price-plan-admin");
     for (const [quantity, nowCount] of [[50,48],[100,96]]) {
       const {actor, ref, sel} = await setup(quantity, quantity === 100);
-      const review = await planService.inspectProjectPricePlan(actor.projectId);
+      const rate = quantity === 100 ? 650 : 700;
+      const review = await planService.inspectProjectPricePlan(actor.projectId,rate);
       const expiresAt = Date.now() + 3600000;
-      await assert.rejects(planService.approveProjectPricePlan(actor.projectId,"stale",expiresAt,"operator"), /changed/);
-      const plan = await planService.approveProjectPricePlan(actor.projectId,review.digestId,expiresAt,"operator");
+      await assert.rejects(planService.approveProjectPricePlan(actor.projectId,"stale",expiresAt,"operator",rate), /changed/);
+      const plan = await planService.approveProjectPricePlan(actor.projectId,review.digestId,expiresAt,"operator",rate);
       assert.equal(plan.unitCents, quantity === 100 ? 650 : 700);
       await assert.rejects(C.quoteWeddingSelection(actor,sel.slice(0,1),undefined,"EXTRA"), /already have a saved/);
       const initial = await reserve(actor,sel.slice(0,nowCount));
       assert.equal(initial.quote.baseCents, quantity === 100 ? 62400 : 33600);
       assert.equal(initial.quote.savedPlan?.revision,1);
-      await assert.rejects(planService.approveProjectPricePlan(actor.projectId,review.digestId,expiresAt,"operator"), /active checkout/);
+      await assert.rejects(planService.approveProjectPricePlan(actor.projectId,review.digestId,expiresAt,"operator",rate), /active checkout/);
       initial.pi.status = "succeeded"; initial.pi.amount_received = initial.pi.amount;
       await C.settleWeddingIntent(initial.pi); await C.settleWeddingIntent(initial.pi);
       assert.equal((await ref.get()).data()?.pricePlan.spentIds.length, nowCount);
@@ -616,13 +706,13 @@ async function main() {
       const extra = ref.collection("households").doc(sel[26].id);
       await extra.update({excluded:true});
       const deadline = Date.now() + 600000;
-      const initial = await planService.inspectProjectPricePlan(actor.projectId);
-      await planService.approveProjectPricePlan(actor.projectId,initial.digestId,deadline,"operator");
+      const initial = await planService.inspectProjectPricePlan(actor.projectId,700);
+      await planService.approveProjectPricePlan(actor.projectId,initial.digestId,deadline,"operator",700);
       await extra.update({excluded:false});
       assert.equal((await C.quoteWeddingSelection(actor, sel.slice(-1))).quote.totalCents,900);
       await assert.rejects(C.quoteWeddingSelection(actor,[sel[0],sel[26]]), /separately/);
-      const extended = await planService.inspectProjectPricePlan(actor.projectId);
-      await planService.approveProjectPricePlan(actor.projectId,extended.digestId,deadline,"operator");
+      const extended = await planService.inspectProjectPricePlan(actor.projectId,700);
+      await planService.approveProjectPricePlan(actor.projectId,extended.digestId,deadline,"operator",700);
       assert.equal((await C.quoteWeddingSelection(actor,sel.slice(-1))).quote.totalCents,700);
       const addressRecord = ref.collection("households").doc(sel[26].id);
       const old = (await addressRecord.get()).data()!;

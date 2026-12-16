@@ -287,7 +287,9 @@ export function WritingPanel(props: WritingProps) {
   const person = visible.find((r) => r.id === current) || visible[0];
   useEffect(() => {
     if (person?.id && focusOnArrival.current === person.id) {
-      document.getElementById("wed-current-writer")?.focus();
+      const heading = document.getElementById("wed-current-writer");
+      heading?.focus({preventScroll:true});
+      heading?.scrollIntoView({block:"start"});
       focusOnArrival.current = null;
     }
   }, [person?.id, current]);
@@ -336,6 +338,16 @@ export function WritingPanel(props: WritingProps) {
   const openRows = households.filter(r=>!r.excluded && !r.paidBatchId && !p.paidHouseholds?.[r.id]);
   const totalNotes = openRows.length;
   const progress = openRows.filter(r=>isApproved(p,r)).length;
+  const inheritedApprovals = households.filter(r => !r.paidBatchId && !p.paidHouseholds?.[r.id] &&
+    r.templateId === (template || null) && isApproved(p,r));
+  const editShared = (next:typeof inherited) => {
+    const affected = inheritedApprovals.filter(r=>(r.bodyOverride===null && next.body!==inherited.body) ||
+      (r.signOffOverride===null && next.signOff!==inherited.signOff));
+    if (affected.length && !shared.dirty &&
+      !window.confirm("Changing this wording will require approval again for "+pluralize(affected.length,"card")+". Continue?")) return;
+    setPreview(null);
+    shared.update(next);
+  };
   const readyToSendCount = openRows.filter(r=>isReady(p,r)).length;
   const progressPct = totalNotes ? Math.round(progress / totalNotes * 100) : 0;
   const progressSummary = `${progress} of ${totalNotes} notes approved`;
@@ -348,7 +360,7 @@ export function WritingPanel(props: WritingProps) {
   };
 
   const goto = (id: string) => {
-    if (mode === "individual") focusOnArrival.current = id;
+    focusOnArrival.current = id;
     setCurrent(id);
     try {
       sessionStorage.setItem(cursorKey, id);
@@ -387,6 +399,7 @@ export function WritingPanel(props: WritingProps) {
       projectRevision: latest.current.project.revision,
       mode: "individual",
     });
+    setPreview(null);
     setLast(active.id);
     setCount((c) => c + 1);
     notify("Saved " + active.envelopeName + "’s card.");
@@ -488,7 +501,7 @@ export function WritingPanel(props: WritingProps) {
       </div>
       {mode === "shared" && openRows.some(row => row.gift.trim()) && (
         <p className="wed-meta">
-          Everyone using this note gets the same wording. Choose Personal notes to thank someone for a specific gift.
+          Everyone using this note gets the same wording. Choose Personal notes to add a detail for one recipient.
         </p>
       )}
       <div
@@ -534,8 +547,7 @@ export function WritingPanel(props: WritingProps) {
                     key={starter.id}
                     type="button"
                     onClick={() => {
-                      setPreview(null);
-                      shared.update({
+                      editShared({
                         ...shared.value,
                         body: starter.body,
                         signOff: shared.value.signOff.trim() || starter.signOff,
@@ -554,8 +566,7 @@ export function WritingPanel(props: WritingProps) {
                   rows={4}
                   value={shared.value.body}
                   onChange={(e) => {
-                    setPreview(null);
-                    shared.update({ ...shared.value, body: e.target.value });
+                    editShared({ ...shared.value, body: e.target.value });
                   }}
                 />
               </label>
@@ -567,8 +578,7 @@ export function WritingPanel(props: WritingProps) {
                   placeholder={studio.defaultSignOff + " Your name"}
                   value={shared.value.signOff}
                   onChange={(e) => {
-                    setPreview(null);
-                    shared.update({ ...shared.value, signOff: e.target.value });
+                    editShared({ ...shared.value, signOff: e.target.value });
                   }}
                 />
               </label>
@@ -632,7 +642,7 @@ export function WritingPanel(props: WritingProps) {
                       <li key={r.id}>
                         <details open={index === 0}>
                           <summary>{r.name} · {r.greeting || "No greeting"}</summary>
-                          <pre className="wed-letter" aria-label={`Exact note for ${r.name}`}>{r.note}</pre>
+                          <pre className="wed-letter wed-letter-preview" style={{fontFamily:handFont(p.handwriting)}} aria-label={`Exact note for ${r.name}`}>{r.note}</pre>
                         </details>
                       </li>
                     ))}
@@ -934,7 +944,7 @@ export function WritingPanel(props: WritingProps) {
                 >
                   Skip for now →
                 </button>
-                {last && (
+                {last && openRows.some(r=>r.id===last && isApproved(p,r)) && (
                   <button
                     onClick={() =>
                       void work(async () => {
@@ -1028,6 +1038,7 @@ function RowWriter({
     register(draft.flush);
     return () => register(async () => true);
   }, [draft.flush, register]);
+  const [editingGreeting,setEditingGreeting]=useState(false);
   const view = { ...row, ...draft.value },
     fields = resolved(p, view),
     note = noteFor(p, view),
@@ -1035,10 +1046,11 @@ function RowWriter({
     issues = weddingWordingIssues(p, view),
     fontName = weddingFontDisplayName(p.handwriting),
     fitBadge = fitMessage(fit.status);
+  if (editingGreeting && !fields.greeting) issues.push("Write a greeting or select Leave greeting blank.");
 
   return (
     <>
-      <h3 id="wed-current-writer" tabIndex={-1}>
+      <h3 className="wed-active-recipient" id="wed-current-writer" tabIndex={-1}>
         {row.envelopeName}
       </h3>
       <div className="wed-pills" style={{ marginBottom: "0.5rem" }}>
@@ -1074,7 +1086,7 @@ function RowWriter({
         {fit.wrappedLines}/{fit.maxLines} lines · {fontName}
       </p>
       <label>
-        A detail you remember
+        A detail you remember (for reference only)
         <textarea
           rows={2}
           value={draft.value.memory}
@@ -1083,17 +1095,20 @@ function RowWriter({
           }
         />
       </label>
+      {draft.value.greeting===null && (!row.insideNameConfirmed || row.greetingNeedsReview) &&
+        <p className="wed-notice">Write the full greeting below, choose a blank greeting, or confirm names in Your people.</p>}
       <label>
         Greeting
         <select
           value={
-            draft.value.greeting === null
+            editingGreeting ? "custom" : draft.value.greeting === null
               ? "names"
               : draft.value.greeting === ""
                 ? "none"
                 : "custom"
           }
-          onChange={(e) =>
+          onChange={(e) => {
+            setEditingGreeting(e.target.value==="custom");
             draft.update({
               ...draft.value,
               greeting:
@@ -1101,23 +1116,25 @@ function RowWriter({
                   ? null
                   : e.target.value === "none"
                     ? ""
-                    : fields.greeting || "Dear friends,",
-            })
-          }
+                    : fields.greeting || "Dear "+row.envelopeName+",",
+            });
+          }}
         >
           <option value="names">Use recipient’s greeting</option>
           <option value="custom">Write a greeting</option>
           <option value="none">Leave greeting blank</option>
         </select>
       </label>
-      {draft.value.greeting !== null && draft.value.greeting !== "" && (
+      {(editingGreeting || draft.value.greeting !== "") && (
         <label>
           Inside greeting
           <input
-            value={draft.value.greeting}
-            onChange={(e) =>
-              draft.update({ ...draft.value, greeting: e.target.value })
-            }
+            value={draft.value.greeting ?? fields.greeting}
+            placeholder="Dear Alex,"
+            onChange={(e) => {
+              setEditingGreeting(true);
+              draft.update({ ...draft.value, greeting: e.target.value });
+            }}
           />
         </label>
       )}

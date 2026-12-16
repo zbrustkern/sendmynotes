@@ -44,6 +44,25 @@ await withSafeTestHarness(async () => {
   await updateFeatureFlag(FEATURE_FLAG_KEYS.MULTI_SEND, true);
   env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY = "";
 
+  const single = { ...payload, multiSend:undefined, recipientAddress:address };
+  for (const handwrittenNote of [" \n", "Dear Maya,", "Hello,\n[Your Name]"]) {
+    const invalid = await POST(request({ ...single, handwrittenNote }));
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).code, "NOTE_REQUIRED");
+  }
+  const noBody = await POST(request({ ...single, noteFields:{ salutation:"Dear Maya,", text:"", signOff:"Warmly,\nSam" } }));
+  assert.equal((await noBody.json()).code, "NOTE_REQUIRED");
+  const noZip = await POST(request({ ...single, recipientAddress:{ ...address, zip:"6060" } }));
+  assert.equal(noZip.status,400);
+  const unconfirmed = structuredClone(payload);
+  delete unconfirmed.multiSend.recipients[1].householdAcknowledgedWith;
+  const rejected = await POST(request(unconfirmed));
+  assert.equal(rejected.status, 400);
+  const rejection = await rejected.json();
+  assert.equal(rejection.code, "HOUSEHOLD_CONFIRMATION_REQUIRED");
+  assert.equal(rejection.recipientId, "recipient_2");
+  assert.doesNotMatch(rejection.error, /recipient_/);
+
   const ownedCheckout = "123e4567-e89b-42d3-a456-426614174099";
   const ownedGroupId = crypto.createHash("sha256").update(ownedCheckout).digest("hex");
   const ownerKey = multiSendCheckoutOwnerKey({ checkoutId: ownedCheckout, userId: "verified-account-one" });

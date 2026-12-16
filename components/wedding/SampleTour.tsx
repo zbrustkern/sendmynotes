@@ -3,9 +3,32 @@ import { useEffect, useRef, useState } from "react";
 import { weddingFontCssFamily } from "@/lib/wedding/fonts";
 import { CardFaces, EnvelopeProof } from "./CardFaces";
 import { formatAddress, noteFor, type Snapshot } from "./client";
+import { entryProfile, type GroupOccasion, type StudioProfileId } from "@/lib/wedding/profiles";
+import { studioExamples } from "@/lib/wedding/examples";
+import { blankWeddingAddress, newWeddingHousehold } from "@/lib/wedding/domain";
+import { weddingArtworkPreset } from "@/lib/wedding/artwork-policy";
+
+// Walking through the example card is read-only. Only create a database project
+// when someone asks to edit a list or starts their own cards.
+export function samplePreview(profile: StudioProfileId, occasion?: GroupOccasion): Pick<Snapshot,"project"|"households"> {
+  const studio = entryProfile(profile, occasion);
+  const id = occasion ? "preset-thankyou-laurel" : profile === "kids" ? "preset-bday-balloons-arch" :
+    profile === "corporate" ? "preset-thinking-misty-pines" : "preset-thankyou-botanical";
+  const households = Object.entries(studioExamples(profile, Boolean(occasion))).map(([n,example]) => ({
+    ...newWeddingHousehold("sample_"+n.padStart(3,"0")), envelopeName:example.name, insideName:example.inside,
+    insideNameConfirmed:true, gift:example.gift, bodyOverride:example.body,
+    address:{address1:(100+Number(n))+" Example Lane",address2:"",city:"Chicago",state:"IL",zip:"60601",country:"US"},
+  }));
+  return {households,project:{
+    id:"tour", revision:1, ownerId:"", profile, occasion, sampleProject:true, sharedBody:studio.sampleBody,
+    signOff:studio.sampleSignOff, handwriting:studio.suggestedFonts[0], cover:{id,kind:"preset",url:weddingArtworkPreset(id,"portrait")!},
+    returnAddress:{...blankWeddingAddress(),firstName:"",lastName:""}, templates:[], purchasedCount:0,
+    activeBatchId:null, householdCount:households.length,writingMode:"shared",createdAt:0,updatedAt:0,expiresAt:0,claimedAt:null,
+  }};
+}
 
 export function SampleTour({ state, start, explore, busy, action }: {
-  state: Snapshot; start: () => void; explore: () => void; busy: boolean; action: string;
+  state: Pick<Snapshot,"project"|"households">; start: () => void; explore: () => void; busy: boolean; action: string;
 }) {
   const {project, households} = state;
   const [page, setPage] = useState(0);

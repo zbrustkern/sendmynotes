@@ -74,6 +74,7 @@ ${summary.mailingStatus ? `<p>${escapeHtml(summary.mailingStatus)}</p>` : ""}
 <dl>
   <dt>Order reference</dt><dd>#${escapeHtml(summary.reference)}</dd>
   <dt>Cards</dt><dd>${summary.cardCount}</dd>
+  ${summary.pricingDetails?.length ? `<dt>Pricing</dt><dd>${summary.pricingDetails.map(escapeHtml).join("<br>")}</dd>` : ""}
   <dt>Total paid</dt><dd>$${(summary.capturedCents / 100).toFixed(2)} USD</dd>
   ${summary.refundedCents > 0 ? `<dt>Refunded</dt><dd>$${(summary.refundedCents / 100).toFixed(2)} USD</dd>` : ""}
 </dl>

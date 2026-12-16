@@ -16,7 +16,7 @@ import { Sheet } from "@/components/flow/Sheet";
 import { CardPreview } from "@/components/CardPreview";
 import { NoteInteriorPreview } from "@/components/NoteInteriorPreview";
 import { resolveHandwritingStyle, resolveStep2PreviewMessage } from "@/lib/note-preview";
-import { formatTwoLineSignOff } from "@/lib/multi-send/contracts";
+import { formatTwoLineSignOff, hasTemplateField, personalNoteError } from "@/lib/multi-send/contracts";
 
 export interface StarterPrompt {
   label: string;
@@ -337,25 +337,23 @@ export function Step2NoteComposition({
 
   };
 
-  // Smart greeting focus handler: highlight the word "Friend" if present so typing replaces it in 1 keystroke
-  const handleGreetingFocus = (e: React.FocusEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    const friendIdx = val.indexOf("Friend");
-    if (friendIdx !== -1) {
-      e.target.setSelectionRange(friendIdx, friendIdx + "Friend".length);
-    }
+  // Select the entire starter so pasting a full greeting cannot duplicate Dear or the comma.
+  const handleGreetingFocus = (event: React.FocusEvent<HTMLInputElement>) => {
+    if (/^Dear (?:Friends?|Interviewer|Mentor),$/i.test(event.target.value)) event.target.select();
   };
 
-  // Hard safety guard validation before advancing to Address step
   const handleProceedToAddress = () => {
-    const combined = `${salutation} ${bodyNote} ${signOff}`;
-    const hasBracket = /\[.*?\]/.test(combined);
-    if (hasBracket) {
-      setBracketWarning("Quick check: Replace [bracketed text] with a real name before continuing.");
-      return;
-    }
-    setBracketWarning(null);
-    onContinue();
+    const issue = personalNoteError(bodyNote, salutation, signOff);
+    setBracketWarning(issue);
+    if (!issue) { onContinue(); return; }
+    setNoteMode("edit");
+    requestAnimationFrame(() => {
+      const field = hasTemplateField(salutation) || /check your greeting/i.test(issue)
+        ? salutationInputRef.current
+        : document.getElementById(hasTemplateField(signOff) ? "note-signature" : "note-message");
+      field?.focus({preventScroll:true});
+      field?.scrollIntoView({block:"center"});
+    });
   };
 
   return (
@@ -500,10 +498,11 @@ export function Step2NoteComposition({
           <div className="bg-white rounded-3xl p-5 sm:p-6 border border-stone-200/90 shadow-sm space-y-4">
             {/* 1. GREETING INPUT */}
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
+              <label htmlFor="note-greeting" className="block text-xs font-semibold text-stone-700 mb-1">
                 {isMultiSend ? "Default greeting" : "Greeting (optional)"}
               </label>
               <input
+                id="note-greeting"
                 ref={salutationInputRef}
                 type="text"
                 value={salutation}
@@ -535,7 +534,7 @@ export function Step2NoteComposition({
             {/* 3. YOUR MESSAGE TEXTAREA + STARTER INSPIRATION CHIPS + 1-TAP LIVE INK TOGGLE */}
             <div>
               <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
-                <label className="block text-xs font-semibold text-stone-700">
+                <label htmlFor="note-message" className="block text-xs font-semibold text-stone-700">
                   Your message
                 </label>
 
@@ -614,6 +613,9 @@ export function Step2NoteComposition({
                 }`}>
                   <div className="absolute inset-0 pointer-events-none opacity-20 bg-[linear-gradient(transparent_31px,#94A3B8_32px)] bg-[length:100%_32px]" />
                   <textarea
+                    id="note-message"
+                    aria-invalid={Boolean(bracketWarning)}
+                    aria-describedby={bracketWarning ? "note-issue" : undefined}
                     rows={5}
                     value={bodyNote}
                     onChange={handleBodyChange}
@@ -624,10 +626,11 @@ export function Step2NoteComposition({
               ) : (
                 <div className="rounded-2xl border border-stone-200 bg-white p-3 shadow-xs">
                   <NoteInteriorPreview message={previewMessage} fontStyleId={fontStyleId} showSpineShadow emptyPlaceholder="Your personal note will appear here." />
-                  <p className="mt-2 text-right text-[11px] text-stone-500">{currentFont.name} · Approximate preview. Handwriting spacing and line breaks may vary.</p>
+
                 </div>
               )}
 
+              {bracketWarning && <p role="alert" id="note-issue" className="text-sm text-rose-800 mt-2">{bracketWarning}</p>}
               {isAtLimit && (
                 <p className="text-xs text-rose-600 font-medium mt-1 flex items-center gap-1">
                   <AlertCircle className="w-3.5 h-3.5" />
@@ -638,11 +641,12 @@ export function Step2NoteComposition({
 
             {/* 4. SIGN-OFF INPUT */}
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Sign-off / Your name
+              <label htmlFor="note-signature" className="block text-xs font-semibold text-stone-700 mb-1">
+                Sign-off or your name (optional)
               </label>
               <textarea
                 rows={2}
+                id="note-signature"
                 data-testid="note-signoff-input"
                 value={signOff}
                 onChange={(e) => {
@@ -661,7 +665,7 @@ export function Step2NoteComposition({
                     onChangeSignOff(formatted);
                   }
                 }}
-                placeholder={"e.g. Warmly,\nEzekiel"}
+                placeholder={"Add your closing and name"}
                 className={`w-full px-3.5 py-2.5 bg-stone-50 border rounded-xl text-base text-stone-900 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans resize-none ${
                   bracketWarning && /\[.*?\]/.test(signOff)
                     ? "border-amber-400 bg-amber-50/40 ring-2 ring-amber-300"
@@ -673,13 +677,7 @@ export function Step2NoteComposition({
               </p>
             </div>
 
-            {/* BRACKET SAFETY GUARD NOTIFICATION (Warm Amber) */}
-            {bracketWarning && (
-              <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 font-semibold flex items-center gap-2 animate-in fade-in">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>{bracketWarning}</span>
-              </div>
-            )}
+
 
             {/* QUICK HANDWRITING SELECTOR PILLS */}
             <div className="space-y-1.5 pt-2 border-t border-stone-200">
@@ -758,7 +756,7 @@ export function Step2NoteComposition({
         isOpen={isPreviewCardOpen}
         onClose={() => setIsPreviewCardOpen(false)}
         title="Card Inspection &amp; Live Ink Preview"
-        description={`${cardTitle || "Folded Greeting Card"} — Front Cover &amp; Inside Note`}
+        description={`${cardTitle || "Folded Greeting Card"} — Front Cover & Inside Note`}
       >
         <div className="py-2 space-y-6 max-h-[75vh] overflow-y-auto">
           {/* Side-by-Side: Front Cover alongside Live Ink Inside Page */}

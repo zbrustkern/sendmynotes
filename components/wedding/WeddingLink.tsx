@@ -38,6 +38,7 @@ export function WeddingEntry() {
     >
       Sending more than one card?{" "}
       <WeddingLink className="ml-1 font-semibold text-emerald-900 underline underline-offset-4">Choose a card studio</WeddingLink>
+      {" · "}<WeddingLink href="/christmas" className="font-semibold text-emerald-900 underline underline-offset-4">Christmas thank‑yous</WeddingLink>
     </nav>
   );
 }

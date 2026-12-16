@@ -6,7 +6,7 @@ import {
   applyOfferCounterDeltas, offerAllowanceFits, promotionCounterDeltas, readOfferCounterDeltas,
   type OfferCounterDelta,
 } from "../offer-balances";
-import { flatCardRate, WEDDING_PRICE_VERSION } from "../wedding-pricing";
+import { allocateWeddingBase, LEGACY_WEDDING_PRICE_VERSION, quoteWeddingBatch, WEDDING_PRICE_VERSION } from "../wedding-pricing";
 import type { WeddingActor } from "./domain";
 import { digest, type WeddingQuote } from "./finance";
 import { WeddingError } from "./server";
@@ -33,14 +33,23 @@ export async function prepareWeddingPromotion(tx: Transaction, actor: WeddingAct
   // Fail closed: promotion codes never stack on top of an active saved pricePlan or an existing promotion.
   if (base.savedPlan || base.promotion || base.appliedPromotions?.length) throw unavailable();
   if (base.pricingVersion === WEDDING_PRICE_VERSION) {
-    const ordinaryUnitCents = flatCardRate(base.count);
-    if (base.lines.some(line => line.baseCents !== ordinaryUnitCents)) throw unavailable();
+    const ordinary = quoteWeddingBatch(base.count);
+    if (ordinary.subtotalCents !== base.baseCents || base.lines.length !== base.count) throw unavailable();
+    const expected = allocateWeddingBase(base.lines.map(line => line.householdId), ordinary.subtotalCents);
+    if (base.lines.some(line => line.baseCents !== expected.get(line.householdId))) throw unavailable();
   }
   const resolved = typeof code === "string" ? await readPromotionForCode(code, tx) : await readPromotionById(code.issuedId, tx);
   if (!resolved || process.env.PROMOTION_WEDDING_CHECKOUT_READY !== "true") throw unavailable();
   const basket = weddingPromotionBasket(actor, base);
   const { usage, balances } = await readPromotionUsage(resolved, basket, tx);
-  const decision = evaluatePromotion(resolved.policy, basket, Date.now(), usage);
+  // Already-issued project offers keep their exact benefit, caps and balance IDs.
+  // The previous checkout never allowed more than 100 cards in one purchase.
+  const policy = resolved.policy;
+  const compatible = policy.scheduleVersion === LEGACY_WEDDING_PRICE_VERSION &&
+    policy.workflow === "wedding" && policy.audience === "project" &&
+    base.count <= 100 && base.pricingVersion === WEDDING_PRICE_VERSION;
+  const decision = evaluatePromotion(compatible ? {...policy, scheduleVersion: base.pricingVersion} : policy,
+    basket, Date.now(), usage);
   if (!decision.eligible || !decision.discountCents || decision.netCents < 50) throw unavailable();
   const deltas = promotionCounterDeltas(balances, decision.discountCents, decision.selectedUnits);
   if (!balances.every((balance, i) => offerAllowanceFits(balance, deltas[i]))) throw unavailable();
@@ -55,10 +64,10 @@ export async function prepareWeddingPromotion(tx: Transaction, actor: WeddingAct
     if (!priced || priced.grossCents !== line.totalCents) throw unavailable();
     return { ...line, totalCents: priced.netCents, allocatedPromotion: priced.components };
   });
-  const quote: WeddingQuote = {
-    ...base, appliedPromotions: decision.appliedPromotions, promotion, lines, totalCents: decision.netCents,
-    id: digest([base.id, promotion, lines.map(l => [l.householdId, l.totalCents, l.allocatedPromotion])]),
-  };
+  // Retention verifies frozen quotes using the same canonical hash as ordinary orders.
+  const {id: _baseId, ...withoutId} = base;
+  const promoted = { ...withoutId, appliedPromotions: decision.appliedPromotions, promotion, lines, totalCents: decision.netCents };
+  const quote: WeddingQuote = { ...promoted, id: digest([actor.projectId, promoted]) };
   return { quote, deltas, reserve: () => applyOfferCounterDeltas(tx, deltas, new Map(balances.map(b => [b.ref.id,b])), "hold") };
 }
 

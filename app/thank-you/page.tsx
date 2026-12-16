@@ -3,13 +3,14 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { WeddingLink } from "@/components/wedding/WeddingLink";
 import { getThankYouPageMetadata } from "@/lib/wedding/metadata";
-import { STUDIO_PROFILES } from "@/lib/wedding/profiles";
+import { STUDIO_RATE_COPY, entryProfile } from "@/lib/wedding/profiles";
 
 export function generateMetadata(): Metadata {
   return getThankYouPageMetadata();
 }
 
 const HUB_STUDIOS = [
+  { id: "corporate" as const, title: "Christmas thank‑yous", cta: "Start Christmas thank-yous", holiday: true },
   {
     id: "wedding" as const,
     title: "Wedding thank\u2011yous",
@@ -61,15 +62,14 @@ export default function ThankYouPage() {
         </p>
       </section>
       <section className="wed-hub-grid" aria-label="Card studios">
-        {HUB_STUDIOS.map(({ id, title, cta }) => {
-          const studio = STUDIO_PROFILES[id];
+        {HUB_STUDIOS.map(({ id, title, cta, holiday }) => {
+          const studio = entryProfile(id, holiday ? "christmas-thank-you" : undefined);
           return (
-            <article key={id} className="wed-hub-card">
+            <article key={studio.path} className="wed-hub-card">
               <h2>{title}</h2>
               <p>{studio.hubSummary}</p>
               <p className="wed-hub-price">
-                From <span className="wed-price">$6.50</span>/card in volume ·{" "}
-                <span className="wed-price">$9</span> single
+                {STUDIO_RATE_COPY}
               </p>
               <div className="wed-hub-card-cta">
                 <Suspense
@@ -98,7 +98,7 @@ export default function ThankYouPage() {
       </section>
       <footer className="wed-footer" aria-label="Site links and support">
         <nav className="wed-footer-links" aria-label="Footer links">
-          <Link href="/send">Send a single card</Link>
+          <Link href="/">Send a single card</Link>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
           <Link href="/return-policy">Return policy</Link>

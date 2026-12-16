@@ -10,8 +10,8 @@ export const cardFormats = {
 } as const;
 
 type Face = "Front" | "Outside back" | "Inside";
-export function CardFaces({orientation,front,note,font,caption,frontOverlay,show,trimGuide=false}:{
-  trimGuide?:boolean;show?:"Front"|"Inside";orientation:FoldedOrientation;front:string;note:string;font:string;caption?:string;frontOverlay?:React.ReactNode;
+export function CardFaces({orientation,front,note,font,caption,frontOverlay,onFrontLoad,onFrontError,show,trimGuide=false}:{
+  onFrontLoad?:()=>void; onFrontError?:()=>void; trimGuide?:boolean;show?:"Front"|"Inside";orientation:FoldedOrientation;front:string;note:string;font:string;caption?:string;frontOverlay?:React.ReactNode;
 }){
   const [selected,setFace] = useState<Face>("Front");
   const face = show ?? selected;
@@ -27,7 +27,7 @@ export function CardFaces({orientation,front,note,font,caption,frontOverlay,show
       <div className={'wed-card-face wed-card-'+orientation} aria-label={format.title+' '+face}>
         {face==="Inside"
           ? <pre className="wed-inside-lines" style={{fontFamily:weddingFontCssFamily(font)}}>{(show ? note : fit.previewLines.join("\n")) || 'Your note will appear here.'}</pre>
-          : face==="Front" && frontOverlay ? frontOverlay : <img src={face==="Front"?front:format.back} alt={face==="Front"?format.title+" card front":"Upright Aster & Blanche stationery mark on the outside back"} />}
+          : face==="Front" && frontOverlay ? frontOverlay : <img key={face==="Front"?front:format.back} onLoad={face==="Front"?onFrontLoad:undefined} onError={face==="Front"?onFrontError:undefined} src={face==="Front"?front:format.back} alt={face==="Front"?format.title+" card front":"Upright Aster & Blanche stationery mark on the outside back"} />}
         {face==="Front" && trimGuide && <span className="wed-art-safe" aria-hidden="true" />}
       </div>
       <figcaption>{format.title} · {format.size} · {face==="Inside"?"Handwriting layout preview":face==="Outside back"?"The back carries our house stationery mark, Aster & Blanche Press of Lake Forest, Illinois.":caption || "Card front"}</figcaption>

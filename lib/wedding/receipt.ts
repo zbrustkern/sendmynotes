@@ -1,3 +1,4 @@
+import { WEDDING_CHECKOUT_LIMIT } from "../wedding-pricing";
 import { createHash } from "node:crypto";
 import { firestoreDb } from "../firebase-admin";
 import { FINANCIAL_FACTS_COLLECTION } from "../financial-ledger";
@@ -19,7 +20,12 @@ export interface WeddingReceiptBatch {
   refundedCents?: number;
   pricingHold?: import("../large-order").PricingHold;
   dispatchStatus?: string | null;
-  quote?: { count?: number };
+  quote?: {
+    count?: number;
+    bands?: Array<{quantity: number; unitCents: number}>;
+    mailingCents?: number;
+    promotion?: {savingsCents: number};
+  };
 }
 
 export interface WeddingReceiptAccess {
@@ -35,6 +41,7 @@ export interface WeddingReceiptSummary {
   studioPath: string | null;
   cardCount: number;
   capturedCents: number;
+  pricingDetails?: string[];
   refundedCents: number;
   mailingStatus: string | null;
   test: boolean;
@@ -48,6 +55,24 @@ export function weddingReceiptHash(code: string) {
   return createHash("sha256").update(`smn:batch-receipt:${code}`).digest("hex");
 }
 
+// Receipts use only frozen amounts. Skip itemization for incomplete legacy quotes.
+// Keep private line data, campaign references and delivery addresses out of summaries.
+export function weddingPricingDetails(quote: WeddingReceiptBatch["quote"], capturedCents: number): string[] {
+  const bands = quote?.bands;
+  const mailing = quote?.mailingCents ?? 0;
+  const savings = quote?.promotion?.savingsCents ?? 0;
+  if (!Array.isArray(bands) || !bands.length ||
+      ![mailing, savings].every(v => Number.isSafeInteger(v) && v >= 0) ||
+      bands.some(b => !b || ![b.quantity, b.unitCents].every(v => Number.isSafeInteger(v) && v > 0)) ||
+      bands.reduce((sum, b) => sum + b.quantity, 0) !== quote?.count ||
+      bands.reduce((sum, b) => sum + b.quantity * b.unitCents, 0) + mailing - savings !== capturedCents) return [];
+  const usd = (cents: number) => "$" + (cents / 100).toFixed(2);
+  const details = bands.map(b => b.quantity + " × " + usd(b.unitCents) + " = " + usd(b.quantity * b.unitCents));
+  if (mailing) details.push("International mailing +" + usd(mailing));
+  if (savings) details.push("Offer savings −" + usd(savings));
+  return details;
+}
+
 export function weddingReceiptSummary(
   batchId: string,
   batch: WeddingReceiptBatch,
@@ -56,7 +81,7 @@ export function weddingReceiptSummary(
   const cardCount = batch.quote?.count;
   const capturedCents = batch.capturedCents;
   if (batch.status !== "held" || typeof cardCount !== "number" || !Number.isSafeInteger(cardCount) ||
-      cardCount < 1 || cardCount > 100 || typeof capturedCents !== "number" ||
+      cardCount < 1 || cardCount > WEDDING_CHECKOUT_LIMIT || typeof capturedCents !== "number" ||
       !Number.isSafeInteger(capturedCents) || capturedCents <= 0) return null;
   const refundedCents = typeof batch.refundedCents === "number" && Number.isSafeInteger(batch.refundedCents)
     ? Math.min(capturedCents, Math.max(0, batch.refundedCents))
@@ -67,6 +92,7 @@ export function weddingReceiptSummary(
     studioPath: profile ? studioProfile(profile).path : null,
     cardCount,
     capturedCents,
+    pricingDetails: weddingPricingDetails(batch.quote, capturedCents),
     refundedCents,
     mailingStatus: refundedCents === capturedCents ? null : weddingReceiptMailingStatus(batch.dispatchStatus ?? (batch.pricingHold ? "pricing_hold" : null)),
     test: batch.paymentMode === "stripe_test",

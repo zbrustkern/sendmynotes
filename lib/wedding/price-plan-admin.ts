@@ -1,11 +1,11 @@
 import type { Transaction } from "firebase-admin/firestore";
 import { firestoreDb } from "../firebase-admin";
-import { flatCardRate, plannedRecipientIdentity, type ProjectPricePlan } from "../wedding-pricing";
+import { plannedRecipientIdentity, type ProjectPricePlan } from "../wedding-pricing";
 import { digest } from "./finance";
 import type { WeddingHousehold, WeddingProject } from "./domain";
 import { WeddingError, weddingProjectRef } from "./server";
 
-async function readPlanReview(tx: Transaction, projectId: string) {
+async function readPlanReview(tx: Transaction, projectId: string, requestedRate: number) {
   const ref = weddingProjectRef(projectId);
   const project = (await tx.get(ref)).data() as WeddingProject | undefined;
   if (!project) throw new WeddingError("not_found", "Project not found.", 404);
@@ -25,7 +25,11 @@ async function readPlanReview(tx: Transaction, projectId: string) {
   for (const id of current?.spentIds ?? []) recipients[id] = current!.recipients[id];
   const count = Object.keys(recipients).length;
   if (!rows.length || count > 250) throw new WeddingError("plan_count", "Include between one and 250 named envelopes with at least one unpaid card.");
-  const unitCents = Math.min(current?.unitCents ?? 900, flatCardRate(count));
+  if (![650,700,750,900].includes(requestedRate))
+    throw new WeddingError("invalid_rate", "Choose the agreed project price before reviewing the list.");
+  if (current && current.expiresAt > Date.now() && requestedRate > current.unitCents)
+    throw new WeddingError("higher_rate", "The existing lower project price must be honored.");
+  const unitCents = requestedRate;
   const digestId = digest([projectId, current?.revision ?? 0, recipients, unitCents, project.activeBatchId ?? null]);
   return {ref, project, recipients, preview: {
     projectId, rows, count, unitCents, digestId, currentRevision: current?.revision ?? 0,
@@ -33,13 +37,13 @@ async function readPlanReview(tx: Transaction, projectId: string) {
   }};
 }
 
-export function inspectProjectPricePlan(projectId: string) {
-  return firestoreDb.runTransaction(async tx => (await readPlanReview(tx, projectId)).preview);
+export function inspectProjectPricePlan(projectId: string, requestedRate: number) {
+  return firestoreDb.runTransaction(async tx => (await readPlanReview(tx, projectId, requestedRate)).preview);
 }
 
-export async function approveProjectPricePlan(projectId: string, expectedDigest: string, expiresAt: number, actor: string) {
+export async function approveProjectPricePlan(projectId: string, expectedDigest: string, expiresAt: number, actor: string, requestedRate: number) {
   return firestoreDb.runTransaction(async tx => {
-    const {ref, project, preview, recipients} = await readPlanReview(tx, projectId);
+    const {ref, project, preview, recipients} = await readPlanReview(tx, projectId, requestedRate);
     if (preview.activeCheckout) throw new WeddingError("checkout_active", "Finish or cancel the active checkout before changing the plan.", 409);
     if (preview.digestId !== expectedDigest) throw new WeddingError("plan_changed", "The list changed. Review the current recipients before approving.", 409);
     if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() || expiresAt > project.expiresAt)

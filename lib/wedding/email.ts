@@ -92,6 +92,7 @@ export function buildWeddingConfirmationEmailContent(
     summary.mailingStatus,
     `Order reference: #${summary.reference}`,
     `Cards: ${cardLabel}`,
+    ...(summary.pricingDetails ?? []),
     `Total paid: ${total}`,
     refund,
     "",
@@ -114,7 +115,7 @@ export function buildWeddingConfirmationEmailContent(
     <h1 style="font-family:Georgia,serif;font-size:24px">${e(title)}</h1>
     <p><strong>${e(payment)}</strong></p>
     ${summary.mailingStatus ? `<p>${e(summary.mailingStatus)}</p>` : ""}
-    <p>Order reference: #${e(summary.reference)}<br>Cards: ${e(cardLabel)}<br>Total paid: ${e(total)}${refund ? `<br>${e(refund)}` : ""}</p>
+    <p>Order reference: #${e(summary.reference)}<br>Cards: ${e(cardLabel)}${(summary.pricingDetails ?? []).map(detail => "<br>" + e(detail)).join("")}<br>Total paid: ${e(total)}${refund ? `<br>${e(refund)}` : ""}</p>
     <p><a href="${e(receiptUrl)}" style="display:inline-block;background:#1e4d3b;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none">View batch receipt</a></p>
     <p>If the receipt page asks for an access code, copy and paste this code:</p>
     <p style="font-family:monospace;overflow-wrap:anywhere"><code>${e(code)}</code></p>

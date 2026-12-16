@@ -1,3 +1,4 @@
+import { validUsZip } from "./recipient-review";
 import { createPricingHold, type PricingHold } from "../large-order";
 import { servicePricingHold } from "../large-order-worker";
 import { checkoutLineageKey, checkoutMeasurement, type SocialCheckoutFields } from "../stats/social-checkout";
@@ -16,7 +17,7 @@ import {
 import { resolvePaymentMode } from "../payment-mode";
 import { getStripeClient } from "../stripe";
 import { recordPaymentCaptureFact } from "../financial-ledger";
-import { classifyPlanSelection } from "../wedding-pricing";
+import { classifyPlanSelection, WEDDING_CHECKOUT_LIMIT } from "../wedding-pricing";
 import { analyzeHandwryttenFit } from "../handwrytten-text-policy";
 import {
   isWeddingSampleHousehold,
@@ -66,8 +67,8 @@ export function safeId(value: unknown): string {
 }
 export type Selection = { id: string; revision: number };
 export function readSelection(value: unknown): Selection[] {
-  if (!Array.isArray(value) || !value.length || value.length > 100)
-    throw new WeddingCheckoutError("Select between 1 and 100 households.", 400);
+  if (!Array.isArray(value) || !value.length || value.length > WEDDING_CHECKOUT_LIMIT)
+    throw new WeddingCheckoutError("Select between 1 and 250 households.", 400);
   const rows = value.map((r) => {
     if (!r || !Number.isSafeInteger(r.revision) || r.revision < 0)
       throw new WeddingCheckoutError("Refresh the selected household.", 400);
@@ -324,6 +325,8 @@ function validatedAddress(
       "Confirm the envelope name and postal address.",
     );
   }
+  if (a.country === "US" && !validUsZip(a.zip))
+    throw new WeddingCheckoutError("Enter a five-digit US ZIP or ZIP+4.");
   const dest = checkoutDestination(a.country);
   const address = {
     firstName,
@@ -482,7 +485,9 @@ export async function quoteWeddingSelection(
         : null;
     if (existing) {
       assertBatchPayer(existing, actor);
-      if (existing.quote.id !== reserveHash)
+      if (existing.quote.id !== reserveHash || existing.quote.lines.length !== selection.length ||
+          existing.quote.lines.some((line, i) => line.householdId !== selection[i].id ||
+            line.expectedRevision !== selection[i].revision))
         throw new WeddingCheckoutError(
           "Finish or cancel the existing checkout first.",
         );

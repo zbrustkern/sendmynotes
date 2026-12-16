@@ -24,7 +24,7 @@ import {
 import { priceWeddingSelection } from "../lib/wedding/finance";
 import { finalizeWeddingPromotion, prepareWeddingPromotion } from "../lib/wedding/promotion";
 import { WeddingError } from "../lib/wedding/server";
-import { WEDDING_PRICE_VERSION } from "../lib/wedding-pricing";
+import { WEDDING_PRICE_VERSION, LEGACY_WEDDING_PRICE_VERSION } from "../lib/wedding-pricing";
 import { withSafeTestHarness } from "../lib/testing/safe-harness";
 import { BespokeOfferEditor } from "../components/admin/BespokeOfferEditor";
 
@@ -72,7 +72,7 @@ function testSplitBatch100CardWedding() {
   assert.equal(batch1.selectedUnits, 1);
   assert.equal(batch1.remainingProjectUnits, 99);
 
-  // Batch 2: 60 cards at $7.00 -> locked at $6.50, saves $30.00, 39 remaining
+  // Batch 2: 60 cards at $430 -> locked at $6.50, saves $40.00, 39 remaining
   const batch2 = evaluatePromotion(
     policy,
     buildSyntheticPromotionBasket(policy, { countryCode: "US", count: 60, previouslyPurchased: 1 }),
@@ -80,23 +80,23 @@ function testSplitBatch100CardWedding() {
     { project: { ...EMPTY_PROMOTION_BALANCE, spentUses: 1, spentCents: 250, spentUnits: 1 } },
   );
   assert.equal(batch2.eligible, true);
-  assert.equal(batch2.grossCents, 60 * 700);
-  assert.equal(batch2.discountCents, 3000);
+  assert.equal(batch2.grossCents, 43000);
+  assert.equal(batch2.discountCents, 4000);
   assert.equal(batch2.netCents, 60 * 650);
   assert.equal(batch2.selectedUnits, 60);
   assert.equal(batch2.remainingProjectUnits, 39);
-  assert.ok(batch2.lines.every((line) => line.netCents === 650 && line.discountCents === 50));
+  assert.ok(batch2.lines.every((line) => line.netCents === 650 && [66,67].includes(line.discountCents)));
 
-  // Batch 3: 39 cards at $7.00 -> locked at $6.50, saves $19.50, 0 remaining
+  // Batch 3: 39 cards at $283 -> locked at $6.50, saves $29.50, 0 remaining
   const batch3 = evaluatePromotion(
     policy,
     buildSyntheticPromotionBasket(policy, { countryCode: "US", count: 39, previouslyPurchased: 61 }),
     NOW,
-    { project: { ...EMPTY_PROMOTION_BALANCE, spentUses: 2, spentCents: 3250, spentUnits: 61 } },
+    { project: { ...EMPTY_PROMOTION_BALANCE, spentUses: 2, spentCents: 4250, spentUnits: 61 } },
   );
   assert.equal(batch3.eligible, true);
-  assert.equal(batch3.grossCents, 39 * 700);
-  assert.equal(batch3.discountCents, 1950);
+  assert.equal(batch3.grossCents, 28300);
+  assert.equal(batch3.discountCents, 2950);
   assert.equal(batch3.netCents, 39 * 650);
   assert.equal(batch3.selectedUnits, 39);
   assert.equal(batch3.remainingProjectUnits, 0);
@@ -106,7 +106,7 @@ function testSplitBatch100CardWedding() {
     policy,
     buildSyntheticPromotionBasket(policy, { countryCode: "US", count: 1, previouslyPurchased: 100 }),
     NOW,
-    { project: { ...EMPTY_PROMOTION_BALANCE, spentUses: 3, spentCents: 5200, spentUnits: 100 } },
+    { project: { ...EMPTY_PROMOTION_BALANCE, spentUses: 3, spentCents: 7200, spentUnits: 100 } },
   );
   assert.equal(batch4.eligible, false);
   assert.equal(batch4.reason, "project_limit");
@@ -118,8 +118,8 @@ function testSplitBatch100CardWedding() {
 function testPartialCapBoundaryAndCodeMaxUnits() {
   const policy = makeRateLockPolicy({ maxUnitsPerProject: 100 });
 
-  // 5 remaining project units on a 12-card checkout ($7.50 ordinary rate):
-  // ONLY the first 5 cards (by ordinal) lock at $6.50, other 7 stay at $7.50.
+  // 5 remaining project units on a 12-card checkout ($94 ordinary total):
+  // ONLY the first 5 cards (by ordinal) lock at $6.50, other 7 keep their allocated base.
   const partialProject = evaluatePromotion(
     policy,
     buildSyntheticPromotionBasket(policy, { countryCode: "US", count: 12, previouslyPurchased: 95 }),
@@ -127,15 +127,15 @@ function testPartialCapBoundaryAndCodeMaxUnits() {
     { project: { ...EMPTY_PROMOTION_BALANCE, spentUses: 2, spentUnits: 95, spentCents: 5000 } },
   );
   assert.equal(partialProject.eligible, true);
-  assert.equal(partialProject.grossCents, 12 * 750);
-  assert.equal(partialProject.discountCents, 5 * 100);
-  assert.equal(partialProject.netCents, 5 * 650 + 7 * 750);
+  assert.equal(partialProject.grossCents, 9400);
+  assert.equal(partialProject.discountCents, 4 * 134 + 133);
+  assert.equal(partialProject.netCents, 5 * 650 + 7 * 783);
   assert.equal(partialProject.eligibleUnits, 12);
   assert.equal(partialProject.selectedUnits, 5);
   assert.equal(partialProject.remainingProjectUnits, 0);
   assert.deepEqual(
     partialProject.lines.map((line) => line.netCents),
-    [650, 650, 650, 650, 650, 750, 750, 750, 750, 750, 750, 750],
+    [650, 650, 650, 650, 650, 783, 783, 783, 783, 783, 783, 783],
   );
 
   // Also test code.maxUnits and campaign.maxUnits capping and exhaustion.
@@ -150,8 +150,8 @@ function testPartialCapBoundaryAndCodeMaxUnits() {
   );
   assert.equal(partialByCodeUnits.eligible, true);
   assert.equal(partialByCodeUnits.selectedUnits, 3);
-  assert.equal(partialByCodeUnits.discountCents, 3 * 100);
-  assert.equal(partialByCodeUnits.netCents, 3 * 650 + 9 * 750);
+  assert.equal(partialByCodeUnits.discountCents, 3 * 134);
+  assert.equal(partialByCodeUnits.netCents, 3 * 650 + 784 + 8 * 783);
 
   const exhaustedByCampaignUnits = evaluatePromotion(
     policy,
@@ -189,7 +189,7 @@ function testInternationalSurchargePreserved() {
   assert.equal(mailingPart.discountCents, 0);
   assert.equal(mailingPart.netCents, 500);
 
-  // Mixed US + CA 15-card batch ($7.50 base): each card saves $1.00 on base; CA cards still pay +$5.00 mailing.
+  // Mixed US + CA 15-card batch ($115 base): total base savings $17.50; CA cards still pay +$5.00 mailing.
   const mixed = evaluatePromotion(
     policy,
     buildSyntheticPromotionBasket(policy, {
@@ -200,7 +200,7 @@ function testInternationalSurchargePreserved() {
     NOW,
   );
   assert.equal(mixed.eligible, true);
-  assert.equal(mixed.discountCents, 1500);
+  assert.equal(mixed.discountCents, 1750);
   assert.equal(mixed.netCents, 15 * 650 + 3 * 500);
   assert.deepEqual(
     mixed.lines.slice(12).map((item) => item.netCents),
@@ -209,21 +209,21 @@ function testInternationalSurchargePreserved() {
 }
 
 function testAlreadyAtOrBelowRateReturnsNoSavings() {
-  const lock650 = makeRateLockPolicy({ benefit: { type: "locked_unit_rate", unitCents: 650 } });
+  const lock710 = makeRateLockPolicy({ benefit: { type: "locked_unit_rate", unitCents: 710 } });
 
-  // 100 cards at ordinary $6.50 with a $6.50 lock -> no_savings
+  // 100 cards averaging $7.10 with a $7.10 lock -> no_savings
   const hundred = evaluatePromotion(
-    lock650,
-    buildSyntheticPromotionBasket(lock650, { countryCode: "US", count: 100 }),
+    lock710,
+    buildSyntheticPromotionBasket(lock710, { countryCode: "US", count: 100 }),
     NOW,
   );
   assert.equal(hundred.eligible, false);
   assert.equal(hundred.reason, "no_savings");
   assert.equal(hundred.discountCents, 0);
-  assert.equal(hundred.netCents, 100 * 650);
+  assert.equal(hundred.netCents, 100 * 710);
   assert.equal(hundred.remainingProjectUnits, 100, "no_savings does not consume project units");
 
-  // 30 cards at ordinary $7.00 with a $7.50 lock -> no_savings (never increases price!)
+  // 30 cards at $220 with a $7.50 lock -> no_savings (never increases price!)
   const lock750 = makeRateLockPolicy({ benefit: { type: "locked_unit_rate", unitCents: 750 } });
   const thirty = evaluatePromotion(
     lock750,
@@ -233,7 +233,7 @@ function testAlreadyAtOrBelowRateReturnsNoSavings() {
   assert.equal(thirty.eligible, false);
   assert.equal(thirty.reason, "no_savings");
   assert.equal(thirty.discountCents, 0);
-  assert.equal(thirty.netCents, 30 * 700);
+  assert.equal(thirty.netCents, 22000);
 }
 
 function testPolicyValidationAndDomainBounds() {
@@ -256,8 +256,8 @@ function testPolicyValidationAndDomainBounds() {
   assert.deepEqual(parsed.benefit, { type: "locked_unit_rate", unitCents: 650 });
   assert.equal(policyNeedsBudget(parsed, "public"), true, "locked_unit_rate always requires finite budget");
   verifyPromotionPayableDomain(parsed);
-  // Maximum single-order subsidy for $6.50 lock: 99 cards at $7.00 saving $0.50 each = $49.50 (4950 cents)
-  assert.equal(maximumPromotionOrderSubsidy(parsed), 4950);
+  // Maximum single-order subsidy for $6.50 lock: 100 cards averaging $7.10 save $60.00
+  assert.equal(maximumPromotionOrderSubsidy(parsed), 6000);
 
   // Open-ended rate-lock (no maxUnitsPerProject, no maxUnitsPerOrder + maxUses) rejected
   assert.throws(
@@ -410,14 +410,14 @@ async function testTransactionalHoldReleaseConsumeAndNoStacking() {
     });
     assert.equal(preview.status, 200, JSON.stringify(preview.data));
     assert.equal(preview.data.publicationAvailable, true, JSON.stringify(preview.data));
-    assert.equal(preview.data.maximumOrderSubsidyCents, 4950);
+    assert.equal(preview.data.maximumOrderSubsidyCents, 6000);
     // countryCodes sorts alphabetically to ["CA", "US"], so qualifying previews 1 CA card ($6.50 base + $5.00 mailing = $11.50).
     assert.equal(preview.data.previews.qualifying.discountCents, 250);
     assert.equal(preview.data.previews.qualifying.netCents, 1150);
     assert.equal(preview.data.previews.qualifying.remainingProjectUnits, 99);
-    assert.equal(preview.data.previews.largest.reason, "no_savings");
+    assert.equal(preview.data.previews.largest.reason, "applied");
     assert.equal(preview.data.previews.custom.selectedUnits, 5);
-    assert.equal(preview.data.previews.custom.netCents, 5 * 650 + 7 * 750);
+    assert.equal(preview.data.previews.custom.netCents, 5 * 650 + 7 * 783);
 
     const published = await adminPost({
       action: "draft-publish",
@@ -449,6 +449,20 @@ async function testTransactionalHoldReleaseConsumeAndNoStacking() {
         contentHash: `hash-${offset + idx + 1}`,
         revision: 1,
       }));
+
+    // Existing offers keep their authorized project, cap, benefit and balance IDs.
+    const { PROMOTION_POLICIES, readPromotionForCode } = await import("../lib/promotions-v2-store");
+    const active = await readPromotionForCode(code);
+    assert.ok(active);
+    const policyRef = firestoreDb.collection(PROMOTION_POLICIES).doc(active.policy.id);
+    await policyRef.update({scheduleVersion: LEGACY_WEDDING_PRICE_VERSION});
+    const legacyOffer = await firestoreDb.runTransaction(tx =>
+      prepareWeddingPromotion(tx, actor, priceWeddingSelection(PROJECT_ID,0,makeRows(12)),code));
+    assert.equal(legacyOffer.quote.totalCents,7800);
+    assert.equal(legacyOffer.quote.promotion?.policyVersionId,active.policy.id);
+    await assert.rejects(firestoreDb.runTransaction(tx =>
+      prepareWeddingPromotion(tx, actor, priceWeddingSelection(PROJECT_ID,0,makeRows(101)),code)),/unavailable/);
+    await policyRef.update({scheduleVersion: WEDDING_PRICE_VERSION});
 
     // 2. Stacking guard: quote with savedPlan (pricePlan) fails closed with offer_unavailable
     const plannedQuote = priceWeddingSelection(
@@ -531,18 +545,18 @@ async function testTransactionalHoldReleaseConsumeAndNoStacking() {
 
     const q2 = await consumeBatch(`wb_split_2_${RUN_SUFFIX}`, 60, 1);
     assert.equal(q2.totalCents, 60 * 650);
-    assert.equal(q2.promotion?.savingsCents, 3000);
+    assert.equal(q2.promotion?.savingsCents, 4000);
     assert.equal(q2.promotion?.remainingProjectUnits, 39);
 
     const q3 = await consumeBatch(`wb_split_3_${RUN_SUFFIX}`, 39, 61);
     assert.equal(q3.totalCents, 39 * 650);
-    assert.equal(q3.promotion?.savingsCents, 1950);
+    assert.equal(q3.promotion?.savingsCents, 2950);
     assert.equal(q3.promotion?.remainingProjectUnits, 0);
 
     const balanceAfter100 = (await projectBalanceRef.get()).data();
     assert.equal(balanceAfter100?.spentUnits, 100);
     assert.equal(balanceAfter100?.heldUnits, 0);
-    assert.equal(balanceAfter100?.spentCents, 5200);
+    assert.equal(balanceAfter100?.spentCents, 7200);
 
     // 101st card fails closed with offer_unavailable
     const base101 = priceWeddingSelection(PROJECT_ID, 100, makeRows(1, 100));

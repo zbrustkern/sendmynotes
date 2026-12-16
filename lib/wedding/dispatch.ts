@@ -1,3 +1,5 @@
+import { weddingPricingDetails } from "./receipt";
+import { WEDDING_CHECKOUT_LIMIT } from "../wedding-pricing";
 import { pricingHoldActive, type PricingHold } from "../large-order";
 import { serviceDuePricingHolds } from "../large-order-worker";
 import { firestoreDb, isFirestoreMock } from "../firebase-admin";
@@ -193,7 +195,7 @@ export async function resumeWeddingDispatch(
   for (const doc of pausedBatches.docs) {
     const batch = doc.data();
     if (batch.preparationState === "uncertain") continue;
-    const deliveriesSnap = await doc.ref.collection("deliveries").limit(101).get();
+    const deliveriesSnap = await doc.ref.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get();
     const hasWork = deliveriesSnap.docs.some((d) => {
       const state = normalizeDeliveryState(d.data());
       return state === "pending" || state === "retry";
@@ -477,7 +479,7 @@ export async function enqueueWeddingBatchDispatch(
   return db.runTransaction(async (tx) => {
     const [bSnap, delSnap] = await Promise.all([
       tx.get(ref),
-      tx.get(ref.collection("deliveries").limit(101)),
+      tx.get(ref.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1)),
     ]);
     const b = bSnap.data() as Record<string, unknown> | undefined;
     if (!b) return { enqueued: false, status: "not_found" };
@@ -685,7 +687,7 @@ async function expireStaleDeliveries(
   now: () => number,
 ) {
   const ref = batchRef(db, batchId);
-  const delSnap = await ref.collection("deliveries").limit(101).get();
+  const delSnap = await ref.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get();
   const at = now();
   for (const doc of delSnap.docs) {
     const d = doc.data() as Record<string, unknown>;
@@ -872,7 +874,7 @@ export async function runWeddingDispatchPass(
       });
       touchedBatches.add(batchId);
 
-      const delSnap = await batchRef(db, batchId).collection("deliveries").limit(101).get();
+      const delSnap = await batchRef(db, batchId).collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get();
       const dueDeliveries = delSnap.docs
         .map((d): Record<string, unknown> => ({ ...(d.data() as Record<string, unknown>), householdId: d.id }))
         .filter((d) => {
@@ -1187,7 +1189,7 @@ export async function runWeddingDispatchPass(
       const bRef = batchRef(db, batchId);
       const [bSnap, delSnap] = await Promise.all([
         bRef.get(),
-        bRef.collection("deliveries").limit(101).get(),
+        bRef.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get(),
       ]);
       const b = bSnap.data() as Record<string, unknown> | undefined;
       if (!b || b.dispatchStatus === "paused") continue;
@@ -1231,7 +1233,7 @@ async function reviewedRefunds(
     throw new Error("A refund is pending or the entire payment has been refunded.");
   }
   const [cards, jobs, facts] = await Promise.all([
-    tx.get(ref.collection("cards").limit(101)),
+    tx.get(ref.collection("cards").limit(WEDDING_CHECKOUT_LIMIT + 1)),
     tx.get(db.collection("weddingRefunds").where("batchId", "==", ref.id)),
     tx.get(db.collection(FINANCIAL_FACTS_COLLECTION).where("paymentIntentId", "==", batch.paymentIntentId)),
   ]);
@@ -1292,7 +1294,7 @@ export async function releaseWeddingBatch(
   return db.runTransaction(async (tx) => {
     const [bSnap, delSnap] = await Promise.all([
       tx.get(ref),
-      tx.get(ref.collection("deliveries").limit(101)),
+      tx.get(ref.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1)),
     ]);
     const b = bSnap.data() as Record<string, unknown> | undefined;
     if (!b) throw new Error("Batch not found.");
@@ -1357,8 +1359,8 @@ export async function retryRejectedWeddingCards(
   return db.runTransaction(async (tx) => {
     const [bSnap, delSnap, cardsSnap] = await Promise.all([
       tx.get(ref),
-      tx.get(ref.collection("deliveries").limit(101)),
-      tx.get(ref.collection("cards").limit(101)),
+      tx.get(ref.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1)),
+      tx.get(ref.collection("cards").limit(WEDDING_CHECKOUT_LIMIT + 1)),
     ]);
     const b = bSnap.data() as Record<string, unknown> | undefined;
     if (!b || b.status !== "held") {
@@ -1456,7 +1458,7 @@ export async function syncWeddingDeliveryStatuses(
   }> = [];
 
   for (const b of batchDocs) {
-    const delSnap = await batchRef(db, b.id).collection("deliveries").limit(101).get();
+    const delSnap = await batchRef(db, b.id).collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get();
     for (const doc of delSnap.docs) {
       const d = doc.data() as Record<string, unknown>;
       if (normalizeDeliveryState(d) === "accepted" && typeof d.supplierOrderId === "string" && d.supplierOrderId) {
@@ -1551,7 +1553,7 @@ export async function syncWeddingDeliveryStatuses(
     const bRef = batchRef(db, batchId);
     const [bSnap, delSnap] = await Promise.all([
       bRef.get(),
-      bRef.collection("deliveries").limit(101).get(),
+      bRef.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get(),
     ]);
     const b = bSnap.data() as Record<string, unknown> | undefined;
     if (!b || b.dispatchStatus === "paused") continue;
@@ -1580,7 +1582,7 @@ export async function listWeddingBatchesForAdmin(
   const batches = await Promise.all(
     snap.docs.map(async (doc) => {
       const b = doc.data() as Record<string, unknown>;
-      const delSnap = await doc.ref.collection("deliveries").limit(101).get();
+      const delSnap = await doc.ref.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get();
       const counts = summarizeDeliveries(delSnap.docs.map((d) => d.data()));
       const quote = (b.quote || {}) as Partial<WeddingQuote>;
       return {
@@ -1595,6 +1597,7 @@ export async function listWeddingBatchesForAdmin(
         preparedCardId: typeof b.preparedCardId === "string" ? b.preparedCardId : null,
         preparationState: typeof b.preparationState === "string" ? b.preparationState : null,
         count: Number(quote.count || 0),
+        pricingDetails: weddingPricingDetails(quote, Number(b.capturedCents || 0)),
         capturedCents: Number(b.capturedCents || 0),
         refundedCents: Number(b.refundedCents || 0),
         createdAt: Number(b.createdAt || 0),
@@ -1620,8 +1623,8 @@ export async function getWeddingBatchDetailForAdmin(
   const ref = batchRef(db, batchId);
   const [bSnap, delSnap, cardsSnap, control] = await Promise.all([
     ref.get(),
-    ref.collection("deliveries").limit(101).get(),
-    ref.collection("cards").limit(101).get(),
+    ref.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get(),
+    ref.collection("cards").limit(WEDDING_CHECKOUT_LIMIT + 1).get(),
     getWeddingDispatchControl({ db }),
   ]);
 

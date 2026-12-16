@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
   }
   try {
     const planProject = req.nextUrl.searchParams.get("pricePlanProject");
-    if (planProject) return NextResponse.json(await inspectProjectPricePlan(safeId(planProject)), {headers});
+    if (planProject) return NextResponse.json(await inspectProjectPricePlan(safeId(planProject), Number(req.nextUrl.searchParams.get("unitCents"))), {headers});
     const batchIdParam = req.nextUrl.searchParams.get("batchId");
     if (batchIdParam) {
       const detail = await getWeddingBatchDetailForAdmin(safeId(batchIdParam));
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, ...result }, { headers });
       }
       case "approve_price_plan": {
-        const plan = await approveProjectPricePlan(safeId(body.projectId), String(body.digestId || ""), Number(body.expiresAt), actor);
+        const plan = await approveProjectPricePlan(safeId(body.projectId), String(body.digestId || ""), Number(body.expiresAt), actor, Number(body.unitCents));
         return NextResponse.json({ok: true, plan}, {headers});
       }
       case "release": {

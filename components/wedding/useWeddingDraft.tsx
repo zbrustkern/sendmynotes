@@ -135,9 +135,11 @@ type SaveState = {
 };
 export function SaveStatus({
   draft,
+  savedLabel = "Saved",
   other,
 }: {
   draft: SaveState;
+  savedLabel?: string;
   other?: React.ReactNode;
 }) {
   if (draft.status === "conflict")
@@ -171,7 +173,7 @@ export function SaveStatus({
   return (
     <p role="status" className="wed-meta">
       {draft.status === "saved"
-        ? "Saved"
+        ? savedLabel
         : draft.status === "dirty"
           ? "Unsaved changes"
           : "Saving…"}

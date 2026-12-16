@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createInitialDraft } from "../lib/draft/reducer";
 import { MemoryDraftStorage, loadDraft, saveDraft } from "../lib/draft/store";
-import { loadEntryDraft, persistEntryDraft, clearEntryDraft, draftEntryContext } from "../lib/draft/entry-context";
+import { loadEntryDraft, persistEntryDraft, clearEntryDraft, draftEntryContext, previousCard } from "../lib/draft/entry-context";
 import { getAllScenarios, parseScenarioNote } from "../lib/seo-scenarios";
 import { DraftState, DraftStorage, DRAFT_STORAGE_KEY, DRAFT_EXPIRY_MS } from "../lib/draft/types";
 
@@ -66,5 +66,16 @@ check("completed destination does not reappear as device draft", () => {
   persistEntryDraft({...starter("after-job-interview"),completed:true},tab,device,interview);
   assert.equal(loadEntryDraft(new MemoryDraftStorage(),device,interview).draft,null);
   assert.equal(loadEntryDraft(new MemoryDraftStorage(),device,client).draft?.note.text,edited.note.text);
+});
+check("starting again preserves a tab-only, entry-specific draft and returns payment to review", () => {
+  const session = new MemoryDraftStorage();
+  const slot = previousCard(session, client);
+  assert.ok(slot.save({...edited,currentStep:"pay"}));
+  clearEntryDraft(session, client);
+  assert.equal(slot.read()?.note.text, edited.note.text);
+  assert.equal(slot.read()?.currentStep, "address");
+  assert.equal(previousCard(session, interview).read(), null);
+  assert.equal(previousCard(device, client).read(), null);
+  assert.equal(slot.save({...edited,completed:true}),false);
 });
 console.log(`${checks} entry-context checks passed`);

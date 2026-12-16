@@ -7,7 +7,8 @@ import { getStoredFollowupLink } from "@/lib/post-purchase/link-client";
 import React, { useState, useEffect, useMemo, useCallback, useRef, useLayoutEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { CARD_PRESETS, OCCASIONS, CardPreset, matchOccasionToPreset, getTopPresetForOccasion, canonicalOccasion } from "@/lib/card-presets";
-import { useDraft, AddressDraft } from "@/lib/draft";
+import { previousCard } from "@/lib/draft/entry-context";
+import { saveDraft, useDraft, AddressDraft } from "@/lib/draft";
 import {
   FlowHeader,
   ProgressIndicator,
@@ -18,7 +19,7 @@ import {
 import { Step2NoteComposition, HANDWRITING_STYLES } from "@/components/v3/Step2NoteComposition";
 import { Step3EnvelopeAddressing, AddressData, MailingOption, isInternationalCountry } from "@/components/v3/Step3EnvelopeAddressing";
 import { PersonalCheckoutTestNotice, Step4ReviewAndPayment, AppliedDiscountInfo } from "@/components/v3/Step4ReviewAndPayment";
-import { composeRecipientMessage, formatTwoLineSignOff, normalizeGreetingText } from "@/lib/multi-send/contracts";
+import { personalNoteError, validUSZip, normalizedMailingAddressKey, composeRecipientMessage, formatTwoLineSignOff, normalizeGreetingText } from "@/lib/multi-send/contracts";
 import { findInheritedGreetingNameMismatches } from "@/lib/multi-send/greeting-guard";
 import { TransferToWedding, markWeddingTransferAttempt } from "@/components/wedding/TransferToWedding";
 import { MultiSendAddressEditor } from "@/components/v3/MultiSendAddressEditor";
@@ -124,7 +125,8 @@ export function EntryPrototypeClient({
   // Parse pre-seeded etiquette scenario note if provided
   const parsedScenario = useMemo(() => {
     if (initialHandwrittenNote) {
-      return parseScenarioNote(initialHandwrittenNote);
+      // Starter closings have no signature. Leave the optional sign-off to the sender.
+      return { ...parseScenarioNote(initialHandwrittenNote), signOff: "" };
     }
     return null;
   }, [initialHandwrittenNote]);
@@ -169,7 +171,7 @@ export function EntryPrototypeClient({
     ? (scenarioSlug || initialPreset?.id || CARD_PRESETS[0].id)
     : undefined;
   const resolvedInitialPresetTitle = isAutoSelectMode
-    ? (scenarioTitle || initialPreset?.title || (occasionParam ? `${occasionParam} Card` : CARD_PRESETS[0].title))
+    ? (CARD_PRESETS.find(p => p.imageUrl === initialCoverUrl)?.title || initialPreset?.title || (occasionParam ? `${occasionParam} Card` : CARD_PRESETS[0].title))
     : undefined;
   const resolvedInitialPresetUrl = isAutoSelectMode
     ? (initialCoverUrl || initialPreset?.imageUrl || CARD_PRESETS[0].imageUrl)
@@ -406,11 +408,12 @@ export function EntryPrototypeClient({
   const restoredToastShown = useRef(false);
   const [hasCustomUserEdits, setHasCustomUserEdits] = useState(false);
 
+  const entryKey = resolvedInitialPresetId ? "preset:" + resolvedInitialPresetId : "general";
+  const [canReopen, setCanReopen] = useState(false);
   useEffect(() => {
-    if (!restoredToast) return;
-    const timer = window.setTimeout(() => setRestoredToast(false), 4000);
-    return () => window.clearTimeout(timer);
-  }, [restoredToast]);
+    try { setCanReopen(Boolean(previousCard(sessionStorage, entryKey).read())); }
+    catch { setCanReopen(false); }
+  }, [entryKey]);
 
   // Mark draft as containing real user edits (persisted to localStorage)
   const markUserCustomEdit = useCallback(() => {
@@ -493,9 +496,9 @@ export function EntryPrototypeClient({
     const first = value.recipients[0];
     if (first) { setRecipient(toAddressData(first.address)); dispatch({ type: "UPDATE_RECIPIENT", payload: first.address }); }
     dispatch({ type: "SET_MULTI_SEND", payload: value });
-    if (addressValidationError?.startsWith("Check the inside greeting for")) {
-      setAddressValidationError(null);
-    }
+    setAddressValidationError(null);
+    setCheckoutInitError(null);
+    addressRevision.current += 1;
   };
   const undoMultiSend = () => {
     const batch = draft.multiSend;
@@ -522,7 +525,11 @@ export function EntryPrototypeClient({
   const removeMultiRecipient = (id: string) => {
     const batch = draft.multiSend;
     if (!batch) return;
-    const remaining = batch.recipients.filter((r) => r.id !== id);
+    setAddressValidationError(null);
+    setCheckoutInitError(null);
+    const remaining = batch.recipients.filter((r) => r.id !== id).map(r => ({
+      ...r, householdAcknowledgedWith: r.householdAcknowledgedWith?.filter(ack => ack.id !== id),
+    }));
     if (remaining.length < 2) {
       const survivor = remaining[0];
       dispatch({ type: "SET_MULTI_SEND", payload: null });
@@ -1145,7 +1152,7 @@ export function EntryPrototypeClient({
 
       return {
         imageUrl: draft.selectedDesign.source === "upload" ? (privatePreviewReady ? uploadPreviewUrl : "") : draft.selectedDesign.imageUrl,
-        title: isHiddenUpload ? "Private card front" : draft.selectedDesign.title,
+        title: isHiddenUpload ? "Private card front" : CARD_PRESETS.find(p => p.imageUrl === draft.selectedDesign?.imageUrl)?.title || draft.selectedDesign.title,
         presetId: draft.selectedDesign.presetId,
         occasion,
       };
@@ -1501,6 +1508,7 @@ export function EntryPrototypeClient({
     if (field === "fullName") {
       setAccountLinks({});
     }
+    setCheckoutInitError(null); setAddressValidationError(null); setFieldIssue(null);
     const updated = { ...recipient, [field]: value };
     setRecipient(updated);
 
@@ -1511,7 +1519,7 @@ export function EntryPrototypeClient({
       city: updated.city,
       state: updated.state,
       zip: updated.zip,
-      country: updated.country || "USA",
+      country: updated.country || "US",
     };
     dispatch({ type: "UPDATE_RECIPIENT", payload: mapped });
     if (draft.multiSend) updateMultiSend({ ...draft.multiSend, recipients: draft.multiSend.recipients.map((item, index) => index === 0 ? { ...item, address: mapped } : item) });
@@ -1555,6 +1563,8 @@ export function EntryPrototypeClient({
   // Handle sender address updates
   const handleUpdateSender = (field: keyof AddressData, value: string) => {
     markUserCustomEdit();
+    setCheckoutInitError(null); setAddressValidationError(null); setFieldIssue(null);
+    addressRevision.current += 1;
     const updated = { ...sender, [field]: value };
     setSender(updated);
 
@@ -1673,27 +1683,47 @@ export function EntryPrototypeClient({
     }
   }, [step, dispatch, scrollToStep]);
 
+  const [fieldIssue, setFieldIssue] = useState<{id:string; message:string} | null>(null);
+  const invalidField = (id:string, message:string) => {
+    setFieldIssue({id,message});
+    setAddressValidationError(null);
+    requestAnimationFrame(() => {
+      const input = document.getElementById(id);
+      input?.focus({preventScroll:true});
+      input?.scrollIntoView({block:"center"});
+    });
+  };
+
   // Validate address and transition to checkout (never disable button silently without explanation)
   const handleAddressSubmit = () => {
     if (multiSendUnsavedRef.current) { setAddressValidationError("Save or cancel the open recipient editor before continuing."); multiSendEditorFocusRef.current?.(); return; }
     if (draft.multiSend) {
       if (draft.multiSend.recipients.length < 2) { setAddressValidationError("Add and save at least one more recipient before checkout."); return; }
-      const incomplete = draft.multiSend.recipients.find((r) => !r.address.name.trim() || !r.address.addressLine1.trim() || !r.address.city.trim() || !r.address.state.trim() || !r.address.zip.trim());
-      if (incomplete) { setAddressValidationError("Complete every recipient's name and mailing address before checkout."); return; }
-      const seen = new Map<string, { id: string; name: string; addressKey: string }>();
-      let acknowledgementSaved = false;
-      for (const r of draft.multiSend.recipients) {
-        const key = [r.address.addressLine1, r.address.addressLine2, r.address.city, r.address.state, r.address.zip, r.address.country || "US"].map(s => (s || "").trim().toLowerCase().replace(/\s+/g," ")).join("|");
-        const prior = seen.get(key);
-        if (prior && prior.name.toLowerCase() === r.address.name.trim().toLowerCase()) { setAddressValidationError("This mailing address is already on the recipient list."); return; }
-        if (prior && !r.householdAcknowledgedWith?.some((ack) => ack.id === prior.id && ack.addressKey === key)) {
-          if (!window.confirm(`This is the same address as ${prior.name}. Send a separate card to ${r.address.name}?`)) return;
-          updateMultiSend({ ...draft.multiSend, recipients: draft.multiSend.recipients.map((person) => person.id === r.id ? { ...person, householdAcknowledgedWith: [...(person.householdAcknowledgedWith || []), { id: prior.id, addressKey: key }] } : person.id === prior.id ? { ...person, householdAcknowledgedWith: [...(person.householdAcknowledgedWith || []), { id: r.id, addressKey: key }] } : person) });
-          acknowledgementSaved = true;
+      const seen = new Map<string, typeof draft.multiSend.recipients>();
+      for (const row of draft.multiSend.recipients) {
+        const a = row.address;
+        const review = (message:string) => {
+          setAddressValidationError(message);
+          setEditBatchAddressId(row.id);
+        };
+        if (!a.name.trim() || !a.addressLine1.trim() || !a.city.trim() || !a.state.trim() || !validUSZip(a.zip)) {
+          review("Complete the mailing address for " + (a.name || "this recipient") + ".");
+          return;
         }
-        seen.set(key, { id: r.id, name: r.address.name.trim(), addressKey: key });
+        const key = normalizedMailingAddressKey({firstName:a.name, lastName:"", street1:a.addressLine1, street2:a.addressLine2, city:a.city, state:a.state, zip:a.zip, country:a.country || "US"});
+        const peers = seen.get(key) || [];
+        for (const prior of peers) {
+          if (normalizeGreetingText(prior.address.name).toLowerCase() === normalizeGreetingText(a.name).toLowerCase()) {
+            review(a.name + " is listed twice at this address. Edit or remove the duplicate.");
+            return;
+          }
+          if (!row.householdAcknowledgedWith?.some(ack => ack.id === prior.id && ack.addressKey === key)) {
+            review(a.name + " and " + prior.address.name + " share an address. Save this address to confirm separate cards.");
+            return;
+          }
+        }
+        seen.set(key,[...peers,row]);
       }
-      if (acknowledgementSaved) { setAddressValidationError("Household confirmation saved. Select Review & pay again to continue."); return; }
       const greetingMismatches = findInheritedGreetingNameMismatches(
         salutation || draft.note.salutation || "",
         draft.multiSend.recipients.map((item) => ({
@@ -1726,7 +1756,7 @@ export function EntryPrototypeClient({
     }
     if (!draft.multiSend && !recipient.fullName.trim()) {
       const err = "Please provide the recipient's full name.";
-      setAddressValidationError(err);
+      invalidField("shipping-name",err);
       trackJourneyEvent("address_validation_failed", {
         errorCategory: "missing_recipient_name",
         fieldName: "recipient.fullName",
@@ -1736,7 +1766,7 @@ export function EntryPrototypeClient({
     if (!draft.multiSend && !isAddressDeferred) {
       if (!recipient.street1.trim()) {
         const err = "Please provide the recipient's street address.";
-        setAddressValidationError(err);
+        invalidField("shipping-street1",err);
         trackJourneyEvent("address_validation_failed", {
           errorCategory: "missing_recipient_street",
           fieldName: "recipient.street1",
@@ -1746,9 +1776,12 @@ export function EntryPrototypeClient({
       const mailingRule = mailingOptions?.destinations.find((destination) => destination.countryCode === recipient.country);
       const needsRegion = isInternational ? Boolean(mailingRule?.regionRequired) : true;
       const needsPostal = isInternational ? Boolean(mailingRule?.postalCodeRequired) : true;
-      if (!recipient.city.trim() || (needsRegion && !recipient.state.trim()) || (needsPostal && !recipient.zip.trim())) {
+      if (!recipient.city.trim() || (needsRegion && !recipient.state.trim()) || (needsPostal && !recipient.zip.trim()) || (!isInternational && !validUSZip(recipient.zip))) {
         const err = isInternational ? "Please complete the required locality, region, and postal details for this destination." : "Please complete the recipient's City, State, and ZIP code.";
-        setAddressValidationError(err);
+        if (isInternational) setAddressValidationError(err);
+        else if (!recipient.city.trim()) invalidField("shipping-city","Enter a city.");
+        else if (!recipient.state.trim()) invalidField("shipping-state","Choose a state.");
+        else invalidField("shipping-zip","Enter a five-digit ZIP or ZIP+4.");
         trackJourneyEvent("address_validation_failed", {
           errorCategory: "missing_recipient_city_state_zip",
         });
@@ -1757,16 +1790,18 @@ export function EntryPrototypeClient({
     }
     if (!sender.fullName.trim()) {
       const err = "Please provide your name for your return address.";
-      setAddressValidationError(err);
+      invalidField("billing-name",err);
       trackJourneyEvent("address_validation_failed", {
         errorCategory: "missing_sender_name",
         fieldName: "sender.fullName",
       });
       return;
     }
-    if (!isAddressDeferred && (!sender.city.trim() || !sender.state.trim())) {
-      const err = "Please provide your city and state for your return address.";
-      setAddressValidationError(err);
+    if (!isAddressDeferred && (!sender.street1.trim() || !sender.city.trim() || !sender.state.trim() || !validUSZip(sender.zip))) {
+      if (!sender.street1.trim()) invalidField("billing-street1","Enter your street address.");
+      else if (!sender.city.trim()) invalidField("billing-city","Enter your city.");
+      else if (!sender.state.trim()) invalidField("billing-state","Choose your state.");
+      else invalidField("billing-zip","Enter a five-digit ZIP or ZIP+4.");
       trackJourneyEvent("address_validation_failed", {
         errorCategory: "missing_sender_city_state",
       });
@@ -1795,6 +1830,7 @@ export function EntryPrototypeClient({
     allowDuringDiscountValidation = false,
     atRegularPrice = false
   ) => {
+    if (personalNoteError(draft.note.text, salutation, signOff)) return false;
     if (!linkedOfferReady || !discoveryReady || (!atRegularPrice && !overrideOffer && pricePending)) return false;
     if (draft.coverChoiceRequired || (draft.accountImage && !accountTools.ready) || (draft.uploadSelection && (uploadHandoffLoading || !privatePreviewReady || verifiedUploadDesignId !== draft.uploadSelection.designId || verifiedUploadOwnerUid !== user?.uid))) {
       setCheckoutInitError(draft.coverChoiceRequired
@@ -1858,11 +1894,11 @@ export function EntryPrototypeClient({
       );
 
       const recParts = recipient.fullName.trim().split(/\s+/);
-      const recipientFirstName = recParts[0] || "Friend";
+      const recipientFirstName = recParts[0] || "";
       const recipientLastName = recParts.slice(1).join(" ") || "";
 
       const senderParts = sender.fullName.trim().split(/\s+/);
-      const senderFirstName = senderParts[0] || "Friend";
+      const senderFirstName = senderParts[0] || "";
       const senderLastName = senderParts.slice(1).join(" ") || "";
 
       const accountToken = await checkoutActorToken(user);
@@ -1882,6 +1918,7 @@ export function EntryPrototypeClient({
           ...(draft.accountImage ? {accountImage:draft.accountImage} : {}),
           printedMessage: "",
           handwrittenNote: fullHandwrittenMessage,
+          ...(!draft.multiSend ? { noteFields: { text:draft.note.text, salutation, signOff } } : {}),
           ...(draft.multiSend ? { multiSend: {
             version: 1,
             checkoutId: draft.multiSend.checkoutId,
@@ -1924,7 +1961,7 @@ export function EntryPrototypeClient({
             city: sender.city,
             state: sender.state,
             zip: sender.zip,
-            country: sender.country || "USA",
+            country: sender.country || "US",
           },
           customerEmail,
           contactPolicyVersion: 1,
@@ -1971,7 +2008,7 @@ export function EntryPrototypeClient({
           return false;
         }
         const erroredRecipient = typeof data.recipientId === "string" ? draft.multiSend?.recipients.find(r => r.id === data.recipientId) : undefined;
-        if (erroredRecipient && data.code === "RECIPIENT_MESSAGE_TOO_LONG") {
+        if (erroredRecipient && ["RECIPIENT_MESSAGE_TOO_LONG","RECIPIENT_NOTE_INVALID"].includes(data.code)) {
           setReviewEditGreetingId(erroredRecipient.id);
           setAddressValidationError(data.error || `Review ${erroredRecipient.address.name || "this recipient"}'s greeting.`);
           setStep("address"); dispatch({ type: "SET_STEP", payload: "address" });
@@ -1983,6 +2020,10 @@ export function EntryPrototypeClient({
             : data.error || "Review this recipient's address.";
           setAddressValidationError(visibleError);
           setStep("address"); dispatch({ type: "SET_STEP", payload: "address" });
+        }
+        if (erroredRecipient) {
+          setCheckoutInitError(null);
+          return false;
         }
         throw new Error(data.error || "Failed to initialize payment gateway.");
       }
@@ -2330,6 +2371,40 @@ export function EntryPrototypeClient({
     }
   };
 
+  function switchPersonalCard(reopen: boolean) {
+    if (paymentInFlight || isInitializingCheckout || isOrderConfirmed || draft.completed) return;
+    if (multiSendUnsavedRef.current) {
+      setAddressValidationError("Save or cancel the open recipient editor before switching cards.");
+      multiSendEditorFocusRef.current?.();
+      return;
+    }
+    if (!window.confirm(reopen ? "Reopen the previous card? Your current card will take its place in this tab."
+      : "Start a new card? Your previous card will be available in this tab for up to 24 hours.")) return;
+    try {
+      const slot = previousCard(sessionStorage, entryKey);
+      const previous = reopen ? slot.read() : null;
+      if (reopen && !previous) {
+        setCanReopen(false);
+        window.alert("That draft has expired. Your current card is still open.");
+        return;
+      }
+      if (!slot.save(draft)) throw Error("storage");
+      if (!previous) {
+        setCanReopen(true);
+        resetEntireFlow();
+        return;
+      }
+      if (!saveDraft(previous, sessionStorage)) {
+        slot.save(previous);
+        throw Error("storage");
+      }
+      const next = previous.currentStep === "address" || previous.currentStep === "note" ? previous.currentStep : "card";
+      window.location.replace(window.location.pathname + "?step=" + next);
+    } catch {
+      window.alert("This tab couldn’t save a copy. Keep editing your current card here.");
+    }
+  }
+
   // Auto-resume checkout intent on pay-step refresh if not already initialized
   useEffect(() => {
     if (
@@ -2355,21 +2430,18 @@ export function EntryPrototypeClient({
     }
   }, [isLoaded, linkedOfferReady, discoveryReady, priceMessage, authLoading, step, orderId, isFreeOrder, clientSecret, isInitializingCheckout, checkoutInitError, isOrderConfirmed, appliedDiscount, draft.discountCode, draft.offerReference, draft.appliedOffer, draft.uploadSelection, draft.coverChoiceRequired, draft.accountImage, accountTools.ready, privatePreviewReady, uploadHandoffLoading, verifiedUploadDesignId, verifiedUploadOwnerUid, user?.uid]);
 
-  // Check if address is valid for advancing
-  const isAddressValid = isAddressDeferred
-    ? Boolean(recipient.fullName.trim() && sender.fullName.trim())
-    : Boolean(
-        recipient.fullName.trim() &&
-          recipient.street1.trim() &&
-          recipient.city.trim() &&
-          recipient.state.trim() &&
-          recipient.zip.trim().length >= 5 &&
-          sender.fullName.trim() &&
-          sender.street1.trim() &&
-          sender.city.trim() &&
-          sender.state.trim() &&
-          sender.zip.trim().length >= 5
-      );
+  const noteProblem = personalNoteError(draft.note.text, salutation, signOff);
+  const [restoredNoteError, setRestoredNoteError] = useState("");
+  useEffect(() => {
+    if (!isLoaded || !historyReady || isOrderConfirmed || draft.completed || paymentInFlight) return;
+    if (!noteProblem) { setRestoredNoteError(""); return; }
+    if (step !== "address" && step !== "pay") return;
+    setRestoredNoteError(noteProblem);
+    setStep("note");
+    dispatch({type:"SET_STEP",payload:"note"});
+    window.history.replaceState({...window.history.state,smnStep:"note"},"",getStepUrl("note"));
+    scrollToStep("smooth");
+  }, [step, isLoaded, historyReady, isOrderConfirmed, draft.completed, paymentInFlight, noteProblem, dispatch]);
 
   if (!isLoaded) {
     return (
@@ -2439,11 +2511,17 @@ export function EntryPrototypeClient({
       {secondCard === "offer" && !pendingOffer && !isOrderConfirmed && !pricePending && checkoutPrice?.discountCents === 200 && step !== "pay" &&
         <p role="status" className="mx-auto w-full max-w-6xl px-4 pt-3 text-sm text-emerald-950">Your $2 thank-you is applied to this U.S. order.</p>}
       {/* RESTORED DRAFT HYDRATION TOAST */}
-      {restoredToast && (
+      {(restoredToast || canReopen) && !isOrderConfirmed && !draft.completed && (
         <div className="mx-auto w-full max-w-6xl px-4 pt-3 sm:px-6 lg:max-w-7xl lg:px-8">
           <div role="status" aria-live="polite" className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950">
-            <span>Welcome back — your card was restored. {saveLocation === "device" ? "Changes are saved on this device." : saveLocation === "tab" ? "Keep this tab open to retain your work." : "Device saving is unavailable; keep this page open."}</span>
-            <button type="button" onClick={() => setRestoredToast(false)} aria-label="Dismiss saved note message" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-emerald-900 hover:bg-emerald-100 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-700">×</button>
+            <div className="flex flex-wrap items-center gap-3">
+              {restoredToast && <>
+                <span>Welcome back. Your card was restored. {saveLocation === "device" ? "Changes are saved on this device." : saveLocation === "tab" ? "Keep this tab open to retain your work." : "Device saving is unavailable. Keep this page open."}</span>
+                <button type="button" className="underline" onClick={()=>setRestoredToast(false)}>Continue</button>
+                {!canReopen && <button type="button" className="underline" disabled={paymentInFlight || isInitializingCheckout} onClick={()=>switchPersonalCard(false)}>Start new</button>}
+              </>}
+              {canReopen && <button type="button" className="underline" disabled={paymentInFlight || isInitializingCheckout} onClick={()=>switchPersonalCard(true)}>Reopen previous card in this tab</button>}
+            </div>
           </div>
         </div>
       )}
@@ -2482,6 +2560,7 @@ export function EntryPrototypeClient({
 
         {step === "note" && (
           <div className="max-w-6xl lg:max-w-7xl mx-auto px-4 sm:px-6 py-4 lg:py-6 pb-28 lg:pb-8">
+            {restoredNoteError && <p role="alert" className="text-sm text-rose-800 mb-2">{restoredNoteError}</p>}
             <Step2NoteComposition
               isMultiSend={Boolean(draft.multiSend)}
               amountInCents={pricePending ? null : currentDisplayTotalCents}
@@ -2508,7 +2587,7 @@ export function EntryPrototypeClient({
         {step === "address" && (
           <div className="max-w-6xl lg:max-w-7xl mx-auto px-4 sm:px-6 py-4 lg:py-6 pb-28 lg:pb-8 space-y-4">
             {addressValidationError && (
-              <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-2.5 text-xs text-amber-900 shadow-xs animate-in fade-in">
+              <div role="alert" className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-2.5 text-xs text-amber-900 shadow-xs animate-in fade-in">
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>{addressValidationError}</span>
               </div>
@@ -2531,6 +2610,7 @@ export function EntryPrototypeClient({
             )}
             <Step3EnvelopeAddressing
               multiSendEnabled={isMultiSendFeatureEnabled && !draft.multiSend}
+              fieldIssue={fieldIssue}
               multiSendMode={Boolean(draft.multiSend)}
               previewRecipient={draft.multiSend?.recipients.find(r => r.id === multiSendPreviewId) ? toAddressData(draft.multiSend.recipients.find(r => r.id === multiSendPreviewId)!.address) : undefined}
               multiSendCardPreview={draft.multiSend ? (() => {
@@ -2554,6 +2634,12 @@ export function EntryPrototypeClient({
               recipientTools={<>
                 <AccountRecipientPicker user={user} currentRecipient={accountContent.recipient||null} onChoose={(_address,contact)=>accountTools.chooseContact(contact)} disabled={paymentInFlight||isInitializingCheckout||isOrderConfirmed} />
                 {showDeferredBatchPrompt && <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm"><p className="font-semibold">Multiple cards need complete addresses.</p><p className="mt-1 text-stone-700">Keep one recipient with the address link, or switch to entering complete addresses now.</p><div className="mt-3 flex flex-wrap gap-4"><button type="button" className="font-semibold underline" onClick={()=>setShowDeferredBatchPrompt(false)}>Keep one recipient</button><button type="button" className="font-semibold underline" onClick={()=>addAnotherRecipient(true)}>Switch to complete addresses</button></div></div>}
+                {process.env.NEXT_PUBLIC_WEDDING_PORTAL_ENABLED === "true" && draft.multiSend && draft.multiSend.recipients.length >= 6 && (
+                  <p className="text-sm text-stone-700">
+                    For {draft.multiSend.recipients.length} U.S. cards, regular prices are ${draft.multiSend.recipients.length * 9} here
+                    and ${draft.multiSend.recipients.length * 7 + 10} together in a studio. Review the new price, offers and timing before paying.
+                  </p>
+                )}
                 {process.env.NEXT_PUBLIC_WEDDING_PORTAL_ENABLED === "true" && draft.multiSend && <TransferToWedding
                   draft={{...draft,note:{...draft.note,salutation,signOff},sender:{name:sender.fullName,addressLine1:sender.street1,addressLine2:sender.street2,city:sender.city,state:sender.state,zip:sender.zip,country:sender.country||"US"}}}
                   proof={orderId && viewToken ? {orderId,viewToken}:undefined} disabled={paymentInFlight||isInitializingCheckout||isOrderConfirmed} editing={()=>multiSendUnsavedRef.current} />}
@@ -2582,7 +2668,7 @@ export function EntryPrototypeClient({
               savedInternationalRecipient={internationalRecipient}
               onUseUSAddress={handleUseUSRecipient}
               displayTotalCents={pricePending ? null : currentDisplayTotalCents}
-              onChangeAddressDeferred={setIsAddressDeferred}
+              onChangeAddressDeferred={value=>{setFieldIssue(null);setAddressValidationError(null);setCheckoutInitError(null);setIsAddressDeferred(value);}}
               onValidationError={(err) => setAddressValidationError(err)}
               onBack={handleProgressBack}
               onContinue={handleAddressSubmit}
@@ -2590,11 +2676,11 @@ export function EntryPrototypeClient({
           </div>
         )}
 
-        {step === "pay" && discoveryReady && !priceMessage && !orderId && !checkoutInitError && <>
+        {step === "pay" && !noteProblem && discoveryReady && !priceMessage && !orderId && !checkoutInitError && <>
           <PersonalCheckoutTestNotice {...checkoutReviewMode} publishableKey={publishableKey} isMock={isMockCheckout} />
           <p role="status" className="mx-auto max-w-4xl p-4 text-sm">Checking your payment total…</p>
         </>}
-        {step === "pay" && discoveryReady && !priceMessage && (orderId || checkoutInitError) && !draft.coverChoiceRequired && (!draft.accountImage || accountTools.ready) && (!draft.uploadSelection || (privatePreviewReady && !uploadHandoffLoading && verifiedUploadDesignId === draft.uploadSelection.designId && verifiedUploadOwnerUid === user?.uid)) && (
+        {step === "pay" && !noteProblem && discoveryReady && !priceMessage && (orderId || checkoutInitError) && !draft.coverChoiceRequired && (!draft.accountImage || accountTools.ready) && (!draft.uploadSelection || (privatePreviewReady && !uploadHandoffLoading && verifiedUploadDesignId === draft.uploadSelection.designId && verifiedUploadOwnerUid === user?.uid)) && (
           <div className="max-w-6xl lg:max-w-7xl mx-auto px-4 sm:px-6 py-4 lg:py-6 pb-28 lg:pb-8">
             <Step4ReviewAndPayment
               paymentMode={checkoutReviewMode.paymentMode}
@@ -2652,8 +2738,8 @@ export function EntryPrototypeClient({
       {/* 4. PERSISTENT BOTTOM ACTION BAR (Steps 1 and 3) */}
       {step !== "pay" && step !== "note" && (
         <ActionBar
-          priceDisplay={priceMessage ? "Review price" : checkingPrice ? "Checking price…" : draft.multiSend ? `$${(currentDisplayTotalCents / 100).toFixed(2)} subtotal` : isInternational || currentDisplayTotalCents !== 900 ? `$${(currentDisplayTotalCents / 100).toFixed(2)} total` : "$9 total"}
-          priceSubtext={draft.multiSend ? `${draft.multiSend.recipients.length} committed cards · $9 each` : isInternational ? "International mailing included" : "USPS mailing included"}
+          priceDisplay={priceMessage ? "Review price" : checkingPrice ? "Checking price…" : draft.multiSend ? `$${(currentDisplayTotalCents / 100).toFixed(2)}` : isInternational || currentDisplayTotalCents !== 900 ? `$${(currentDisplayTotalCents / 100).toFixed(2)} total` : "$9 total"}
+          priceSubtext={step === "card" && !draft.selectedDesign ? "Choose a design first" : draft.multiSend ? `${draft.multiSend.recipients.length} ${draft.multiSend.recipients.length === 1 ? "card" : "cards"} · $9 each` : isInternational ? "International mailing included" : "USPS mailing included"}
           primaryLabel={step === "card" ? "Write your note" : "Review & pay"}
           isLoading={isInitializingCheckout}
           isDisabled={step === "card" ? draft.coverChoiceRequired || !draft.selectedDesign || Boolean(draft.accountImage && !accountTools.ready) || Boolean(draft.uploadSelection && (uploadHandoffLoading || !privatePreviewReady || verifiedUploadDesignId !== draft.uploadSelection.designId || verifiedUploadOwnerUid !== user?.uid)) : pricePending}

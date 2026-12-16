@@ -1,3 +1,5 @@
+export const STUDIO_RATE_COPY = "$9 each for the first five cards in an order. $7 for each additional card. U.S. mailing included.";
+export const STUDIO_PRICE_FAQ = STUDIO_RATE_COPY + " Send up to 250 cards per order. Each new order starts at $9 per card. Eligible international envelopes add $5 each.";
 import { scarfNote } from "./examples";
 import { LARGE_ORDER_NOTICE } from "../large-order";
 
@@ -19,7 +21,7 @@ export const STUDIO_PROFILES = {
   corporate: {
     label: 'Group cards', path: '/send/group', heading: 'A personal card for everyone on your list.',
     description: 'Choose a design or upload your own. Send a family update, a hello, or a note to someone you work with. We write your words in real ink and mail each card.',
-    hubSummary: 'Send a family update, a seasonal hello, or personal notes to clients and colleagues.',
+    hubSummary: 'Send a family update, a seasonal hello or a personal note to friends near and far.',
     supportEmail: 'support@sendmynotes.com',
     start: 'Start my group cards', artwork: 'finished card front', artworkLabel: 'Upload your card front', list: 'recipient list', recipient: 'recipient', collaborator: 'co-editor', detail: 'Personal detail', sampleSize: 50,
     defaultBody: 'I was thinking of you and wanted to put a little hello in your mailbox. I hope we get a chance to catch up soon.', defaultSignOff: 'Warmly,',
@@ -50,7 +52,7 @@ export const STUDIO_PROFILES = {
       },
       {
         question: 'Can I test one card to myself first?',
-        answer: 'Yes. Start your project for free, add your own address, and mail 1 domestic card to yourself for $9 before mailing the rest of your list. Each checkout is priced by the cards selected in that order ($9 for 1–10, $7.50 for 11–25, $7 for 26–99, and $6.50 for 100+; international adds $5 per envelope).',
+        answer: 'You can mail one card to yourself for $9. ' + STUDIO_PRICE_FAQ,
       },
       {
         question: 'How long do preparation and delivery take?',
@@ -96,7 +98,7 @@ export const STUDIO_PROFILES = {
       },
       {
         question: 'Can I mail 1 card to myself first for $9?',
-        answer: 'Yes. Start your project for free, design your front, add your own address, and mail 1 card to yourself for $9 before mailing your full list. Each checkout is priced by the cards selected in that order — for example, 100 domestic cards together cost $650 ($6.50 each), while mailing 1 card first ($9) and 99 later ($693) totals $702.',
+        answer: 'You can mail one to yourself for $9. Ordering 100 U.S. cards together costs $710. Mailing one first and 99 later costs $712. ' + STUDIO_PRICE_FAQ,
       },
       {
         question: 'How long do preparation and USPS delivery take?',
@@ -150,7 +152,7 @@ export const STUDIO_PROFILES = {
       },
       {
         question: 'How does pricing work?',
-        answer: 'You can design your card and add your guest list for free, and pay only for the cards you mail: $9 each for 1–10 domestic cards, $7.50 each for 11–25, $7 for 26–99, and $6.50 for 100+. International envelopes add $5 each.',
+        answer: STUDIO_PRICE_FAQ,
       },
       {
         question: 'How long do preparation and delivery take?',
@@ -182,8 +184,9 @@ export function entryProfile(profile: unknown, occasion?: GroupOccasion) {
   return {
     ...STUDIO_PROFILES.corporate,
     label: "Christmas thank-yous",
+    hubSummary: "Thank family and friends for holiday gifts and the time you spent together.",
     path: CHRISTMAS_PATH,
-    heading: "Christmas thank-yous, taken care of.",
+    heading: "Christmas thank‑yous, taken care of.",
     description: "Thank the people who made Christmas special. Write a few words about each gift and we’ll mail a handwritten card to everyone on your list.",
     start: "Send my thank-yous",
     sampleSize: 5,

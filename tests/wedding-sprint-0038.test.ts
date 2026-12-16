@@ -348,19 +348,19 @@ async function main() {
   // ---------------------------------------------------------------------------
   // 3. Split-batch 1 + 99 quote verification
   // ---------------------------------------------------------------------------
-  await check('split-batch 1 + 99 quotes match $9.00 + $693.00 = $702.00 vs single-checkout 100 = $650.00', () => {
+  await check('split-batch 1 + 99 quotes match $9.00 + $703.00 = $712.00 vs single-checkout 100 = $710.00', () => {
     const firstCard = quoteWeddingBatch(1, 0);
     assert.equal(firstCard.unitCents, 900);
     assert.equal(firstCard.subtotalCents, 900);
 
     const remaining99 = quoteWeddingBatch(99, 1);
-    assert.equal(remaining99.unitCents, 700);
-    assert.equal(remaining99.subtotalCents, 69300);
-    assert.equal(firstCard.subtotalCents + remaining99.subtotalCents, 70200);
+    assert.equal(remaining99.unitCents, 710);
+    assert.equal(remaining99.subtotalCents, 70300);
+    assert.equal(firstCard.subtotalCents + remaining99.subtotalCents, 71200);
 
     const all100 = quoteWeddingBatch(100, 0);
-    assert.equal(all100.unitCents, 650);
-    assert.equal(all100.subtotalCents, 65000);
+    assert.equal(all100.unitCents, 710);
+    assert.equal(all100.subtotalCents, 71000);
   });
 
   // ---------------------------------------------------------------------------

@@ -1155,7 +1155,7 @@
 }
 .wed-hub-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
   margin: 0.25rem 0 1.4rem;
 }
@@ -1613,3 +1613,40 @@
   .wed-editor-preview .wed-card-face { max-width:150px; }
   .wed-editor-preview .wed-card-landscape { max-width:210px; }
 }
+
+.wed .wed-order-rule { font-size:.92rem; line-height:1.5; margin:.75rem 0; }
+.wed .wed-order-rule > p { margin:.25rem 0; }
+.wed .wed-order-rule > strong { font-size:1.12rem; }
+.wed .wed-batch-actions { scroll-margin-block: 6rem; }
+.wed .wed-project-switch { margin: .65rem 0; }
+.wed .wed-project-switch summary { cursor:pointer; font-weight:600; }
+.wed .wed-project-switch button { min-height:44px; }
+.wed .wed-pay-form { grid-template-columns:minmax(0,1fr); scroll-margin-top:1rem; }
+@media (max-width: 760px) {
+  .wed #wed-review-total { padding-inline: 0; border:0; background:transparent; min-width:0; }
+  .wed #wed-review-total > .wed-panel { padding-inline:0; border:0; background:transparent; }
+  .wed .wed-scroll.wed-selection { max-height:none; overflow:visible; padding:0; }
+  .wed .wed-selection li { overflow-wrap:anywhere; scroll-margin-block:6rem; }
+  .wed .wed-selection label { min-height:44px; }
+  .wed .wed-pay-form, .wed .wed-pay-form > * { min-width:0; width:100%; }
+}
+
+.wed-active-recipient {
+  position:sticky;
+  top:env(safe-area-inset-top,0px);
+  z-index:2;
+  background:#fffefb;
+  padding-block:.5rem;
+  overflow-wrap:anywhere;
+}
+.wed .wed-choose-front {display:flex;flex-wrap:wrap;gap:.4rem;margin-block:.6rem;}
+.wed .wed-choose-front button {flex:auto;min-height:44px;}
+@media (max-width:760px) {
+  .wed-editor-controls, .wed-editor-controls :is(details, input, select, textarea) {
+    scroll-margin-block-start:calc(var(--wed-editor-height,100dvh) * .29 + 3rem + env(safe-area-inset-top,0px));
+    scroll-margin-block-end:6rem;
+  }
+}
+.wed .wed-field-error {display:block;color:#963511;}
+.wed [aria-invalid="true"] {border-color:#963511;}
+.wed #wed-shared-preview ~ ul .wed-letter-preview {aspect-ratio:auto;max-width:100%;overflow-wrap:anywhere;}

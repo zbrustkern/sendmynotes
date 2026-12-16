@@ -1,3 +1,4 @@
+import {reviewImport,suggestGreetingName} from "../lib/wedding/recipient-review";
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -122,9 +123,37 @@ async function main() {
   const actor = await S.requireWeddingActor(new Request('https://studio.test/api/wedding/project', {
     headers: {cookie: S.WEDDING_COOKIE + '=' + token},
   }));
+  assert.equal(reviewImport(duplicates.rows,[],true).filter(r=>r.duplicate).length,1);
+  await assert.rejects(P.importWeddingHouseholds(actor,{importId:"dupe",rows}),{code:"duplicate_recipient"});
+  rows[1].envelopeName="Other Fictional";
+  rows[1].firstName="Other";
   assert.equal((await P.importWeddingHouseholds(actor, {importId: 'duplicates', rows})).imported, 2);
   assert.equal((await P.importWeddingHouseholds(actor, {importId: 'duplicates_again', rows})).imported, 0);
   assert.equal((await P.weddingState(actor)).households.length, 2);
+  const names=["Hannah & Sam Brooks","Aunt Clara Jenkins","Mr. & Mrs. David Rivera","The Brooks Family"];
+  const greetings=["Hannah & Sam","Aunt Clara","Mr. & Mrs. Rivera","Brooks Family"];
+  assert.deepEqual(names.map(suggestGreetingName),greetings);
+  assert.equal(suggestGreetingName("Hannah &"),"");
+  const bytesUS=Buffer.from(["Name,Street,City,State,Zip,Gift",...Array.from({length:10},(_,i)=>
+    [names[i%4],(101+i)+" Fictional Lane","Boston","MA","02108","scarf"].join(","))].join("\n"));
+  const input=previewWeddingImport(await parseWeddingFile(bytesUS,"csv"),sha(bytesUS)).rows;
+  const proposed=reviewImport(input,[],true);
+  assert.equal(proposed.length,10);
+  assert.ok(proposed.every(({row,addressIssue,duplicate},i)=>!addressIssue && !duplicate &&
+    row.country==="US" && row.insideNames===greetings[i%4]));
+  assert.equal(reviewImport([{...input[0],state:"ON",country:"CA",zip:"M5V 3L9"}],[],true)[0].row.country,"CA");
+  assert.equal(reviewImport([{...input[0],zip:"0210"}],[],true)[0].row.country,"");
+  const legacy=input.map(r=>importPatch(r,input));
+  assert.equal((await P.importWeddingHouseholds(actor,{importId:"legacy",rows:legacy})).imported,10);
+  const oldState=await P.weddingState(actor);
+  const ids=oldState.households.slice(2).map(r=>r.id);
+  const patch={ids,projectRevision:oldState.project.revision,country:true,greeting:true};
+  assert.equal((await P.confirmSuggestions(actor,patch)).confirmed,10);
+  await assert.rejects(P.confirmSuggestions(actor,patch));
+  const updated=(await P.weddingState(actor)).households.slice(2);
+  assert.ok(updated.every((row,i)=>row.insideName===greetings[i%4] && row.address.country==="US" &&
+    row.insideNameConfirmed && row.addressConfirmed && !row.approvedFingerprint));
+  assert.ok(reviewImport(input,updated,true).every(r=>r.existing || r.duplicate));
   console.log('PASS downloadable CSV production-parser round trip, stable IDs, leading-zero ZIPs, blank inheritance, exact finished messages, duplicate review, manual edits and paid locks across all studios.');
 }
 

@@ -1,10 +1,11 @@
+import { validUsZip } from "./recipient-review";
 import { normalizeBodyText, normalizeGreetingText, normalizeSignOffText } from '../multi-send/contracts';
 import { analyzeHandwryttenFit, resolveHandwryttenFontMetric, type HandwryttenFitResult } from '../handwrytten-text-policy';
 import { getSupplierCountry, validateMailingAddress } from '../mailing-destinations';
 import { weddingFontDisplayName } from './fonts';
 import { canonicalWeddingJSON, weddingHash } from './hash';
 
-export const WEDDING_MAX_HOUSEHOLDS = 250;
+export { WEDDING_CHECKOUT_LIMIT as WEDDING_MAX_HOUSEHOLDS } from "../wedding-pricing";
 export const WEDDING_MESSAGE_LIMIT = 450;
 export const WEDDING_DAY = 86_400_000;
 export interface WeddingAddress { address1: string; address2: string; city: string; state: string; zip: string; country: string }
@@ -37,6 +38,7 @@ export interface WeddingProject {
 export type WeddingRecipientEntryMethod = "manual" | "import" | "recipient_link";
 export interface WeddingProvenance { importId: string; sourceRowId: string; sourceHash: string; sheet?: string; row?: number }
 export interface WeddingHousehold {
+  listPosition?: number;
   id: string; revision: number; envelopeName: string; firstName: string; lastName: string; insideName: string;
   greeting: string|null; gift: string; memory: string; address: WeddingAddress; addressConfirmed: boolean;
   bodyOverride: string|null; signOffOverride: string|null; templateId: string|null; excluded: boolean;
@@ -92,7 +94,7 @@ export function weddingWordingIssues(project: WeddingProject,row: WeddingHouseho
 export function weddingAddressReady(row: WeddingHousehold): boolean {
   const a = row.address;
   const structural = validateMailingAddress({firstName:row.firstName,lastName:row.lastName,street1:a.address1,street2:a.address2,city:a.city,state:a.state,zip:a.zip,country:a.country});
-  return row.addressConfirmed && structural.valid && Boolean(a.zip.trim()) && !!getSupplierCountry(a.country) && Array.from(row.firstName).length <= 80 && Array.from(row.lastName).length <= 80;
+  return row.addressConfirmed && (a.country !== "US" || validUsZip(a.zip)) && structural.valid && Boolean(a.zip.trim()) && !!getSupplierCountry(a.country) && Array.from(row.firstName).length <= 80 && Array.from(row.lastName).length <= 80;
 }
 export function isWeddingSampleHousehold(id: string): boolean {
   return id.startsWith("sample_");

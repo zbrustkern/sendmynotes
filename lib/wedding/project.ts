@@ -1,3 +1,5 @@
+import { weddingPricingDetails } from "./receipt";
+import { greetingName, suggestGreetingName, usCandidate, recipientKey } from "./recipient-review";
 import { socialCheckoutSnapshot } from "../stats/social-checkout";
 import { safeSocialPath } from "../stats/social-touch";
 import {studioExamples} from './examples';
@@ -131,7 +133,7 @@ export async function createWeddingProject(deviceId:string,sample=false,options:
 }
 export async function weddingState(actor:WeddingActor,options:{limit?:number;cursor?:string}={}) {
   return firestoreDb.runTransaction(async tx=>{
-    const {project}=await assertWeddingActorInTransaction(tx,actor);
+    const {project,member}=await assertWeddingActorInTransaction(tx,actor);
     let query=weddingProjectRef(project.id).collection('households').orderBy('id');
     if(options.cursor)query=query.startAfter(weddingId(options.cursor));
     const limit=options.limit===undefined?250:Math.max(1,Math.min(100,options.limit));
@@ -140,6 +142,8 @@ export async function weddingState(actor:WeddingActor,options:{limit?:number;cur
       const row = doc.data() as WeddingHousehold;
       return paid[row.id] ? {...row,paidBatchId:paid[row.id]} : row;
     });
+    // Keep cursor pagination in ID order. The editor loads the entire project.
+    if (!options.cursor && !options.limit) households.sort((a,b)=>(a.listPosition ?? -1)-(b.listPosition ?? -1));
     let members:unknown[]=[];
     if(actor.role==='owner'){const docs=await tx.get(weddingProjectRef(project.id).collection('members').limit(51));members=docs.docs.map(doc=>{const m=doc.data() as WeddingMember;return {id:m.id,actorId:m.id,role:m.role,canPay:m.canPay,canExport:m.canExport,revoked:m.revoked,accountLinked:!!m.uid};});}
     let sessions: {id:string;sessionId:string;actorId:string;current:boolean;createdAt:number;expiresAt:number}[] = [];
@@ -159,7 +163,7 @@ export async function weddingState(actor:WeddingActor,options:{limit?:number;cur
     // Private object keys belong to trusted server consumers only; UI uses the authorized artwork endpoint.
     const {masterKey: _privateKey,...cover}=project.cover;
     const {attribution: _attribution, pendingSocialCheckout: _pending, socialAttribution: _social, ...publicProject} = project;
-    return {project:{...publicProject,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
+    return {reviewSelection:member.reviewSelection ?? null,project:{...publicProject,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
   });
 }
 export async function validateCover(tx:Tx,project:WeddingProject) {
@@ -203,6 +207,9 @@ export async function saveWeddingHousehold(actor:WeddingActor,input:Record<strin
     if(snap.exists){editableRow(project,row);matchVersion(row.revision,input.revision);}else if(project.householdCount>=WEDDING_MAX_HOUSEHOLDS)throw new WeddingError('household_limit','A project can contain up to 250 households.',409);
     const next=householdPatch(row,input.patch,project),changed=weddingApprovalFingerprint(project,row)!==weddingApprovalFingerprint(project,next);
     if(changed){next.approvedFingerprint=null;next.contentRevision=row.contentRevision+1;}
+    if (!next.envelopeName.trim() && (!snap.exists || row.envelopeName.trim()))
+      throw new WeddingError('name_required','Enter the name for this envelope.');
+    if (!snap.exists) next.listPosition=project.householdCount;
     next.revision=snap.exists?row.revision+1:1;
     const patch = object(input.patch);
     const recipientMethod: WeddingRecipientEntryMethod | null = !project.measuredProgress?.recipientMethod &&
@@ -237,6 +244,44 @@ export async function approveWeddingHouseholds(actor:WeddingActor,input:Record<s
     });audit(tx,project.id,actor.actorId,'approved',String(rows.length));return {approved:rows.length,approvedRealNote};
   });
 }
+/** Accept only suggestions recomputed from the unchanged saved rows. */
+export async function confirmSuggestions(actor:WeddingActor,input:Record<string,unknown>) {
+  const ids=Array.isArray(input.ids)?input.ids.map(weddingId):[];
+  if (!ids.length || ids.length>WEDDING_MAX_HOUSEHOLDS || new Set(ids).size!==ids.length)
+    throw new WeddingError('invalid_selection','Select different recipients for review.');
+  return firestoreDb.runTransaction(async tx=>{
+    const {project}=await assertWeddingActorInTransaction(tx,actor);
+    assertWeddingMutable(project);
+    matchVersion(project.revision,input.projectRevision);
+    const ref=weddingProjectRef(project.id);
+    const docs=await Promise.all(ids.map(id=>tx.get(ref.collection("households").doc(id))));
+    for(const doc of docs){
+      const row=doc.data() as WeddingHousehold|undefined;
+      if(!row || row.excluded || !row.identityConfirmed || isWeddingSampleHousehold(row.id))
+        throw new WeddingError("invalid_selection","Review the recipient list again.",409);
+      editableRow(project,row);
+      const patch:Record<string,unknown>={};
+      if(input.country===true && !row.pendingAddress && usCandidate(row.address)){
+        patch.address={...row.address,country:"US"};
+        patch.addressConfirmed=true;
+      }
+      if(input.greeting===true && row.greeting===null && !row.insideNameConfirmed && !row.greetingNeedsReview){
+        const suggestion=greetingName(row.insideName) || suggestGreetingName(row.envelopeName);
+        if (suggestion) { patch.insideName=suggestion; patch.insideNameConfirmed=true; }
+      }
+      if(!Object.keys(patch).length) throw new WeddingError("no_suggestion","Review the recipient list again.",409);
+      const next=householdPatch(row,patch,project);
+      if(weddingApprovalFingerprint(project,row)!==weddingApprovalFingerprint(project,next)){
+        next.approvedFingerprint=null;
+        next.contentRevision++;
+      }
+      next.revision++;
+      tx.set(ref.collection("households").doc(row.id),next);
+    }
+    tx.set(ref,bump(project));
+    return {confirmed:ids.length};
+  });
+}
 const importKeys=['id','sourceId','source','sources','sourceRowId','sourceHash','sheet','row','envelopeName','firstName','lastName','insideName','insideNames','greeting','gift','memory','address','street1','street2','city','state','zip','country','body','bodyOverride','signOffOverride','alreadyThanked','excluded','guestCount','issues','addressConfirmed','insideNameConfirmed','identityConfirmed'];
 function importedRow(raw:unknown,index:number,importId:string,project:WeddingProject) {
   const value=object(raw);keys(value,importKeys);
@@ -260,11 +305,20 @@ export async function importWeddingHouseholds(actor:WeddingActor,input:Record<st
     const {project}=await assertWeddingActorInTransaction(tx,actor);assertWeddingMutable(project);
     const ref=weddingProjectRef(project.id),importRef=ref.collection('imports').doc(importId),existing=(await tx.get(importRef)).data();
     if(existing){if(existing.hash!==hash)throw new WeddingError('import_conflict','This import changed. Preview it again with a new import ID.',409);return {imported:existing.imported,replay:true,conflicts:existing.conflicts};}
+    if(input.projectRevision!==undefined) matchVersion(project.revision,input.projectRevision);
     const rows=rowsInput.map((v,i)=>importedRow(v,i,importId,project));
+    if(rows.some(row=>!row.envelopeName.trim())) throw new WeddingError("name_required","Add the missing envelope names.");
     if(new Set(rows.map(r=>r.id)).size!==rows.length)throw new WeddingError('duplicate_household','Repeated explicit household IDs need review before importing.',409);
     const docs=await Promise.all(rows.map(row=>tx.get(ref.collection('households').doc(row.id))));
     const conflicts=rows.filter((_,i)=>docs[i].exists).map(row=>({id:row.id,reason:'existing_household_preserved'}));
     const fresh=rows.filter((_,i)=>!docs[i].exists);
+    const seen=new Set((await allRows(tx,project.id)).map(r=>recipientKey(r.envelopeName,r.address)).filter(Boolean));
+    fresh.forEach((row,i)=>{
+      const key=recipientKey(row.envelopeName,row.address);
+      if(key && seen.has(key)) throw new WeddingError("duplicate_recipient","The same name and mailing address appear twice. Review the duplicate envelopes before importing.");
+      if(key) seen.add(key);
+      row.listPosition=project.householdCount+i;
+    });
     if(project.householdCount+fresh.length>250)throw new WeddingError('household_limit','Split this list: a project can contain up to 250 households.',409);
     const at=Date.now();
     const receipts = rows.map((row,i) => {
@@ -398,12 +452,37 @@ function csvCell(value:string) {const safe=/^[\s\u0000-\u001f]*[=+\-@]/.test(val
 export async function exportWeddingTracker(actor:WeddingActor,includeGift=false):Promise<string> {
   return firestoreDb.runTransaction(async tx=>{
     const {project}=await assertWeddingActorInTransaction(tx,actor,'export'),rows=await allRows(tx,project.id);
-    const output=[['Household',...(includeGift?['Gift']:[]),'Note status','Mailing status']];
+    // Only owners can export prices. Read the paid ledger, never today's rate for old cards.
+    const owner = actor.role === 'owner';
+    const paidByRow = (project as WeddingProject & {paidHouseholds?: Record<string,string>}).paidHouseholds;
+    const paidBatch = (row: WeddingHousehold) => row.paidBatchId || paidByRow?.[row.id];
+    const amounts = new Map<string, number>();
+    const orders = new Map<string, string[]>();
+    if (owner) {
+      const ids = new Set(rows.map(paidBatch).filter((id): id is string => !!id && /^wb_[A-Za-z0-9_-]+$/.test(id)));
+      const batches = await Promise.all([...ids].map(id => tx.get(firestoreDb.collection('weddingBatches').doc(id))));
+      for (const doc of batches) {
+        const batch = doc.data();
+        if (!batch || batch.projectId !== project.id || batch.status !== 'held' || !Array.isArray(batch.quote?.lines)) continue;
+        if (Number.isSafeInteger(batch.capturedCents) && batch.capturedCents > 0 && batch.quote.count === batch.quote.lines.length)
+          orders.set(doc.id, [doc.id.replace(/^wb_/, "").slice(0,8).toUpperCase(), String(batch.quote.count),
+            (batch.capturedCents/100).toFixed(2), weddingPricingDetails(batch.quote, batch.capturedCents).join(" · ")]);
+        for (const line of batch.quote.lines) {
+          if (Number.isSafeInteger(line.totalCents) && line.totalCents >= 0)
+            amounts.set(doc.id + '/' + line.householdId, line.totalCents);
+        }
+      }
+    }
+    const output=[['Household',...(includeGift?['Gift']:[]),'Note status','Mailing status',...(owner ? ['Card paid (USD)','Card refund (USD)','Order reference','Order cards','Order paid (USD)','Order pricing'] : [])]];
     for (const row of rows) {
-      const paid = row.paidBatchId || (project as WeddingProject & {paidHouseholds?:Record<string,string>}).paidHouseholds?.[row.id];
+      const paid = paidBatch(row);
       const wording = row.excluded ? 'excluded' : paid ? 'ordered' : row.approvedFingerprint === weddingApprovalFingerprint(project,row) ? 'approved' : 'draft';
       const mailing = row.refundStatus === 'refunded' ? 'refunded' : paid ? (row.dispatchStatus === 'mailed' ? 'mailed' : row.dispatchStatus === 'accepted' ? 'in production' : 'ordered/on hold') : row.excluded ? 'excluded' : weddingRowReady(project,row) ? 'ready' : 'held';
-      output.push([row.envelopeName,...(includeGift ? [row.gift] : []),wording,mailing]);
+      const cents = paid ? amounts.get(paid + '/' + row.id) : undefined;
+      const original = cents === undefined ? '' : (cents / 100).toFixed(2);
+      const order = paid && cents !== undefined ? orders.get(paid) : undefined;
+      output.push([row.envelopeName,...(includeGift ? [row.gift] : []),wording,mailing,
+        ...(owner ? [original, row.refundStatus === 'refunded' ? original : '', ...(order ?? ['','','',''])] : [])]);
     }
     audit(tx,project.id,actor.actorId,'tracker_exported',String(rows.length));return '\uFEFF'+output.map(cells=>cells.map(csvCell).join(',')).join('\r\n');
   });

@@ -89,6 +89,7 @@ export function isInternationalCountry(country?: string): boolean {
 interface Step3EnvelopeAddressingProps {
   onAddAnotherRecipient?: () => void;
   multiSendEnabled?: boolean;
+  fieldIssue?: {id:string;message:string} | null;
   multiSendMode?: boolean;
   previewRecipient?: AddressData;
   multiSendCardPreview?: { coverUrl: string; title: string; message: string; fontStyleId: string; occasion: string; unsaved?: boolean };
@@ -191,13 +192,14 @@ export function Step3EnvelopeAddressing({
   recipientTools,
   onAddAnotherRecipient,
   multiSendEnabled = false,
+  fieldIssue,
   multiSendMode = false,
   previewRecipient,
   multiSendCardPreview,
 }: Step3EnvelopeAddressingProps) {
   const [showRecipientApt, setShowRecipientApt] = useState(Boolean(recipient.street2));
   const [showSenderApt, setShowSenderApt] = useState(Boolean(sender.street2));
-  const [formError, setFormError] = useState<string | null>(null);
+
   const [isInternationalEditorOpen, setIsInternationalEditorOpen] = useState(false);
   const [internationalDraft, setInternationalDraft] = useState<AddressData>(recipient);
   const internationalTriggerRef = useRef<HTMLButtonElement>(null);
@@ -268,50 +270,8 @@ export function Step3EnvelopeAddressing({
     setIsInternationalEditorOpen(false);
   };
 
-  // Validation before proceeding
-  const handleProceed = () => {
-    if (!recipient.fullName.trim()) {
-      const err = "Please provide the recipient's full name.";
-      setFormError(err);
-      onValidationError?.(err);
-      return;
-    }
-    if (!isAddressDeferred) {
-      if (!recipient.street1.trim()) {
-        const err = "Please provide the recipient's street address.";
-        setFormError(err);
-        onValidationError?.(err);
-        return;
-      }
-      const countryRule = countries.find((item) => item.countryCode === recipient.country);
-      const isRegionValid = !countryRule?.regionRequired || (
-        countryRule.regions && countryRule.regions.length > 0
-          ? countryRule.regions.some((r) => r.code === recipient.state)
-          : Boolean(recipient.state?.trim())
-      );
-      if (!recipient.city.trim() || (isInternational && !isRegionValid) || (isInternational && countryRule?.postalCodeRequired && !recipient.zip.trim()) || (!isInternational && (!recipient.state.trim() || !recipient.zip.trim()))) {
-        const err = "Please complete the recipient's City, State, and ZIP code.";
-        setFormError(err);
-        onValidationError?.(err);
-        return;
-      }
-    }
-    if (!sender.fullName.trim()) {
-      const err = "Please provide your name for your return address.";
-      setFormError(err);
-      onValidationError?.(err);
-      return;
-    }
-    if (!isAddressDeferred && (!sender.city.trim() || !sender.state.trim())) {
-      const err = "Please provide your city and state for your return address.";
-      setFormError(err);
-      onValidationError?.(err);
-      return;
-    }
-
-    setFormError(null);
-    onContinue();
-  };
+  // Both the sticky and inline actions use the same validation and focus behavior.
+  const handleProceed = onContinue;
 
   return (
     <div className="space-y-6 pb-28 md:pb-12">
@@ -333,35 +293,9 @@ export function Step3EnvelopeAddressing({
       </div>
 
       {/* TWO-COLUMN SPLIT-SCREEN WORKBENCH (lg:grid-cols-12) */}
-      <div className="lg:grid lg:grid-cols-12 lg:gap-12 lg:items-start space-y-6 lg:space-y-0">
+      <div className="flex flex-col-reverse gap-6 lg:grid lg:grid-cols-12 lg:gap-12 lg:items-start">
         {/* LEFT COLUMN: lg:col-span-5 lg:sticky lg:top-6 — Live Envelope & Deferral */}
         <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-6">
-          {/* 1. TOP UNMISTAKABLE ADDRESS DEFERRAL CARD */}
-          {!multiSendMode && !isInternational && <div className="p-4 bg-gradient-to-r from-amber-50 to-orange-50/70 rounded-2xl border-2 border-amber-300 shadow-xs space-y-2.5">
-            <div className="flex items-start gap-3">
-              <input
-                id="defer-address-toggle"
-                type="checkbox"
-                checked={isAddressDeferred}
-                onChange={(e) => onChangeAddressDeferred?.(e.target.checked)}
-                className="mt-1 h-5 w-5 rounded border-amber-400 text-emerald-700 focus:ring-emerald-600 cursor-pointer shrink-0"
-              />
-              <label htmlFor="defer-address-toggle" className="text-xs sm:text-sm text-stone-900 cursor-pointer select-none">
-                <strong className="block text-amber-950 font-bold text-sm mb-0.5">
-                  Don&apos;t have their street address handy? Lock in your card now &amp; add address later
-                </strong>
-                <span className="text-stone-700 block text-xs leading-relaxed">
-                  We&apos;ll hold your card in queue and immediately email you a magic link (and display it on your confirmation page) to enter the mailing address whenever you&apos;re ready.
-                </span>
-              </label>
-            </div>
-            {isAddressDeferred && (
-              <div className="p-2.5 bg-amber-100/80 rounded-xl border border-amber-200 text-xs text-amber-950 font-medium flex items-center gap-2">
-                <span>✨ Address deferred! You only need to provide recipient &amp; sender names to proceed. Postal dispatch is held until you submit the recipient address via magic link.</span>
-              </div>
-            )}
-          </div>}
-
           {/* 2. STICKY LIVE ENVELOPE PREVIEW */}
           <LiveEnvelopeCard
             sender={sender}
@@ -423,6 +357,8 @@ export function Step3EnvelopeAddressing({
             </label>
             <input
               id="shipping-name"
+              aria-invalid={fieldIssue?.id === "shipping-name"}
+              aria-describedby={fieldIssue?.id === "shipping-name" ? "address-issue" : undefined}
               type="text"
               name="recipientName"
               autoComplete="shipping name"
@@ -432,10 +368,18 @@ export function Step3EnvelopeAddressing({
               value={recipient.fullName}
               onChange={(e) => onChangeRecipient("fullName", e.target.value)}
               placeholder="First and last name"
-              className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
+              className="aria-invalid:border-rose-600 w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
             />
+              {fieldIssue?.id === "shipping-name" && <p role="alert" id="address-issue" className="mt-1 text-sm text-rose-800">{fieldIssue.message}</p>}
           </div>
 
+          {!multiSendMode && !isInternational && (
+            <label className="flex items-center gap-2 text-sm text-emerald-900 min-h-11">
+              <input id="defer-address-toggle" type="checkbox" checked={isAddressDeferred}
+                onChange={e=>onChangeAddressDeferred?.(e.target.checked)} />
+              Add their address after checkout
+            </label>
+          )}
           {/* Recipient Street Fields (Hidden/Collapsed if Address is Deferred) */}
           {!isAddressDeferred ? (
             <>
@@ -446,6 +390,8 @@ export function Step3EnvelopeAddressing({
                 </label>
                 <input
                   id="shipping-street1"
+                  aria-invalid={fieldIssue?.id === "shipping-street1"}
+                  aria-describedby={fieldIssue?.id === "shipping-street1" ? "address-issue" : undefined}
                   type="text"
                   name="shippingStreet1"
                   autoComplete="shipping address-line1"
@@ -455,8 +401,9 @@ export function Step3EnvelopeAddressing({
                   value={recipient.street1}
                   onChange={(e) => onChangeRecipient("street1", e.target.value)}
                   placeholder="Street address (e.g. 456 Colorado Blvd)"
-                  className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
+                  className="aria-invalid:border-rose-600 w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
                 />
+                  {fieldIssue?.id === "shipping-street1" && <p role="alert" id="address-issue" className="mt-1 text-sm text-rose-800">{fieldIssue.message}</p>}
               </div>
 
               {/* Apt/Suite Toggle & Field */}
@@ -476,7 +423,7 @@ export function Step3EnvelopeAddressing({
                     value={recipient.street2 || ""}
                     onChange={(e) => onChangeRecipient("street2", e.target.value)}
                     placeholder="Apt, Suite, Unit (optional)"
-                    className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
+                    className="aria-invalid:border-rose-600 w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
                   />
                 </div>
               ) : (
@@ -486,7 +433,7 @@ export function Step3EnvelopeAddressing({
                   className="text-xs text-emerald-800 hover:text-emerald-950 font-semibold flex items-center gap-1 transition cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>+ Add Apt / Suite / Unit</span>
+                  <span>Add Apt / Suite / Unit</span>
                 </button>
               )}
 
@@ -498,6 +445,8 @@ export function Step3EnvelopeAddressing({
                   </label>
                   <input
                     id="shipping-city"
+                    aria-invalid={fieldIssue?.id === "shipping-city"}
+                    aria-describedby={fieldIssue?.id === "shipping-city" ? "address-issue" : undefined}
                     type="text"
                     name="shippingCity"
                     autoComplete="shipping address-level2"
@@ -507,8 +456,9 @@ export function Step3EnvelopeAddressing({
                     value={recipient.city}
                     onChange={(e) => onChangeRecipient("city", e.target.value)}
                     placeholder="City (e.g. Denver)"
-                    className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
+                    className="aria-invalid:border-rose-600 w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
                   />
+                    {fieldIssue?.id === "shipping-city" && <p role="alert" id="address-issue" className="mt-1 text-sm text-rose-800">{fieldIssue.message}</p>}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -518,6 +468,8 @@ export function Step3EnvelopeAddressing({
                     </label>
                     <select
                       id="shipping-state"
+                      aria-invalid={fieldIssue?.id === "shipping-state"}
+                      aria-describedby={fieldIssue?.id === "shipping-state" ? "address-issue" : undefined}
                       name="shippingState"
                       autoComplete="shipping address-level1"
                       value={recipient.state}
@@ -531,6 +483,7 @@ export function Step3EnvelopeAddressing({
                         </option>
                       ))}
                     </select>
+                      {fieldIssue?.id === "shipping-state" && <p role="alert" id="address-issue" className="mt-1 text-sm text-rose-800">{fieldIssue.message}</p>}
                   </div>
 
                   <div>
@@ -539,6 +492,8 @@ export function Step3EnvelopeAddressing({
                     </label>
                     <input
                       id="shipping-zip"
+                      aria-invalid={fieldIssue?.id === "shipping-zip"}
+                      aria-describedby={fieldIssue?.id === "shipping-zip" ? "address-issue" : undefined}
                       type="text"
                       name="shippingZip"
                       autoComplete="shipping postal-code"
@@ -549,8 +504,9 @@ export function Step3EnvelopeAddressing({
                       onChange={(e) => onChangeRecipient("zip", e.target.value)}
                       placeholder="80206"
                       maxLength={10}
-                      className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-mono"
+                      className="aria-invalid:border-rose-600 w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-mono"
                     />
+                      {fieldIssue?.id === "shipping-zip" && <p role="alert" id="address-issue" className="mt-1 text-sm text-rose-800">{fieldIssue.message}</p>}
                   </div>
                 </div>
               </div>
@@ -558,7 +514,7 @@ export function Step3EnvelopeAddressing({
           ) : (
             <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 text-xs text-stone-600 flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
-              <span>Street address will be entered via your magic link (displayed on confirmation &amp; emailed) before postal dispatch.</span>
+              <span>We’ll hold your card until you add the address using the private link on your confirmation page.</span>
             </div>
           )}
           </>
@@ -587,6 +543,8 @@ export function Step3EnvelopeAddressing({
             </label>
             <input
               id="billing-name"
+              aria-invalid={fieldIssue?.id === "billing-name"}
+              aria-describedby={fieldIssue?.id === "billing-name" ? "address-issue" : undefined}
               type="text"
               name="senderName"
               autoComplete="billing name"
@@ -596,8 +554,9 @@ export function Step3EnvelopeAddressing({
               value={sender.fullName}
               onChange={(e) => onChangeSender("fullName", e.target.value)}
               placeholder="Your first and last name"
-              className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
+              className="aria-invalid:border-rose-600 w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
             />
+              {fieldIssue?.id === "billing-name" && <p role="alert" id="address-issue" className="mt-1 text-sm text-rose-800">{fieldIssue.message}</p>}
           </div>
 
           {/* Street Address */}
@@ -607,6 +566,8 @@ export function Step3EnvelopeAddressing({
             </label>
             <input
               id="billing-street1"
+              aria-invalid={fieldIssue?.id === "billing-street1"}
+              aria-describedby={fieldIssue?.id === "billing-street1" ? "address-issue" : undefined}
               type="text"
               name="billingStreet1"
               autoComplete="billing address-line1"
@@ -616,8 +577,9 @@ export function Step3EnvelopeAddressing({
               value={sender.street1}
               onChange={(e) => onChangeSender("street1", e.target.value)}
               placeholder="Your street address"
-              className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
+              className="aria-invalid:border-rose-600 w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
             />
+              {fieldIssue?.id === "billing-street1" && <p role="alert" id="address-issue" className="mt-1 text-sm text-rose-800">{fieldIssue.message}</p>}
           </div>
 
           {/* Sender Apt/Suite Toggle & Field */}
@@ -637,7 +599,7 @@ export function Step3EnvelopeAddressing({
                 value={sender.street2 || ""}
                 onChange={(e) => onChangeSender("street2", e.target.value)}
                 placeholder="Apt, Suite, Unit (optional)"
-                className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
+                className="aria-invalid:border-rose-600 w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
               />
             </div>
           ) : (
@@ -647,7 +609,7 @@ export function Step3EnvelopeAddressing({
               className="text-xs text-emerald-800 hover:text-emerald-950 font-semibold flex items-center gap-1 transition cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>+ Add Apt / Suite / Unit</span>
+              <span>Add Apt / Suite / Unit</span>
             </button>
           )}
 
@@ -659,6 +621,8 @@ export function Step3EnvelopeAddressing({
               </label>
               <input
                 id="billing-city"
+                aria-invalid={fieldIssue?.id === "billing-city"}
+                aria-describedby={fieldIssue?.id === "billing-city" ? "address-issue" : undefined}
                 type="text"
                 name="billingCity"
                 autoComplete="billing address-level2"
@@ -668,8 +632,9 @@ export function Step3EnvelopeAddressing({
                 value={sender.city}
                 onChange={(e) => onChangeSender("city", e.target.value)}
                 placeholder="City (e.g. Chicago)"
-                className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
+                className="aria-invalid:border-rose-600 w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-sans"
               />
+                {fieldIssue?.id === "billing-city" && <p role="alert" id="address-issue" className="mt-1 text-sm text-rose-800">{fieldIssue.message}</p>}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -679,6 +644,8 @@ export function Step3EnvelopeAddressing({
                 </label>
                 <select
                   id="billing-state"
+                  aria-invalid={fieldIssue?.id === "billing-state"}
+                  aria-describedby={fieldIssue?.id === "billing-state" ? "address-issue" : undefined}
                   name="billingState"
                   autoComplete="billing address-level1"
                   value={sender.state}
@@ -692,6 +659,7 @@ export function Step3EnvelopeAddressing({
                     </option>
                   ))}
                 </select>
+                  {fieldIssue?.id === "billing-state" && <p role="alert" id="address-issue" className="mt-1 text-sm text-rose-800">{fieldIssue.message}</p>}
               </div>
 
               <div>
@@ -700,6 +668,8 @@ export function Step3EnvelopeAddressing({
                 </label>
                 <input
                   id="billing-zip"
+                  aria-invalid={fieldIssue?.id === "billing-zip"}
+                  aria-describedby={fieldIssue?.id === "billing-zip" ? "address-issue" : undefined}
                   type="text"
                   name="billingZip"
                   autoComplete="billing postal-code"
@@ -710,8 +680,9 @@ export function Step3EnvelopeAddressing({
                   onChange={(e) => onChangeSender("zip", e.target.value)}
                   placeholder="60601"
                   maxLength={10}
-                  className="w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-mono"
+                  className="aria-invalid:border-rose-600 w-full px-3.5 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-base text-stone-900 placeholder:text-stone-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white font-mono"
                 />
+                  {fieldIssue?.id === "billing-zip" && <p role="alert" id="address-issue" className="mt-1 text-sm text-rose-800">{fieldIssue.message}</p>}
               </div>
             </div>
           </div>
@@ -850,12 +821,6 @@ export function Step3EnvelopeAddressing({
         </div>
         </OptionalInternationalEditorBoundary>
       )}
-
-          {formError && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 font-medium animate-in fade-in">
-              {formError}
-            </div>
-          )}
 
           {/* DESKTOP ADVANCE BAR */}
           <div className="hidden md:flex items-center justify-end p-4 bg-white rounded-2xl border border-stone-200 shadow-xs">

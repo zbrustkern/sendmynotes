@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
   quoteWeddingBatch,
+  WEDDING_CHECKOUT_LIMIT,
+  allocateWeddingBase,
   WEDDING_PRICE_VERSION,
 } from "../wedding-pricing";
 import { INTERNATIONAL_SURCHARGE_CENTS } from "../order-pricing";
@@ -82,17 +84,18 @@ export function priceWeddingSelection(
 ) {
   if (
     !rows.length ||
-    rows.length > 100 ||
+    rows.length > WEDDING_CHECKOUT_LIMIT ||
     new Set(rows.map((r) => r.id)).size !== rows.length
   )
-    throw new Error("Select 1 to 100 different households.");
+    throw new Error("Select 1 to 250 different households.");
   const bandQuote = quoteWeddingBatch(rows.length, purchased, savedPlan?.unitCents);
+  const bases = allocateWeddingBase(rows.map(row => row.id), bandQuote.subtotalCents);
   const prices = rows.map((r, i) => {
     const ordinal = purchased + i + 1;
     return {
       ...r,
       ordinal,
-      baseCents: bandQuote.unitCents,
+      baseCents: bases.get(r.id)!,
       mailingCents: r.country === "US" ? 0 : INTERNATIONAL_SURCHARGE_CENTS,
     };
   });
