@@ -88,6 +88,7 @@ const mockModules = {
   "next/navigation": `exports.useSearchParams = () => window.__searchParams || new URLSearchParams(); exports.useRouter = () => ({ push: (url) => { window.__lastNavigation = url; } });`,
   "next/image": `import React from "react"; export default (props) => React.createElement("img", props);`,
   "next/link": `import React from "react"; export default (props) => React.createElement("a", props, props.children);`,
+  "@/lib/stats/social-client": `exports.readSocialAttribution = () => undefined;`,
   "@/lib/card-presets": `exports.CARD_PRESETS = [{ id: "test-card", title: "Test Card", imageUrl: "/test.png", occasion: "Birthday", defaultHandwrittenNote: "Hello" }]; exports.OCCASIONS = ["Birthday", "General"]; exports.FONT_OPTIONS = [{ id: "hwDavid", name: "David" }]; exports.matchOccasionToPreset = () => exports.CARD_PRESETS[0]; exports.getTopPresetForOccasion = () => exports.CARD_PRESETS[0]; exports.canonicalOccasion = (x) => String(x || "general").toLowerCase();`,
   "@/lib/draft": `exports.useDraft = () => ({ draft: { createdAt: 123, customGeneration:{status:"idle"}, checkoutContact: {choice:"untouched",email:""}, ...(window.__draft || { selectedDesign: null, note: { text: "Thank you so much!", style: "hwDavid", salutation: "", signOff: "" }, recipient: {}, sender: {}, discountCode: null, appliedOffer: null, currentStep: "pay", completed: false }) }, dispatch: () => {}, clearDraft: () => {}, isLoaded: true });`,
   "@/lib/account/use-builder-account": `exports.useBuilderAccount = () => ({ready:true});`,
