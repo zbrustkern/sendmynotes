@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
+import { readFileSync } from "node:fs";
+import { SINGLE_CARD_SHIPPING_TIME } from "../lib/product-facts";
 import { isFirestoreMock, firestoreDb } from "../lib/firebase-admin";
 import { GET, POST } from "../app/api/wedding/project/route";
 import { weddingAddressReady, resolveWeddingNote, weddingWordingIssues, WEDDING_DAY, type WeddingHousehold, type WeddingProject } from "../lib/wedding/domain";
@@ -28,6 +30,14 @@ async function call(profile:string, body?:Record<string,unknown>, status=200, sc
 
 async function run(){
   assert.ok(isFirestoreMock && process.env.SMN_TEST_DATA_DIR && process.env.NODE_ENV==="test");
+  const { handlingTime, transitTime } = SINGLE_CARD_SHIPPING_TIME;
+  assert.deepEqual([handlingTime.minValue, handlingTime.maxValue, transitTime.minValue, transitTime.maxValue], [1, 2, 2, 7]);
+  // Both the global Product and the page-specific offer appear on an occasion page.
+  for (const file of ["app/layout.tsx","app/send/[occasion]/page.tsx","app/send/[occasion]/[slug]/page.tsx"]) {
+    const source = readFileSync(file, "utf8");
+    assert.match(source, /deliveryTime:\s*SINGLE_CARD_SHIPPING_TIME\b/, file);
+    assert.doesNotMatch(source, /deliveryTime:\s*\{/, file);
+  }
   const occasion="christmas-thank-you";
   assert.equal(studioProfileFromPath(CHRISTMAS_PATH),"corporate");
   assert.equal(measuredStudioFromPath(CHRISTMAS_PATH),"corporate");

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import "./globals.css";
+import { SINGLE_CARD_SHIPPING_TIME } from "@/lib/product-facts";
 import { AuthProvider } from "@/context/AuthContext";
 import { AttributionTracker } from "@/components/AttributionTracker";
 import { fontHwAdam, fontHwCharity, fontHwChase, fontHwDavid, fontHwKate, fontHwWill } from "@/lib/fonts";
@@ -122,21 +123,7 @@ export default function RootLayout({
                     value: "0.00",
                     currency: "USD",
                   },
-                  deliveryTime: {
-                    "@type": "ShippingDeliveryTime",
-                    handlingTime: {
-                      "@type": "QuantitativeValue",
-                      minValue: 1,
-                      maxValue: 2,
-                      unitCode: "d",
-                    },
-                    transitTime: {
-                      "@type": "QuantitativeValue",
-                      minValue: 2,
-                      maxValue: 4,
-                      unitCode: "d",
-                    },
-                  },
+                  deliveryTime: SINGLE_CARD_SHIPPING_TIME,
                 },
               },
             }),
