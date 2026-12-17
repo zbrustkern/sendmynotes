@@ -13,6 +13,16 @@ assert.equal(mismatches("Dear Sarah,", rows.slice(0,1)).length, 0, "single stays
 assert.equal(mismatches("Dear friends,", rows).length, 0);
 assert.equal(mismatches("", rows, "\r\n Dear Sarah,\r\nA note.").length, 2);
 assert.equal(mismatches("", rows, "I hope Sarah is well.\nA note.").length, 0);
+const addressed = rows.map(r=>({...r, greeting:{mode:"custom" as const, text:"Dear "+r.address.firstName+","}}));
+const embedded = "  \r\nDear Sarah,\r\nThinking of you.";
+assert.deepEqual(mismatches("", addressed, embedded).map(m=>m.bodyOpening), ["Dear Sarah,", "Dear Sarah,"]);
+assert.equal(mismatches("Hello friends,", rows, embedded).length, 2);
+assert.equal(mismatches("", addressed, "Dear Sarah, thanks for coming.").length, 2);
+assert.equal(mismatches("", addressed, "I told Sarah, thanks for coming.").length, 0);
+assert.equal(mismatches("", addressed, "Thinking of you.").length, 0);
+assert.equal(mismatches("", addressed, "To be honest,\nI needed that.").length, 0);
+assert.equal(mismatches("", addressed, "Dear Iris,\nA note.").length, 2, "identical stacked openings need review too");
+assert.equal(mismatches("", addressed.slice(0,1), embedded).length, 0);
 const kept = rows.map(r=>({...r, greetingAcknowledgement:acknowledgeGreeting("Dear Sarah,", r)}));
 assert.equal(mismatches("Dear Sarah,", kept).length, 0);
 assert.equal(mismatches(" Dear   Sarah, ", kept).length, 0, "normalization is shared");

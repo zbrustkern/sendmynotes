@@ -45,5 +45,14 @@ setup(2,'greeting');render();for(const cleanup of cleanups)cleanup();assert.equa
 setup(2);storage.clear();slots=[];props.defaultGreeting='Dear Sarah,';tree=render();
 const keep=buttons(tree).find(b=>text(b)==='Keep “Dear Sarah,”');assert(keep);keep.props.onClick();
 assert.equal(value.recipients[0].greeting.mode,'inherit','Keep does not turn inheritance into a custom override');assert.equal(value.recipients[0].greetingAcknowledgement.greeting,'Dear Sarah,');
+setup(2);storage.clear();slots=[];props.bodyNote="Dear Sarah,\nMy thanks.";
+let didEdit=false;
+props.onEditMessage=()=>{didEdit=true;};
+tree=render();
+assert(text(tree).includes("two greetings"));
+assert(!buttons(tree).some(b=>text(b).startsWith("Keep “")));
+buttons(tree).find(b=>text(b)==="Edit shared message").props.onClick();
+assert(didEdit);
+assert.equal(props.bodyNote,"Dear Sarah,\nMy thanks.");
 Object.assign(React,originalHooks);
 console.log('personal editor Cancel, Undo, recovery and Keep regressions passed');

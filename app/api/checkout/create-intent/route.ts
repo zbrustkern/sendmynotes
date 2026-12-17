@@ -110,7 +110,9 @@ export async function POST(req: NextRequest) {
       const { multiSend } = body;
       const mismatch = findInheritedGreetingNameMismatches(multiSend.note.salutation, multiSend.recipients, multiSend.note.text)[0];
       if (mismatch) return NextResponse.json({
-        error: "Check this recipient’s inside greeting. Personalize it or confirm keeping it.",
+        error: mismatch.bodyOpening
+          ? "This card has two greetings. Edit the shared message or clear the extra greeting."
+          : "Check this recipient’s inside greeting. Personalize it or confirm keeping it.",
         recipientId: mismatch.recipientId, code: "RECIPIENT_GREETING_MISMATCH",
       }, { status: 400 });
       if (body.addressDeferred || body.address_deferred || body.scheduledSendDate) return NextResponse.json({ error: "Multi-send requires complete U.S. addresses and immediate sending." }, { status: 400 });

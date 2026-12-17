@@ -1766,7 +1766,9 @@ export function EntryPrototypeClient({
         const m = greetingMismatches[0];
         setMultiSendPreviewId(m.recipientId);
         setAddressValidationError(
-          `Check the inside greeting for ${m.recipientDisplayName} — it still says “${m.defaultGreeting}”. Personalize their greeting or confirm keeping it before checkout.`
+          m.bodyOpening
+            ? `The card for ${m.recipientDisplayName} has two greetings. Edit the shared message or clear the extra greeting.`
+            : `Check the inside greeting for ${m.recipientDisplayName} — it still says “${m.defaultGreeting}”. Personalize their greeting or confirm keeping it before checkout.`
         );
         if (typeof document !== "undefined") {
           const el = document.querySelector(`[data-testid="multi-send-greeting-mismatch-${m.recipientIndex}"]`) as HTMLElement | null;
@@ -2669,7 +2671,7 @@ export function EntryPrototypeClient({
                 {process.env.NEXT_PUBLIC_WEDDING_PORTAL_ENABLED === "true" && draft.multiSend && <TransferToWedding
                   draft={{...draft,note:{...draft.note,salutation,signOff},sender:{name:sender.fullName,addressLine1:sender.street1,addressLine2:sender.street2,city:sender.city,state:sender.state,zip:sender.zip,country:sender.country||"US"}}}
                   proof={orderId && viewToken ? {orderId,viewToken}:undefined} disabled={paymentInFlight||isInitializingCheckout||isOrderConfirmed} editing={()=>multiSendUnsavedRef.current} />}
-                {draft.multiSend && <MultiSendAddressEditor value={draft.multiSend} onChange={updateMultiSend} onUndo={undoMultiSend}
+                {draft.multiSend && <MultiSendAddressEditor value={draft.multiSend} onChange={updateMultiSend} onUndo={undoMultiSend} onEditMessage={handleProgressBack}
                   onUndoRemoval={undoRecipientRemoval} hasUndoRemoval={Boolean(draft.multiSendUndo)}
                   onRemove={removeMultiRecipient} defaultGreeting={salutation} bodyNote={draft.note.text} signOff={signOff} onPreviewRecipient={setMultiSendPreviewId}
                   onLivePreview={(id, greeting, unsaved) => { setMultiSendPreviewId(id); setMultiSendPreviewGreeting(greeting); setMultiSendPreviewUnsaved(unsaved); }}

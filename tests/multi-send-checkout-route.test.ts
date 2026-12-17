@@ -65,6 +65,24 @@ await withSafeTestHarness(async () => {
     assert.equal(result.code,"RECIPIENT_GREETING_MISMATCH");
     assert.equal(result.recipientId,"recipient_1");
   }
+  for (const opening of ["Hello friends,", "Dear Maya,"]) {
+    const stacked = structuredClone(payload);
+    stacked.multiSend.note.salutation = opening;
+    stacked.multiSend.note.text = "\r\nDear Sarah,\r\nThinking of you.";
+    for (const row of stacked.multiSend.recipients) {
+      row.greetingAcknowledgement = acknowledgeGreeting(opening, row, stacked.multiSend.note.text);
+    }
+    const response = await POST(request(stacked));
+    assert.equal(response.status, 400);
+    const problem = await response.json();
+    assert.equal(problem.code, "RECIPIENT_GREETING_MISMATCH");
+    assert.match(problem.error, /shared message/i);
+    stacked.multiSend.note.salutation = "";
+    stacked.multiSend.recipients[0].greetingAcknowledgement = acknowledgeGreeting("", stacked.multiSend.recipients[0], stacked.multiSend.note.text);
+    const second = await POST(request(stacked));
+    assert.equal(second.status, 400);
+    assert.equal((await second.json()).recipientId, "recipient_2", "Keep on an earlier row cannot hide a second opening on another");
+  }
   for (const bodyOnly of [true, false]) {
     const wrong = structuredClone(payload);
     wrong.multiSend.checkoutId = crypto.randomUUID();

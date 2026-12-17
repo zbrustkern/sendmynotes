@@ -31,6 +31,8 @@ export interface InheritedGreetingMismatch {
   matchedRecipientDisplayName: string;
   defaultGreeting: string;
   extractedName: string;
+  /** A separate greeting would be printed above this opening in the shared text. */
+  bodyOpening?: string;
 }
 
 /**
@@ -81,13 +83,15 @@ function formatRecipientDisplayName(recipient: MultiSendRecipientInput, index: n
   return full || `Recipient ${index + 1}`;
 }
 
-/** A blank opening can leave a clearly addressed first body line as the greeting. */
-export function effectiveGreeting(defaultGreeting: string | undefined | null, recipient: MultiSendRecipientInput, body = ""): string {
-  const greeting = resolveGreeting(defaultGreeting || "", recipient.greeting);
-  if (greeting) return greeting;
+function firstBodyGreeting(body: string): string {
   const firstLine = normalizeBodyText(body).split("\n")[0] || "";
-  return /^(?:dear|dearest|to|hello|hi|hey)\s+[^,!:;]+[,!:;]$/i.test(firstLine)
-    ? normalizeGreetingText(firstLine) : "";
+  // A pasted salutation can share the first line with the rest of the message.
+  const match = firstLine.match(/^(?:dear|dearest|to|hello|hi|hey)\s+[^,!:;]+[,!:;](?=\s|$)/i);
+  return match ? normalizeGreetingText(match[0]) : "";
+}
+
+export function effectiveGreeting(defaultGreeting: string | undefined | null, recipient: MultiSendRecipientInput, body = ""): string {
+  return resolveGreeting(defaultGreeting || "", recipient.greeting) || firstBodyGreeting(body);
 }
 
 export function acknowledgeGreeting(defaultGreeting: string | undefined | null, recipient: MultiSendRecipientInput, body = ""): GreetingAcknowledgement {
@@ -105,8 +109,22 @@ export function findInheritedGreetingNameMismatches(
   body = "",
 ): InheritedGreetingMismatch[] {
   if (!Array.isArray(recipients) || recipients.length < 2) return [];
+  const opening = firstBodyGreeting(body);
+  // A greeting override is prepended, never substituted into the shared text.
+  // Check both lines before matching names or honoring Keep on either one.
+  // Avoid treating ordinary introductory clauses as a second salutation.
+  const secondOpening = opening && !/^to (?:be|say|think|put|start|begin|sum|make|tell)\s/i.test(opening);
   return recipients.flatMap((recipient, i) => {
-    const greeting = effectiveGreeting(defaultGreeting, recipient, body);
+    const separate = resolveGreeting(defaultGreeting || "", recipient.greeting);
+    if (separate && secondOpening) {
+      return [{
+        recipientId: recipient.id, recipientIndex: i,
+        recipientDisplayName: formatRecipientDisplayName(recipient, i),
+        matchedRecipientDisplayName: "", defaultGreeting: separate,
+        extractedName: extractGreetingTargetName(opening), bodyOpening: opening,
+      }];
+    }
+    const greeting = separate || opening;
     const extractedName = extractGreetingTargetName(greeting);
     const extractedNorm = normalizePersonToken(extractedName);
     if (!extractedNorm || COLLECTIVE_GREETING_TARGETS.has(extractedNorm)) return [];
