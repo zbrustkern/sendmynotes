@@ -4,7 +4,7 @@ import { WeddingEntry } from "@/components/wedding/WeddingLink";
 import { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { isReworkV3Enabled } from "@/lib/feature-flags";
+import { getFeatureFlagsState } from "@/lib/feature-flags";
 import { ExperienceRouter } from "@/components/ExperienceRouter";
 import { getAllScenarios } from "@/lib/seo-scenarios";
 import {
@@ -71,6 +71,7 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
 
   const occasion = resolvedParams.occasion;
   if (isAuto || isChristmasOccasion(Array.isArray(occasion) ? occasion[0] : occasion)) {
+    const flags = await getFeatureFlagsState();
     return (
       <Suspense
         fallback={
@@ -87,6 +88,7 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
         {process.env.NEXT_PUBLIC_WEDDING_PORTAL_ENABLED === "true" && <WeddingEntry />}
         <ExperienceRouter
           initialIsV3={true}
+          initialMultiSendEnabled={flags.flags.multiSendEnabled === true}
           embedded={false}
           initialStep="card"
         />
@@ -98,11 +100,11 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
 
   const categories = [
     {
-      id: "career",
-      name: "Career & Professional",
-      icon: Briefcase,
-      description: "Post-interview thank yous, mentor appreciation, and client closing gifts.",
-      items: scenarios.filter((s) => s.category === "career"),
+      id: "gratitude",
+      name: "Love & Gratitude",
+      icon: Smile,
+      description: "Anniversaries to spouses and thoughtful birthday notes to distant best friends.",
+      items: scenarios.filter((s) => s.category === "gratitude" || s.category === "support"),
     },
     {
       id: "sympathy",
@@ -119,11 +121,11 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
       items: scenarios.filter((s) => s.category === "milestone"),
     },
     {
-      id: "gratitude",
-      name: "Love & Gratitude",
-      icon: Smile,
-      description: "Anniversaries to spouses and thoughtful birthday notes to distant best friends.",
-      items: scenarios.filter((s) => s.category === "gratitude" || s.category === "support"),
+      id: "career",
+      name: "Career & Professional",
+      icon: Briefcase,
+      description: "Post-interview thank yous, mentor appreciation, and client closing gifts.",
+      items: scenarios.filter((s) => s.category === "career"),
     },
   ];
 
@@ -136,7 +138,7 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
             href="/"
             className="font-serif text-xl sm:text-2xl font-bold tracking-tight text-stone-900 hover:text-amber-700 transition"
           >
-            sendmynotes
+            SendMyNotes
           </Link>
 
           <nav aria-label="Breadcrumb" className="hidden sm:flex items-center text-xs text-stone-500">
@@ -162,7 +164,7 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
       <section className="max-w-4xl mx-auto px-4 sm:px-6 pt-12 pb-8 text-center space-y-4">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold uppercase tracking-wider">
           <Sparkles className="w-3.5 h-3.5 text-amber-700" />
-          <span>Curated Etiquette Scenarios</span>
+          <span>Cards for every occasion</span>
         </div>
 
         <h1 className="font-serif text-3xl sm:text-4xl lg:text-5xl font-bold text-stone-950 tracking-tight">
@@ -170,7 +172,7 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
         </h1>
 
         <p className="text-base sm:text-lg text-stone-600 max-w-2xl mx-auto leading-relaxed">
-          Skip the greeting card aisle and writer&apos;s block. Choose a scenario below to load a pre-seeded card design and sentiment, ready for you to edit and send.
+          Choose an occasion to see a card and a suggested note. Make the words your own and we’ll mail it for you.
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2 text-xs font-medium text-stone-600">

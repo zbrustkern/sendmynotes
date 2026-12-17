@@ -53,9 +53,12 @@ export const PRODUCT_FORMAT = {
 
 // ============================================================================
 // 3. MATERIALS & FINISH (Canonical Specs rows: "Paper weight, composition, finish", "Envelope specifications")
-// Rule: Do not claim 100 lb, 120 lb, 70 lb, cotton, archival, letterpress, or embossing.
+// Founder-selected working specification (November 9). The supplier's general
+// printing guidance does not independently confirm stock for this API SKU.
+// No unsupported envelope weight, cotton, archival, letterpress or embossing claims.
 // ============================================================================
 export const PRODUCT_MATERIALS = {
+  studioWorkingStock: "120 lb vellum cardstock",
   paperDescription: "cardstock",
   paperDisplay: "Quality cardstock",
   envelopeDescription: "envelope",
@@ -101,6 +104,13 @@ export const PRODUCT_TIMING = {
   transitDescription: "Typically 2–7 business days domestic transit via USPS First-Class",
   summaryGuidance: "Preparation typically takes 1–2 business days, followed by 2–7 business days domestic USPS First-Class transit. Delivery timing is estimated, not guaranteed.",
   isEstimate: true,
+} as const;
+
+// Single-card occasion offers. Larger orders have additional preparation time.
+export const SINGLE_CARD_SHIPPING_TIME = {
+  "@type": "ShippingDeliveryTime",
+  handlingTime: {"@type":"QuantitativeValue", minValue:PRODUCT_TIMING.preparationBusinessDaysMin, maxValue:PRODUCT_TIMING.preparationBusinessDaysMax, unitCode:"DAY"},
+  transitTime: {"@type":"QuantitativeValue", minValue:PRODUCT_TIMING.transitBusinessDaysMin, maxValue:PRODUCT_TIMING.transitBusinessDaysMax, unitCode:"DAY"},
 } as const;
 
 // ============================================================================

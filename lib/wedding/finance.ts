@@ -157,6 +157,7 @@ export function priceWeddingSelection(
   return { ...quote, id: digest([projectId, quote]) };
 }
 export type WeddingQuote = ReturnType<typeof priceWeddingSelection> & {
+  selectionAuthorization?: {actorId:string;version:number};
   appliedPromotions?: import("../promotions-v2").PromotionApplied[];
   promotion?: {
     campaignId: string;

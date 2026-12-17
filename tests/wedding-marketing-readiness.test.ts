@@ -118,11 +118,11 @@ async function run(){
   assert.equal(group.households.length,50);
   await call("wedding",{...create,occasion},400);
   await call("corporate",{...create,occasion:"invalid"},400);
-  const rows=group.households.slice(-1).map(({id,revision})=>({id,revision}));
-  const choose={action:"rememberSelection",projectId:group.project.id,rows};
+  const rows: {id:string;revision:number}[]=[]; // Sample rows cannot be selected for mailing.
+  const choose={action:"rememberSelection",projectId:group.project.id,projectRevision:group.project.revision,expectedSelectionVersion:0,rows};
   await call("corporate",choose);
   assert.deepEqual((await call("corporate")).reviewSelection,rows);
-  await call("corporate",{...choose,rows:[...rows,...rows]},400);
+  await call("corporate",{...choose,rows:[{id:"duplicate",revision:1},{id:"duplicate",revision:1}]},400);
   const fresh=await call("corporate",{action:"create",new:true,keepCurrent:true,previousProjectId:group.project.id,occasion},201);
   assert.equal(fresh.project.occasion,occasion);
   assert.equal(fresh.reviewSelection,null);
@@ -131,7 +131,7 @@ async function run(){
   const prior=await call("corporate",{action:"restoreProject",projectId:group.project.id});
   assert.equal(prior.project.id,group.project.id);
   assert.deepEqual(prior.reviewSelection,rows);
-  await call("corporate",{...choose,rows:[]});
+  await call("corporate",{...choose,expectedSelectionVersion:1,rows:[]});
   assert.deepEqual((await call("corporate")).reviewSelection,[]);
   console.log("PASS samples, private switches, prices, Christmas routing, immutable occasion, recovery, device limit and expiry");
 }

@@ -244,3 +244,12 @@ for (const funnelEvent of ["address_confirmed", "checkout_requested", "checkout_
 }
 
 console.log("multi-send contracts passed");
+
+// A named default can belong to the last person, or nobody on this list.
+const namedPair = ["Alex","Jordan"].map((firstName,i)=>({
+  id:String(i),address:{...sarahAddr,firstName},greeting:{mode:"inherit" as const},
+}));
+assert.deepEqual(findInheritedGreetingNameMismatches("Dear Sarah,", namedPair).map(m=>m.recipientIndex), [0,1]);
+assert.deepEqual(findInheritedGreetingNameMismatches("Dear Jordan,", namedPair).map(m=>m.recipientIndex), [0]);
+assert.deepEqual(findInheritedGreetingNameMismatches("Dear Alex,", [...namedPair].reverse()).map(m=>m.recipientId), ["1"]);
+assert.deepEqual(findInheritedGreetingNameMismatches("Dear friends,",namedPair), []);

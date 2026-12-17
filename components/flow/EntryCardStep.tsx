@@ -238,7 +238,7 @@ export function EntryCardStep({
           Your words. Real ink. Mailed for you.
         </h1>
         <p className="text-sm text-stone-600 leading-snug">
-          Choose a card, add your message, and we&apos;ll write and mail it for you.
+          Choose a card and write your message. Our equipment uses a real pen to write it, then we stamp and mail your card.
         </p>
         <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-full">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
@@ -246,6 +246,10 @@ export function EntryCardStep({
         </div>
       </section>
 
+      <p className="mb-3 text-xs text-stone-600">
+        Allow 1–2 business days for preparation and typically 2–7 more for U.S. mail.
+        {activeOccasion === "Christmas & Holidays" && <strong> Your greeting may arrive after Christmas.</strong>}
+      </p>
       {/* 2. OCCASION FILTER CHIPS */}
       <section className="mb-3" aria-label="Filter cards by occasion">
         <div
@@ -602,6 +606,10 @@ export function EntryCardStep({
           </button>
         </div>
       </Sheet>
+      <footer className="mt-6 flex flex-wrap gap-4 text-sm text-stone-600 underline">
+        <a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+        <a href="mailto:support@sendmynotes.com">Contact support</a>
+      </footer>
     </div>
   );
 }

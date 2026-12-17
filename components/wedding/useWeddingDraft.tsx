@@ -7,6 +7,7 @@ export function useWeddingDraft<T extends object>(
   initial: T,
   revision: number,
   save: (value: T, base: number) => Promise<number>,
+  confirmBeforeSave?: (value: T) => boolean,
 ) {
   const [value, setValue] = useState(initial);
   const [status, setStatus] = useState<
@@ -19,6 +20,8 @@ export function useWeddingDraft<T extends object>(
   const local = useRef(initial),
     server = useRef({ initial, revision }),
     callback = useRef(save);
+  const confirmation = useRef(confirmBeforeSave);
+  confirmation.current = confirmBeforeSave;
   const inFlight = useRef<Promise<boolean> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     mounted = useRef(true);
@@ -31,13 +34,17 @@ export function useWeddingDraft<T extends object>(
       setValue(server.current.initial);
     }
   }, [revision]);
-  const flush = useCallback(async function submit(): Promise<boolean> {
+  const submitDraft = useCallback(async function submit(confirmedGeneration?: number): Promise<boolean> {
     if (timer.current) clearTimeout(timer.current);
     if (inFlight.current) {
       const success = await inFlight.current;
       return success && (!dirty.current || submit());
     }
     if (!dirty.current) return true;
+    if (confirmation.current?.(local.current) && confirmedGeneration !== generation.current) {
+      document.getElementById("wed-confirm-shared")?.focus();
+      return false;
+    }
     const seq = generation.current,
       oldBase = base.current,
       current = local.current;
@@ -70,6 +77,8 @@ export function useWeddingDraft<T extends object>(
     const success = await promise;
     return success && (!dirty.current || submit());
   }, []);
+  const flush = useCallback(() => submitDraft(), [submitDraft]);
+  const confirmSave = () => submitDraft(generation.current);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -78,7 +87,7 @@ export function useWeddingDraft<T extends object>(
     };
   }, []);
   useEffect(() => {
-    if (status !== "dirty") return;
+    if (status !== "dirty" || confirmation.current?.(value)) return;
     timer.current = setTimeout(() => {
       void flush();
     }, 900);
@@ -107,6 +116,7 @@ export function useWeddingDraft<T extends object>(
     value,
     update,
     flush,
+    confirmSave,
     dirty: dirty.current,
     status,
     error,

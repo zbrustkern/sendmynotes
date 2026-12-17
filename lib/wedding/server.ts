@@ -15,7 +15,7 @@ export const WEDDING_DEVICE_COOKIE = 'smn_wedding_device';
 export const WEDDING_PRIVATE_HEADERS = {'Cache-Control':'private, no-store, max-age=0','Referrer-Policy':'no-referrer','Vary':'Cookie, Authorization','X-Content-Type-Options':'nosniff'};
 export class WeddingError extends Error { constructor(public code: string,message: string,public status = 400) {super(message);this.name='WeddingError';} }
 export type WeddingScope = 'edit'|'pay'|'export'|'owner';
-export interface WeddingMember {reviewSelection?: {id:string;revision:number}[]; id: string; role: 'owner'|'editor'; uid: string|null; canPay: boolean; canExport: boolean; revoked: boolean; createdAt: number; updatedAt: number}
+export interface WeddingMember {reviewSelectionVersion?: number; reviewSelection?: {id:string;revision:number}[]; id: string; role: 'owner'|'editor'; uid: string|null; canPay: boolean; canExport: boolean; revoked: boolean; createdAt: number; updatedAt: number}
 export interface WeddingSession {projectId: string;actorId: string;expiresAt: number;revoked: boolean;createdAt: number}
 export interface WeddingInvite {id: string;projectId: string|null;kind:'device'|'partner'|'address'|'pilot';actorId: string;householdId: string|null;expiresAt:number;revoked:boolean;consumedAt:number|null;createdAt:number;consumedProjectId?:string}
 export const weddingProjectRef = (id: string) => firestoreDb.collection('weddingProjects').doc(weddingId(id));

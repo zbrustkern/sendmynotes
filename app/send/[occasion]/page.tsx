@@ -9,7 +9,8 @@ import {
   OCCASION_ALIASES,
   OCCASION_METADATA,
 } from "@/lib/seo-scenarios";
-import { isReworkV3Enabled } from "@/lib/feature-flags";
+import { SINGLE_CARD_SHIPPING_TIME, PRODUCT_TIMING } from "@/lib/product-facts";
+import { getFeatureFlagsState, isReworkV3Enabled } from "@/lib/feature-flags";
 import { ExperienceRouter } from "@/components/ExperienceRouter";
 import { matchOccasionToPreset, CARD_PRESETS } from "@/lib/card-presets";
 import {
@@ -31,6 +32,8 @@ interface PageProps {
 }
 
 // Allow dynamic resolution on-demand for occasion variations without registering separate pages
+// Multi-send availability and campaign entry are evaluated per request.
+export const dynamic = "force-dynamic";
 export const dynamicParams = true;
 
 export async function generateStaticParams() {
@@ -89,7 +92,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function OccasionPage({ params, searchParams }: PageProps) {
   const { occasion } = await params;
   const resolvedParams = searchParams ? await searchParams : {};
-  const isV3 = await isReworkV3Enabled({ searchParams: resolvedParams });
+  const [isV3, flags] = await Promise.all([isReworkV3Enabled({ searchParams: resolvedParams }), getFeatureFlagsState()]);
   const normOccasion = normalizeOccasionSlug(occasion);
   const meta = OCCASION_METADATA[normOccasion];
   const scenarios = getScenariosByOccasion(normOccasion);
@@ -128,7 +131,7 @@ export default async function OccasionPage({ params, searchParams }: PageProps) 
         }
       >
         <ExperienceRouter
-          initialIsV3={isV3}
+          initialIsV3={isV3} initialMultiSendEnabled={flags.flags.multiSendEnabled === true}
           initialOccasion={defaultOccasion}
           initialCoverUrl={defaultCoverUrl}
           initialPrintedGreeting={defaultGreeting}
@@ -191,15 +194,7 @@ export default async function OccasionPage({ params, searchParams }: PageProps) 
           value: "0.00",
           currency: "USD",
         },
-        deliveryTime: {
-          "@type": "ShippingDeliveryTime",
-          transitTime: {
-            "@type": "QuantitativeValue",
-            minValue: 2,
-            maxValue: 5,
-            unitCode: "DAY",
-          },
-        },
+        deliveryTime: SINGLE_CARD_SHIPPING_TIME,
       },
     },
   };
@@ -359,7 +354,7 @@ export default async function OccasionPage({ params, searchParams }: PageProps) 
             }
           >
             <ExperienceRouter
-              initialIsV3={isV3}
+              initialIsV3={isV3} initialMultiSendEnabled={flags.flags.multiSendEnabled === true}
               initialOccasion={primaryScenario.occasionName}
               initialCoverUrl={primaryScenario.coverUrl}
               initialPrintedGreeting={primaryScenario.printedGreeting}
@@ -428,7 +423,7 @@ export default async function OccasionPage({ params, searchParams }: PageProps) 
                   How long does delivery take?
                 </h3>
                 <p className="text-xs text-stone-600 leading-relaxed">
-                  Preparation typically takes 1–2 business days. USPS First-Class mail typically delivers in 2 to 7 business days domestically. Delivery timing is estimated, not guaranteed.
+                  {PRODUCT_TIMING.summaryGuidance}
                 </p>
               </div>
 

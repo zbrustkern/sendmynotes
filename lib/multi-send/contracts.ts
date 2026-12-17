@@ -158,7 +158,9 @@ export function validateMultiSendInput(value: unknown): value is MultiSendChecko
   return candidate.recipients.every((recipient) => {
     if (!recipient || typeof recipient !== "object" || typeof recipient.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(recipient.id) || ids.has(recipient.id)) return false;
     ids.add(recipient.id);
-    if (!recipient.address || typeof recipient.address !== "object") return false;
+    if (!recipient.address || typeof recipient.address !== "object" ||
+        typeof recipient.address.firstName !== "string" ||
+        (recipient.address.lastName != null && typeof recipient.address.lastName !== "string")) return false;
     if (recipient.greeting?.mode === "inherit") return true;
     return recipient.greeting?.mode === "custom" && typeof recipient.greeting.text === "string";
   });

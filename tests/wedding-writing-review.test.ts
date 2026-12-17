@@ -124,6 +124,33 @@ async function main() {
   assert.equal(rejected.reviewCalls, 0);
   assert(label(rejected.render()).includes("The server rejected a stale review."));
 
+  const approved = fixture();
+  approved.households = Array.from({length:12}, (_,i)=>person("Person"+i,{
+    bodyOverride: i<2 || i>=10 ? null : "Personal message", excluded:i===10,
+    paidBatchId:i===11 ? "paid" : undefined,
+  }));
+  for(const r of approved.households) r.approvedFingerprint=domain.weddingApprovalFingerprint(approved.project,r);
+  const changes = harness(approved);
+  const typeShared = (field:string,value:string) => {
+    nodes(changes.render()).find(n=>n.type==="textarea" && n.props["aria-label"]===field)!.props.onChange({target:{value}});
+    return label(changes.render());
+  };
+  assert.match(typeShared("Your shared note","Changed shared body."),/2 cards will need approval again/);
+  assert.match(typeShared("Sign-off","With gratitude,\nSam"),/10 cards will need approval again/);
+  assert.equal(changes.calls.length,0);
+  await changes.click("Discard changes");
+  assert.equal(changes.calls.length,0);
+  typeShared("Your shared note","Changed shared body.");
+  await changes.click("Save wording");
+  assert.equal(changes.calls.length,1);
+  assert.match(typeShared("Sign-off","With gratitude,\nSam"),/8 cards will need approval again/);
+  await changes.click("Save wording");
+  assert.equal(changes.state.project.signOff,"With gratitude,\nSam");
+  const personalClosing = person("Iris",{signOffOverride:"With gratitude,\r\nSam"});
+  assert.ok(domain.resolveWeddingNote(approved.project,personalClosing).endsWith("With gratitude,\nSam"));
+  assert.ok(domain.weddingWordingIssues(approved.project,{...personalClosing,signOffOverride:"[Your Name]"}).length);
+  assert.ok(domain.weddingWordingIssues(approved.project,{...personalClosing,bodyOverride:" \u200B "}).length);
+
   const editing = harness();
   editing.deferMutationRender();
   tree = editing.render();

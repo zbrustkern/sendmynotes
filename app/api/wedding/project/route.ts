@@ -4,7 +4,7 @@ import { WEDDING_DAY } from '@/lib/wedding/domain';
 import { normalizeWeddingRecoveryEmail, sendWeddingDeviceRecoveryEmail } from '@/lib/wedding/email';
 import {studioProfile, studioProfileId} from '@/lib/wedding/profiles';
 import { studioCookieName, requestStudio, studioSessionCookie, WEDDING_DEVICE_COOKIE, WEDDING_PRIVATE_HEADERS, isWeddingFounderCohortRequest, assertWeddingActorInTransaction, assertWeddingOrigin, assertWeddingRuntime, newWeddingSecret, readWeddingBody, requireWeddingActor, setWeddingCookie, weddingCookie, weddingErrorResponse, weddingIdentity, weddingJson, weddingProjectRef, WeddingError } from '@/lib/wedding/server';
-import { confirmSuggestions, acceptWeddingAddress, approveWeddingHouseholds, changeWeddingGrant, claimWeddingMembership, createWeddingProject, exportWeddingTracker, extendWeddingProject, importWeddingHouseholds, inviteWeddingMember, redeemWeddingInvite, revokeWeddingInvite, revokeWeddingSession, saveWeddingHousehold, saveWeddingProject, weddingState } from '@/lib/wedding/project';
+import { rememberWeddingSelection, confirmSuggestions, acceptWeddingAddress, approveWeddingHouseholds, changeWeddingGrant, claimWeddingMembership, createWeddingProject, exportWeddingTracker, extendWeddingProject, importWeddingHouseholds, inviteWeddingMember, redeemWeddingInvite, revokeWeddingInvite, revokeWeddingSession, saveWeddingHousehold, saveWeddingProject, weddingState } from '@/lib/wedding/project';
 import { issueWeddingPilot } from '@/lib/wedding/pilot';
 import {editWeddingSelection} from '@/lib/wedding/project-commands';
 import { enforceWeddingNetworkRateLimit } from '@/lib/wedding/rate-limit';
@@ -101,22 +101,7 @@ export async function POST(req:Request) {
     }
     const actor=await requireWeddingActor(req,body.action==='export'?'export':'edit');
     switch(body.action){
-      case 'rememberSelection': {
-        const rows = body.rows;
-        if (body.projectId !== actor.projectId || !Array.isArray(rows) || rows.length>250 ||
-            rows.some(row=>typeof row?.id!=='string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(row.id) ||
-              !Number.isSafeInteger(row.revision) || row.revision<0) ||
-            new Set(rows.map(row=>row.id)).size !== rows.length)
-          throw new WeddingError('invalid_selection','Review your selection again.');
-        await firestoreDb.runTransaction(async tx=>{
-          const {project}=await assertWeddingActorInTransaction(tx,actor);
-          if (project.activeBatchId) throw new WeddingError('locked','Finish or cancel checkout first.',409);
-          tx.update(weddingProjectRef(actor.projectId).collection('members').doc(actor.actorId),{
-            reviewSelection:rows.map(({id,revision})=>({id,revision}))
-          });
-        });
-        return weddingJson({saved:true});
-      }
+      case 'rememberSelection': return weddingJson(await rememberWeddingSelection(actor,body));
       case 'saveProject':extra=await saveWeddingProject(actor,body);break;
       case 'previewProject':return weddingJson(await saveWeddingProject(actor,body,true));
       case 'saveHousehold':extra=await saveWeddingHousehold(actor,body);break;

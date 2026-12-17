@@ -123,7 +123,7 @@ export function CardPanel({
   const waitingForProof=!!visibleProof && !needsProof && loadedFront!==visibleProof.url;
   const people = p.profile === "wedding" ? "guests" : "recipients";
   const nextStep = (state.households.length ? "view " : "add ") + people;
-  const primaryAction = needsProof ? "Review card proof" : "Save card and " + nextStep;
+  const primaryAction = needsProof ? "Review card proof" : visibleProof && modified ? "Accept proof and " + nextStep : "Save card and " + nextStep;
   const editor = useRef<HTMLElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const problem = useRef<HTMLDivElement>(null);
@@ -315,7 +315,15 @@ export function CardPanel({
     const key=draftKey;
     if(prepared.current?.key!==key){
       const sourceField=weddingArtworkPreset(source.assetId) ? {presetId:source.assetId} : {assetId:source.assetId};
-      const proof=await postWedding<Asset>('artwork',{action:'compose',...sourceField,...crop});
+      const controller = new AbortController();
+      const timeout = setTimeout(()=>controller.abort(), 45000);
+      const proof=await weddingRequest<Asset>("artwork", {
+        method:"POST", signal:controller.signal, headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action:"compose",...sourceField,...crop}),
+      }).catch(error=>{
+        if (controller.signal.aborted) throw new Error("Your proof took too long. Your edits are here. Choose Review card proof to retry.");
+        throw error;
+      }).finally(()=>clearTimeout(timeout));
       prepared.current={key,proof};
     }
     setProofView(prepared.current);setShowTrim(false);setTool('Preview card');
@@ -497,6 +505,7 @@ export function CardPanel({
           <label className="wed-safe-toggle"><input type="checkbox" checked={showTrim} onChange={e=>setShowTrim(e.target.checked)}/>Show trim guide</label>
           {showTrim && <p className="wed-meta">Keep lettering inside the line, ¼ inch from trim. The line will not print.</p>}
         </fieldset>}
+        {tool==='Crop' && fit==='cover' && <p className="wed-meta">Fill may trim the edges. Choose Fit whole photo to keep the entire image.</p>}
         {tool==='Preview card' && <p className="wed-meta" role="status">{visibleProof?'Check the front, inside and back. You can still edit your card.':'Your saved front is shown. Compare all three sides before continuing.'}</p>}
         </div>
 
@@ -609,7 +618,8 @@ export function CardPanel({
 
         <h3>Handwriting style</h3>
         <p className="wed-meta">
-          Your message is written in real pen and ink.
+          Your message is written in real pen and ink. Approvals cover your words.
+          Changing handwriting can change line breaks. Check the fit again in Your words.
         </p>
         <div role="radiogroup" aria-label="Handwriting style">
           <div className="wed-font-grid">

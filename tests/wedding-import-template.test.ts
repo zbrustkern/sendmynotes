@@ -143,6 +143,15 @@ async function main() {
     row.country==="US" && row.insideNames===greetings[i%4]));
   assert.equal(reviewImport([{...input[0],state:"ON",country:"CA",zip:"M5V 3L9"}],[],true)[0].row.country,"CA");
   assert.equal(reviewImport([{...input[0],zip:"0210"}],[],true)[0].row.country,"");
+  assert.equal(suggestGreetingName("Mr. and Mrs. David Rivera"),"Mr. and Mrs. Rivera");
+  assert.equal(suggestGreetingName("Anthony Rivera, Jr."),"");
+  assert.equal(suggestGreetingName("Mr. and Mrs. Jay De Leon"),"");
+  const priorAddress={address1:input[0].street1,address2:"",city:"Boston",zip:"02108",state:"MA",country:"US"};
+  const mixed=reviewImport([input[0],{...input[0],id:"other"}, {...input[1],zip:"6270"},
+    {...input[2],state:"ON",country:"CA",zip:"M5V 3L9"}],
+    [{envelopeName:input[0].envelopeName,address:priorAddress,sourceHouseholdId:"another-file"}],true);
+  assert.deepEqual(mixed.map(x=>x.status),["Already in project — preserved","Duplicate in file","New · Needs address","New"]);
+  assert.ok(mixed[2].invalidZip && !mixed[2].row.country && mixed[3].international);
   const legacy=input.map(r=>importPatch(r,input));
   assert.equal((await P.importWeddingHouseholds(actor,{importId:"legacy",rows:legacy})).imported,10);
   const oldState=await P.weddingState(actor);

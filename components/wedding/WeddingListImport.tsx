@@ -293,6 +293,7 @@ export default function WeddingListImport({
   const review = reviewImport(rows, existingHouseholds, includeUS);
   const additions = review.filter(item => !item.existing && !item.duplicate);
   const repeatedRows = review.filter(item => item.duplicate);
+  const preserved = review.filter(item => item.existing);
   const usRows = additions.filter(item => item.likelyUS);
   const overCapacity = existingHouseholds.length + additions.length > 250;
   const current = rows.find((r) => r.id === rowId);
@@ -430,14 +431,14 @@ export default function WeddingListImport({
         <fieldset disabled={busy}>
           <legend id="wed-import-review">Review your imported list</legend>
           <p>
-            Found {pluralize(rows.length, "envelope")} (
-            {pluralize(preview.counts.guests, studio.recipient)}) in your list.
+            {pluralize(preview.counts.sourceRows, "source row")} · {pluralize(rows.length, "envelope")}
+            {preview.exceptions.length > 0 && " · " + pluralize(preview.exceptions.length, "notice") + " below"}
           </p>
-          {!!matches.length && (
+          {!!preserved.length && (
             <details open>
               <summary>
-                {pluralize(matches.length, studio.recipient)}{" "}
-                {matches.length === 1 ? "is" : "are"} already in this project
+                {pluralize(preserved.length, studio.recipient)}{" "}
+                {preserved.length === 1 ? "is" : "are"} already in this project
               </summary>
               <p>
                 Their saved names, notes and addresses will be kept. Open a
@@ -768,24 +769,26 @@ export default function WeddingListImport({
               <p role="status">
                 {additions.length} new · {additions.filter(item=>item.addressIssue).length} addresses to check ·{" "}
                 {additions.filter(({row})=>!row.insideNames && !row.body.trim()).length} greetings to complete ·{" "}
-                {repeatedRows.length} duplicates skipped
+                {preserved.length} already in project · {repeatedRows.length} duplicates in file
               </p>
-              {!!repeatedRows.length && <p className="wed-notice">
-                These names and addresses already appear in your project or this file. Edit a row to correct it.{" "}
-                {repeatedRows.map(({row})=>rowLabel(row)+" ("+row.source+")").join(", ")}
-              </p>}
-              {!!additions.length && <>
+              {review.some(r=>r.international && !r.existing && !r.duplicate) &&
+                <p>International mailing adds $5 per eligible envelope when selected for payment.</p>}
+              {!!review.length && <>
                 <h4>Check your envelopes and greetings</h4>
                 <p className="wed-meta">Confirming the list accepts these suggestions. You’ll approve the notes separately. Gifts and details are for your reference.</p>
                 <ul className="wed-list wed-scroll">
-                  {additions.map(({row,addressIssue})=><li key={row.id}>
-                    <button type="button" onClick={()=>{setRowId(row.id);requestAnimationFrame(()=>document.getElementById("wed-row-editor")?.focus());}}>
-                      {rowLabel(row)} · Edit
-                    </button>
-                    <div>{row.body.trim() ? row.body : row.insideNames ? "Dear "+row.insideNames+"," : "Choose a greeting in Words"}</div>
-                    <small>{[row.street1,row.street2,row.city,row.state,row.zip,row.country].filter(Boolean).join(" ")}
-                      {addressIssue && " · Check address"}{row.alreadyThanked && " · Already thanked"}
-                    </small>
+                  {review.map(({row,existing,duplicate,status,invalidZip,international})=><li key={row.id}>
+                    <small>{row.sources.join(", ") || row.source} · {status}</small>
+                    <div><button type="button" onClick={()=>{setRowId(row.id);requestAnimationFrame(()=>document.getElementById("wed-row-editor")?.focus());}}>
+                      {rowLabel(row)} · Edit incoming row
+                    </button></div>
+                    {!existing && !duplicate && <>
+                      <div>{row.body.trim() ? row.body : row.insideNames ? "Dear "+row.insideNames+"," : "Choose a greeting in Words"}</div>
+                      <small>{[row.street1,row.street2,row.city,row.state,row.zip,row.country].filter(Boolean).join(" ")}
+                        {invalidZip && " · Enter a five-digit ZIP or ZIP+4 for a U.S. address"}
+                        {international && " · +$5 international mailing"}{row.alreadyThanked && " · Already thanked"}
+                      </small>
+                    </>}
                   </li>)}
                 </ul>
               </>}

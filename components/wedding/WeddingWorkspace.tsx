@@ -60,6 +60,9 @@ export function WeddingWorkspace({
   const landing = entryProfile(profile, occasion);
   const [tourId,setTourId] = useState<string | null>(null);
   const starting = useRef(false);
+  const [startChoice,setStartChoice] = useState<{sample:boolean; projectId:string} | null>(null);
+  const choiceRef = useRef<HTMLElement>(null);
+  useEffect(() => { if (startChoice) choiceRef.current?.focus(); }, [startChoice]);
   const errorRef = useRef<HTMLParagraphElement>(null);
   const receiptEmail = useRef("");
   const [saved, setSaved] = useState<{id:string;count:number;updatedAt:number;occasion?:GroupOccasion}[]|null>(null);
@@ -114,15 +117,18 @@ export function WeddingWorkspace({
     }
     return true;
   }, []);
+  const refreshSequence = useRef(0);
   const apply = useCallback((data: APIResult) => {
+    ++refreshSequence.current; // A mutation supersedes any earlier read.
     if (data.project && data.households && data.actor && mounted.current) {
       scopeProject(data.project.id);
       flushSync(() => setState(data as Snapshot));
     }
   }, []);
   const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
     const data = await weddingRequest<Snapshot>("project");
-    apply(data);
+    if (sequence === refreshSequence.current) apply(data);
   }, [apply]);
   const mutate = useCallback(
     async (action: string, payload: Record<string, unknown> = {}) => {
@@ -411,7 +417,7 @@ export function WeddingWorkspace({
     }
   }
 
-  async function start(sample: boolean) {
+  async function start(sample: boolean, confirmedProjectId?: string) {
     if (starting.current) return;
     starting.current = true;
     setBusy(true);
@@ -425,9 +431,12 @@ export function WeddingWorkspace({
           throw new Error("This project changed. Reopen it before starting another project.");
         }
         keepCurrent = !untouchedSample(current.project,current.households);
-        if (keepCurrent &&
-            !window.confirm("Start another project? You can reopen this one under Saved projects in this browser while your private session is valid.")) return;
+        if (keepCurrent && confirmedProjectId !== current.project.id) {
+          setStartChoice({sample,projectId:current.project.id});
+          return;
+        }
       }
+      setStartChoice(null);
       const invited = Boolean(fragment.current);
       const d = await postWedding<APIResult>("project", {
         action: "create", sample,
@@ -532,6 +541,19 @@ export function WeddingWorkspace({
           <span>{studio.label}</span>
         </div>
       </header>
+      {startChoice && state?.project.id===startChoice.projectId && (
+        <section ref={choiceRef} tabIndex={-1} aria-labelledby="start-title" className="wed-notice">
+          <h2 id="start-title">{startChoice.sample ? "Open a fresh sample?" : "Start a new project?"}</h2>
+          <p>You can reopen your current project under Saved projects on this browser while your private session is valid.</p>
+          <div className="wed-actions">
+            <button type="button" disabled={busy} onClick={()=>setStartChoice(null)}>Keep current project</button>
+            <button type="button" className="wed-primary" disabled={busy}
+              onClick={()=>void start(startChoice.sample,startChoice.projectId)}>
+              {startChoice.sample ? "Yes, open a sample" : "Yes, start new"}
+            </button>
+          </div>
+        </section>
+      )}
       {error && <p role="alert" ref={errorRef} tabIndex={-1} className="wed-notice">
         {error}{" "}
         <button onClick={()=>setError("")}>Dismiss</button>
@@ -1004,6 +1026,7 @@ export function WeddingWorkspace({
             )}
             {step === 3 && (
               <ReviewPanel
+                key={state.project.id+":"+state.actor.actorId}
                 {...props}
                 onAddRecipients={() => void navigate(1)}
                 registerFlush={registerFlush}

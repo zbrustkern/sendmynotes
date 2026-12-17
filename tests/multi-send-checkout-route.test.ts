@@ -54,6 +54,16 @@ await withSafeTestHarness(async () => {
   assert.equal((await noBody.json()).code, "NOTE_REQUIRED");
   const noZip = await POST(request({ ...single, recipientAddress:{ ...address, zip:"6060" } }));
   assert.equal(noZip.status,400);
+  for (const name of ["Sarah", "Lee"]) {
+    const wrong = structuredClone(payload);
+    wrong.multiSend.note.salutation = "Dear " + name + ",";
+    wrong.multiSend.recipients[1].greeting = {mode:"inherit"};
+    const response = await POST(request(wrong));
+    assert.equal(response.status,400);
+    const result = await response.json();
+    assert.equal(result.code,"RECIPIENT_GREETING_MISMATCH");
+    assert.equal(result.recipientId,"recipient_1");
+  }
   const unconfirmed = structuredClone(payload);
   delete unconfirmed.multiSend.recipients[1].householdAcknowledgedWith;
   const rejected = await POST(request(unconfirmed));

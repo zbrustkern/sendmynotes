@@ -1,3 +1,4 @@
+import {quoteAfterReview} from "./support/wedding-selection";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
@@ -261,19 +262,89 @@ async function main() {
       }
       return { actor, ref, sel };
     }
+    // Sprint 0046 B: raw production contract, without the finance review helper.
+    {
+      const {rememberWeddingSelection,weddingState}=await import("../lib/wedding/project");
+      const {actor,ref,sel}=await setup(3);
+      const save=(rows:typeof sel,version:unknown,who=actor)=>rememberWeddingSelection(who,{
+        projectId:actor.projectId,projectRevision:1,expectedSelectionVersion:version,rows});
+      const quote=(rows:typeof sel,version?:number,hash?:string,who=actor)=>
+        C.quoteWeddingSelection(who,rows,hash,undefined,{selectionVersion:version});
+      assert.equal((await weddingState(actor)).reviewSelection,null);
+      await assert.rejects(quote(sel),{code:"selection_conflict"});
+      await assert.rejects(save(sel,undefined),{code:"selection_conflict"});
+      await save(sel,0);
+      const {POST:checkoutRoute}=await import("../app/api/wedding/checkout/route");
+      const {POST:projectRoute}=await import("../app/api/wedding/project/route");
+      const {weddingHash}=await import("../lib/wedding/hash");
+      const token="e".repeat(64);
+      await db.collection("weddingSessions").doc(weddingHash(token)).set({projectId:actor.projectId,actorId:actor.actorId,expiresAt:Date.now()+86400000,revoked:false});
+      const request=(body:unknown)=>new NextRequest("http://localhost/api/wedding/checkout",{method:"POST",headers:{host:"localhost",origin:"http://localhost","content-type":"application/json",cookie:"smn_wedding_session="+token},body:JSON.stringify(body)});
+      const rawMissing=await checkoutRoute(request({action:"quote",selection:sel}));
+      assert.equal(rawMissing.status,409,JSON.stringify(await rawMissing.clone().json()));
+      const apiQuote=await checkoutRoute(request({action:"quote",selection:sel,selectionVersion:1}));
+      assert.equal(apiQuote.status,200,JSON.stringify(await apiQuote.clone().json()));
+      const oldWrite=await projectRoute(request({action:"rememberSelection",projectId:actor.projectId,rows:sel}));
+      assert.equal(oldWrite.status,409);
+      const old=await quote(sel,1);
+      await save([],1); // Tab B clears three while A holds the $27 quote.
+      for(const rows of [sel,sel.slice(0,1)]) {
+        await assert.rejects(save(rows,1),{code:"selection_conflict"});
+        await assert.rejects(quote(rows,1),{code:"selection_conflict"});
+        await assert.rejects(quote(rows,1,old.quote.id),{code:"selection_conflict"});
+      }
+      assert.deepEqual((await weddingState(actor)).reviewSelection,[]);
+      await save(sel.slice(0,1),2);
+      const one=await quote(sel.slice(0,1),3);
+      assert.equal(one.quote.totalCents,900);
+      await save(sel.slice(1,2),3); // Same count, different person.
+      await assert.rejects(quote(sel.slice(0,1),3,one.quote.id),{code:"selection_conflict"});
+      await assert.rejects(quote(sel.slice(0,1),4),{code:"selection_conflict"});
+      await assert.rejects(save([{...sel[1],revision:99}],4),{code:"selection_conflict"});
+      const partner={...actor,actorId:"partner",role:"editor" as const,canPay:true,verified:true,uid:"partner-uid",sessionId:randomUUID()};
+      await ref.collection("members").doc("partner").set({id:"partner",role:"editor",uid:"partner-uid",revoked:false,canPay:true});
+      await db.collection("weddingSessions").doc(partner.sessionId!).set({projectId:actor.projectId,actorId:"partner",expiresAt:Date.now()+86400000,revoked:false});
+      await assert.rejects(quote(sel.slice(1,2),4,undefined,partner),{code:"selection_conflict"});
+      await save(sel.slice(2),0,partner);
+      const other=await quote(sel.slice(2),1,undefined,partner);
+      const reserved=await quote(sel.slice(2),1,other.quote.id,partner);
+      // Gemini race: A is still in Review when B reserves. No delayed write or quote can win.
+      await assert.rejects(save([],4),{code:"checkout_reserved"});
+      await assert.rejects(quote(sel.slice(1,2),4),{code:"locked"});
+      await assert.rejects(quote(sel.slice(1,2),4,one.quote.id));
+      const retried=await C.quoteWeddingSelection(partner,sel.slice(2),other.quote.id);
+      assert.ok("batchId" in reserved && "batchId" in retried);
+      assert.equal(retried.batchId,reserved.batchId,
+        "Frozen checkout retries remain valid even for a legacy client without a selection version");
+      await C.cancelWeddingBatch(partner,reserved.batchId!);
+      assert.deepEqual((await weddingState(actor)).reviewSelection,sel.slice(1,2));
+      assert.deepEqual((await weddingState(partner)).reviewSelection,sel.slice(2));
+      const racing=await Promise.allSettled([save(sel.slice(0,1),4),save([],4)]);
+      assert.equal(racing.filter(r=>r.status==="fulfilled").length,1,"Only one same-version write can commit");
+      const latest=await weddingState(actor);
+      assert.equal(latest.reviewSelectionVersion,5);
+      const current=latest.reviewSelection!;
+      if(current.length) {
+        await ref.collection("households").doc(current[0].id).update({revision:2});
+        await assert.rejects(quote(current,5),/changed/);
+      }
+      const {id:authorizationHash,...authorizedQuote}=other.quote;
+      assert.equal(authorizationHash,digest([actor.projectId,authorizedQuote]),"Selection authorization retains the frozen quote integrity format");
+      console.log("PASS selection CAS, stale quote/reserve, same-count swap, reload, editor isolation, reservation lock and frozen retry");
+    }
     async function reserve(
       actor: WeddingActor,
       sel: Array<{ id: string; revision: number }>,
       code?: string,
     ) {
-      const { quote } = await C.quoteWeddingSelection(actor, sel, undefined, code);
+      const { quote } = await quoteAfterReview(actor, sel, undefined, code);
       await assert.rejects(
-        C.quoteWeddingSelection(actor, sel, "changed", code),
+        quoteAfterReview(actor, sel, "changed", code),
         /changed/,
       );
       const results = await Promise.all([
-        C.quoteWeddingSelection(actor, sel, quote.id, code),
-        C.quoteWeddingSelection(actor, sel, quote.id, code),
+        quoteAfterReview(actor, sel, quote.id, code),
+        quoteAfterReview(actor, sel, quote.id, code),
       ]);
       const batchId = "batchId" in results[0] ? results[0].batchId : "";
       assert.ok(batchId);
@@ -306,9 +377,9 @@ async function main() {
       const { actor, sel, ref } = await setup(1);
       const sender = (await ref.get()).data()!.returnAddress;
       await ref.update({ returnAddress: { ...sender, zip: "0210" } });
-      await assert.rejects(C.quoteWeddingSelection(actor, sel), /ZIP/);
+      await assert.rejects(quoteAfterReview(actor, sel), /ZIP/);
       await ref.update({ returnAddress: sender });
-      const realQuote = await C.quoteWeddingSelection(actor, sel);
+      const realQuote = await quoteAfterReview(actor, sel);
       await assert.rejects(
         C.quoteWeddingSelection(actor, [{ id: "sample_001", revision: 1 }]),
         { code: "sample_recipient" },
@@ -320,7 +391,7 @@ async function main() {
       assert.equal((await ref.get()).data()?.activeBatchId, null);
       assert.equal(paidCalls, 0);
       await ref.update({ profile: "corporate" });
-      const reserved = await C.quoteWeddingSelection(actor, sel, realQuote.quote.id);
+      const reserved = await quoteAfterReview(actor, sel, realQuote.quote.id);
       assert.ok("batchId" in reserved);
       assert.equal(reserved.studioProfile, "corporate");
       await ref.update({ profile: "kids" });
@@ -341,8 +412,8 @@ async function main() {
       const link = { utmSource: "instagram", utmMedium: "organic_social", utmCampaign: "weekly", utmContent: "intro", landingPath: "/thank-you", observedAt: Date.now() };
       const options = { attribution: { ...link, landingPath: "/thank-you?token=strip" }, socialAttribution: { state: "tagged", last: link } };
       const firstSelection = sel.slice(0, 1);
-      const { quote } = await C.quoteWeddingSelection(actor, firstSelection);
-      const initial = await C.quoteWeddingSelection(actor, firstSelection, quote.id, undefined, options);
+      const { quote } = await quoteAfterReview(actor, firstSelection);
+      const initial = await quoteAfterReview(actor, firstSelection, quote.id, undefined, options);
       assert.ok("batchId" in initial);
       const original = (await C.weddingBatchRef(initial.batchId).get()).data()!;
       assert.ok(original.checkoutLineageId);
@@ -350,7 +421,7 @@ async function main() {
       assert.equal(original.attribution.landingPath, "/thank-you");
       assert.equal(original.attribution.utmContent, "intro");
       await C.cancelWeddingBatch(actor, initial.batchId);
-      const renewed = await C.quoteWeddingSelection(actor, firstSelection, quote.id, undefined, options);
+      const renewed = await quoteAfterReview(actor, firstSelection, quote.id, undefined, options);
       assert.ok("batchId" in renewed);
       const retry = (await C.weddingBatchRef(renewed.batchId).get()).data()!;
       assert.notEqual(renewed.batchId, initial.batchId);
@@ -367,8 +438,8 @@ async function main() {
       assert.equal((await ref.get()).data()?.pendingSocialCheckout, null);
       await ref.update({ attribution: link, socialAttribution: options.socialAttribution });
       const otherSelection = sel.slice(1);
-      const otherQuote = await C.quoteWeddingSelection(actor, otherSelection);
-      const next = await C.quoteWeddingSelection(actor, otherSelection, otherQuote.quote.id);
+      const otherQuote = await quoteAfterReview(actor, otherSelection);
+      const next = await quoteAfterReview(actor, otherSelection, otherQuote.quote.id);
       assert.ok("batchId" in next);
       const separate = (await C.weddingBatchRef(next.batchId).get()).data()!;
       assert.notEqual(separate.checkoutLineageId, original.checkoutLineageId);
@@ -444,8 +515,8 @@ async function main() {
       const id = await seedWeddingCredit(actor, code);
       const { promotionUsageRef } = await import("../lib/promotions-v2-store");
       const foreign = await setup(1, false);
-      await assert.rejects(C.quoteWeddingSelection(foreign.actor,foreign.sel,undefined,code), /unavailable/);
-      const sample = await C.quoteWeddingSelection(actor,sel,undefined,code);
+      await assert.rejects(quoteAfterReview(foreign.actor,foreign.sel,undefined,code), /unavailable/);
+      const sample = await quoteAfterReview(actor,sel,undefined,code);
       assert.equal(sample.quote.totalCents, 33500);
       const one = await reserve(actor,sel.slice(0,20),code);
       assert.equal(one.quote.totalCents,13000);
@@ -498,7 +569,7 @@ async function main() {
         second.batchId,
       );
       await assert.rejects(
-        C.quoteWeddingSelection(actor, sel.slice(98)),
+        quoteAfterReview(actor, sel.slice(98)),
         /review/,
       );
       if (mixed) {
@@ -576,9 +647,9 @@ async function main() {
           expiresAt: Date.now() + 86400000,
           revoked: false,
         });
-      const { quote } = await C.quoteWeddingSelection(partner, sel);
+      const { quote } = await quoteAfterReview(partner, sel);
       await assert.rejects(
-        C.quoteWeddingSelection(partner, sel, quote.id),
+        quoteAfterReview(partner, sel, quote.id),
         /permission/,
       );
       await m.update({ canPay: true });
@@ -606,7 +677,7 @@ async function main() {
     {
       // Simulate an open eleven-card checkout from the prior release.
       const {actor,sel} = await setup(11);
-      const {quote} = await C.quoteWeddingSelection(actor,sel);
+      const {quote} = await quoteAfterReview(actor,sel);
       assert.equal(quote.totalCents,8700);
       const {id:_id,...base} = quote;
       const frozen = {...base, pricingVersion: LEGACY_WEDDING_PRICE_VERSION,
@@ -614,13 +685,13 @@ async function main() {
         baseCents:8250,totalCents:8250,lines:base.lines.map(line=>({...line,
           components:{card:750,internationalMailing:0},baseCents:750,listedCents:750,totalCents:750}))};
       const previous = {...frozen,id:digest([actor.projectId,frozen])};
-      await assert.rejects(C.quoteWeddingSelection(actor,sel,previous.id),/changed/);
-      const created = await C.quoteWeddingSelection(actor,sel,quote.id);
+      await assert.rejects(quoteAfterReview(actor,sel,previous.id),/changed/);
+      const created = await quoteAfterReview(actor,sel,quote.id);
       assert.ok("batchId" in created);
       const id = created.batchId;
       await C.weddingBatchRef(id).update({quote:previous});
-      await assert.rejects(C.quoteWeddingSelection(actor,sel.slice(1),previous.id), /existing checkout/);
-      assert.equal((await C.quoteWeddingSelection(actor,sel,previous.id)).quote.totalCents,8250);
+      await assert.rejects(quoteAfterReview(actor,sel.slice(1),previous.id), /existing checkout/);
+      assert.equal((await quoteAfterReview(actor,sel,previous.id)).quote.totalCents,8250);
       await C.advanceWeddingPreparation(actor,id);
       await C.issueWeddingIntent(actor,id);
       const stored = (await C.weddingBatchRef(id).get()).data()!;
@@ -686,7 +757,7 @@ async function main() {
       await assert.rejects(planService.approveProjectPricePlan(actor.projectId,"stale",expiresAt,"operator",rate), /changed/);
       const plan = await planService.approveProjectPricePlan(actor.projectId,review.digestId,expiresAt,"operator",rate);
       assert.equal(plan.unitCents, quantity === 100 ? 650 : 700);
-      await assert.rejects(C.quoteWeddingSelection(actor,sel.slice(0,1),undefined,"EXTRA"), /already have a saved/);
+      await assert.rejects(quoteAfterReview(actor,sel.slice(0,1),undefined,"EXTRA"), /already have a saved/);
       const initial = await reserve(actor,sel.slice(0,nowCount));
       assert.equal(initial.quote.baseCents, quantity === 100 ? 62400 : 33600);
       assert.equal(initial.quote.savedPlan?.revision,1);
@@ -709,15 +780,15 @@ async function main() {
       const initial = await planService.inspectProjectPricePlan(actor.projectId,700);
       await planService.approveProjectPricePlan(actor.projectId,initial.digestId,deadline,"operator",700);
       await extra.update({excluded:false});
-      assert.equal((await C.quoteWeddingSelection(actor, sel.slice(-1))).quote.totalCents,900);
-      await assert.rejects(C.quoteWeddingSelection(actor,[sel[0],sel[26]]), /separately/);
+      assert.equal((await quoteAfterReview(actor, sel.slice(-1))).quote.totalCents,900);
+      await assert.rejects(quoteAfterReview(actor,[sel[0],sel[26]]), /separately/);
       const extended = await planService.inspectProjectPricePlan(actor.projectId,700);
       await planService.approveProjectPricePlan(actor.projectId,extended.digestId,deadline,"operator",700);
-      assert.equal((await C.quoteWeddingSelection(actor,sel.slice(-1))).quote.totalCents,700);
+      assert.equal((await quoteAfterReview(actor,sel.slice(-1))).quote.totalCents,700);
       const addressRecord = ref.collection("households").doc(sel[26].id);
       const old = (await addressRecord.get()).data()!;
       await addressRecord.update({address:{...old.address,address1:"22 Example Ave"}});
-      assert.equal((await C.quoteWeddingSelection(actor,sel.slice(-1))).quote.totalCents,700);
+      assert.equal((await quoteAfterReview(actor,sel.slice(-1))).quote.totalCents,700);
       const booked = await reserve(actor,sel.slice(-1));
       assert.equal((await ref.get()).data()?.activePricePlanCount,1);
       await C.cancelWeddingBatch(actor,booked.batchId);
@@ -726,9 +797,9 @@ async function main() {
       const project = (await ref.get()).data() as WeddingProject;
       const changed = {...old, firstName:"New",envelopeName:"New Person"};
       await addressRecord.update({...changed,approvedFingerprint:weddingApprovalFingerprint(project,changed as ReturnType<typeof newWeddingHousehold>)});
-      assert.equal((await C.quoteWeddingSelection(actor,sel.slice(-1))).quote.totalCents,900);
+      assert.equal((await quoteAfterReview(actor,sel.slice(-1))).quote.totalCents,900);
       await ref.update({pricePlan: {...project.pricePlan, expiresAt: Date.now()-1}});
-      assert.equal((await C.quoteWeddingSelection(actor,sel.slice(0,1))).quote.totalCents,900);
+      assert.equal((await quoteAfterReview(actor,sel.slice(0,1))).quote.totalCents,900);
     }
     console.log(
       "Verified frozen Stripe/Firestore fixture batches, exact refund, consented tax examples, replay, closed-browser settlement and payment revocation.",

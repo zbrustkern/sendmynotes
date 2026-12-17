@@ -5,7 +5,7 @@ import { ArrowLeft, Shield, Scale } from "lucide-react";
 
 export const metadata = {
   title: "Terms of Service & Consumer Notice — sendmynotes.com",
-  description: "Terms of service, fulfillment policies, postal delivery notices, and limitation of liability for Aster & Blanche Press and sendmynotes.com.",
+  description: "Terms of service, fulfillment policies, postal delivery notices, and limitation of liability for SendMyNotes.",
 };
 
 export default function TermsPage() {

@@ -478,14 +478,28 @@ export function EntryPrototypeClient({
     const current = draft.multiSend;
     if (current) return;
     const makeId = () => crypto.randomUUID();
-    const firstRecipientId = makeId();
+    // When a pair collapsed, the survivor's custom line was displayed in the
+    // single-card editor. Restore that line as personal when expanding again.
+    const firstAddress = toAddressDraft(recipient);
+    const prior = draft.multiSendUndo?.recipients.find(r =>
+      r.address.name === firstAddress.name && r.address.addressLine1 === firstAddress.addressLine1 &&
+      (r.address.addressLine2 || "") === firstAddress.addressLine2 && r.address.zip === firstAddress.zip &&
+      r.address.city === firstAddress.city && r.address.state === firstAddress.state &&
+      (r.address.country || "US") === firstAddress.country);
+    const personal = prior?.greeting.mode === "custom" && prior.greeting.text === salutation ? prior.greeting : null;
+    const sharedGreeting = personal ? draft.multiSendUndo?.note.salutation || "" : salutation;
+    if (personal) {
+      setSalutation(sharedGreeting);
+      dispatch({type:"UPDATE_NOTE", payload:{salutation:sharedGreeting}});
+    }
+    const firstRecipientId = prior?.id || makeId();
     dispatch({ type: "SET_MULTI_SEND", payload: {
       version: 1,
       checkoutId: makeId(),
       originWasDeferred: wasDeferred,
-      note: { ...draft.note, salutation, signOff },
+      note: { ...draft.note, salutation:sharedGreeting, signOff },
       recipients: [
-        { id: firstRecipientId, address: toAddressDraft(recipient), greeting: { mode: "inherit" } },
+        { id: firstRecipientId, address: firstAddress, greeting: personal || { mode: "inherit" } },
       ],
     } });
     trackJourneyEvent("multi_send_started", { recipientCount: 1, fromDeferred: wasDeferred });
@@ -1745,7 +1759,7 @@ export function EntryPrototypeClient({
         const m = greetingMismatches[0];
         setMultiSendPreviewId(m.recipientId);
         setAddressValidationError(
-          `Check the inside greeting for ${m.recipientDisplayName} — it still uses ${m.matchedRecipientDisplayName}'s name (“${m.defaultGreeting}”). Personalize their greeting or confirm keeping it before checkout.`
+          `Check the inside greeting for ${m.recipientDisplayName} — it still says “${m.defaultGreeting}”. Personalize their greeting or confirm keeping it before checkout.`
         );
         if (typeof document !== "undefined") {
           const el = document.querySelector(`[data-testid="multi-send-greeting-mismatch-${m.recipientIndex}"]`) as HTMLElement | null;
@@ -2008,7 +2022,7 @@ export function EntryPrototypeClient({
           return false;
         }
         const erroredRecipient = typeof data.recipientId === "string" ? draft.multiSend?.recipients.find(r => r.id === data.recipientId) : undefined;
-        if (erroredRecipient && ["RECIPIENT_MESSAGE_TOO_LONG","RECIPIENT_NOTE_INVALID"].includes(data.code)) {
+        if (erroredRecipient && ["RECIPIENT_MESSAGE_TOO_LONG","RECIPIENT_NOTE_INVALID","RECIPIENT_GREETING_MISMATCH"].includes(data.code)) {
           setReviewEditGreetingId(erroredRecipient.id);
           setAddressValidationError(data.error || `Review ${erroredRecipient.address.name || "this recipient"}'s greeting.`);
           setStep("address"); dispatch({ type: "SET_STEP", payload: "address" });
@@ -2652,7 +2666,7 @@ export function EntryPrototypeClient({
                   editAddressId={editBatchAddressId} onAddressEditConsumed={() => setEditBatchAddressId(null)}
                   selectedPreviewId={multiSendPreviewId}
                   unsavedGuard={(unsaved, focus) => { multiSendUnsavedRef.current = unsaved; multiSendEditorFocusRef.current = focus || null; if (!unsaved && addressValidationError?.includes("Save or cancel the open recipient editor")) setAddressValidationError(null); }} />}
-                {!draft.multiSend && draft.multiSendUndo && <button type="button" className="text-sm font-semibold text-emerald-800 underline" onClick={() => { setSalutation(draft.multiSendUndo?.note.salutation || ""); dispatch({type:"RESTORE_MULTI_SEND_UNDO"}); }}>Undo recipient change</button>}
+                {!draft.multiSend && draft.multiSendUndo && <button type="button" className="text-sm font-semibold text-emerald-800 underline" onClick={undoRecipientRemoval}>Undo recipient change</button>}
               </>}
               hideFixedActionBar={true}
               recipient={recipient}

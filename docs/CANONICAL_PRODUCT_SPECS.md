@@ -30,7 +30,7 @@ does not claim the current storefront has been corrected.
 | Actual supplier charge | **$4.88 per single domestic card**, including **$3.75 card + $0.82 postage + $0.31 tax** in the reviewed orders. | Founder confirmation November 9 and actual Handwrytten order receipts dated November 4 and 7. These are actual observed charges, not catalog estimates; recheck if destination, taxes, pricing or product changes. |
 | Stripe fee | **$0.56 on an undiscounted $9.00 single-card charge.** | Founder-confirmed November 9. Do not apply this fixed amount to discounted, international or multi-card payments. |
 | Single-card contribution | **$3.56 / 39.6%** after the confirmed supplier and Stripe charges. | Arithmetic: $9.00 − $4.88 − $0.56. Before advertising, generation/hosting/support costs and refunds; not net profit. |
-| Handwriting styles | Five mapped styles verified available: Casual David, Charming Chase, Carefree Kate, Executive Adam, Dapper Will. | Authenticated `GET /v2/fonts/list`; do not equate font availability with verified physical line wrapping. |
+| Handwriting styles | October 11 API evidence covers five mapped styles: Casual David, Charming Chase, Carefree Kate, Executive Adam, Dapper Will. | Authenticated `GET /v2/fonts/list`; do not equate font availability with verified physical line wrapping. |
 | Message fit | Safe limit not established by this audit. | Legacy UI permits 500 note characters plus a separate greeting; `/new` uses 450 combined. Neither alone proves physical fit across styles, line breaks, and margins. |
 | Apple Pay | **Unverified end to end.** | Founder tested a Stripe payment, not Apple Pay. Device-type labels do not verify a configured wallet. |
 | “60 seconds” | Experience target, **not measured completion time**. | Do not confuse checkout speed with preparation or delivery speed. |
@@ -53,6 +53,8 @@ The founder approved three entries for group sending. Wedding, kids’ birthday 
 | Proof acceptance | The founder accepts Handwrytten dashboard proofs for this release. Saved design 471270 is portrait and 471271 is landscape. Both have a 0.30-inch supplier writing inset. The production fit check uses a conservative 450-character limit and estimates line breaks by handwriting and orientation. Each real note can wrap differently in the supplier tool. |
 
 The proofbook contains the six captured dashboard faces and 420 handwriting cases, with separate supplier and local review fields. The inside capture is the supplier’s blank base design. Each note’s dashboard composition must be inspected to record a font-fit result. [Specifications and evidence](proposals/2026-11-30-group-sender/supplier.md) · [Open the proofbook](proposals/2026-11-30-group-sender/proofbook.html)
+
+**Studio handwriting evidence · December 16.** The [December 1 supplier composer review](proposals/2026-11-30-group-sender/supplier.md) also records Ambitious Anita (`hwAnita`) and Cozy Caitlin (`hwCaitlin`). Those are dated composer observations. Confirm the current catalog and individual composition before claiming current availability or physical fit. The October five-style API check covers a different scope.
 
 ## Evidence and authority
 

@@ -67,7 +67,6 @@ function recipientMatchesExtractedName(
   extractedNorm: string,
 ): boolean {
   const first = normalizePersonToken(recipient.address.firstName);
-  const last = normalizePersonToken(recipient.address.lastName);
   const full = normalizePersonToken(`${recipient.address.firstName || ""} ${recipient.address.lastName || ""}`);
   if (!first && !full) return false;
   if (extractedNorm === first || extractedNorm === full) return true;
@@ -82,11 +81,7 @@ function formatRecipientDisplayName(recipient: MultiSendRecipientInput, index: n
   return full || `Recipient ${index + 1}`;
 }
 
-/**
- * Detects when the Note step's default greeting addresses Recipient 1 by name (e.g. "Dear Sarah,")
- * and subsequent recipients (Recipient 2+) still have `greeting.mode === "inherit"` with a different name.
- * Never rewrites greetings or splits recipient names automatically.
- */
+/** Evaluate each inherited opening independently, even when nobody matches. */
 export function findInheritedGreetingNameMismatches(
   defaultGreeting: string | undefined | null,
   recipients: MultiSendRecipientInput[],
@@ -103,15 +98,11 @@ export function findInheritedGreetingNameMismatches(
     return [];
   }
 
-  const firstRecipient = recipients[0];
-  if (!recipientMatchesExtractedName(firstRecipient, extractedNorm)) {
-    return [];
-  }
-
-  const matchedRecipientDisplayName = formatRecipientDisplayName(firstRecipient, 0);
+  const match = recipients.findIndex(r => recipientMatchesExtractedName(r, extractedNorm));
+  const matchedRecipientDisplayName = match < 0 ? "" : formatRecipientDisplayName(recipients[match], match);
   const mismatches: InheritedGreetingMismatch[] = [];
 
-  for (let i = 1; i < recipients.length; i += 1) {
+  for (let i = 0; i < recipients.length; i += 1) {
     const recipient = recipients[i];
     if (!recipient || recipient.greeting?.mode !== "inherit") continue;
     // Skip blank/unsaved placeholder rows that don't have a recipient name yet

@@ -4,7 +4,7 @@ import { ArrowLeft, Shield, Lock, Eye, Mail, FileText, CheckCircle2, Server, Hel
 
 export const metadata = {
   title: "Privacy Policy — sendmynotes.com",
-  description: "Privacy policy describing data collection, use, advertising data disclosures, security safeguards, and consumer rights for Aster & Blanche Press and sendmynotes.com.",
+  description: "Privacy policy describing data collection, use, advertising data disclosures, security safeguards, and consumer rights for SendMyNotes.",
 };
 
 export default function PrivacyPolicyPage() {

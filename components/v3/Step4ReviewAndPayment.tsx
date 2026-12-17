@@ -677,8 +677,7 @@ function InnerPaymentForm({
     }
     return resolveStep2PreviewMessage(salutation, bodyNote, signOff);
   }, [isMultiSend, selectedMultiRecipient, salutation, bodyNote, signOff, fontStyleId]);
-  // The preview identity and postal details must come from the same row. Billing
-  // and checkout contact defaults continue to use the original recipient prop.
+  // An envelope name is not a cardholder name. Let the payer supply billing details.
   const previewRecipient = isMultiSend && selectedMultiRecipient
     ? { ...selectedMultiRecipient, fullName: selectedMultiRecipient.name }
     : recipient;
@@ -702,11 +701,10 @@ function InnerPaymentForm({
       defaultValues: {
         billingDetails: {
           email: committedEmail.trim() || undefined,
-          name: recipient.fullName || sender.fullName || undefined,
         },
       },
     }),
-    [committedEmail, recipient.fullName, sender.fullName]
+    [committedEmail]
   );
 
   return (
@@ -789,9 +787,11 @@ function InnerPaymentForm({
             </div>
 
             <div className="text-xs text-stone-600 break-words" data-testid="step4-recipient-location">
-              <span className="font-medium text-stone-800">To: </span>
-              <span>{recipientDisplayName}</span>
-              <span className="text-stone-400"> ({recipientLocation})</span>
+              {isMultiSend ? <strong>{cardCount} cards · {cardCount} recipients</strong> : <>
+                <span className="font-medium text-stone-800">To: </span>
+                <span>{recipientDisplayName}</span>
+                <span className="text-stone-400"> ({recipientLocation})</span>
+              </>}
             </div>
 
             <div className="text-[11px] text-stone-500 flex items-center gap-1">
@@ -928,7 +928,7 @@ function InnerPaymentForm({
               <div className="flex items-start justify-between gap-3 border-b border-stone-100 pb-2.5" data-testid="step4-mailing-to">
                 <div className="min-w-0 flex-1">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
-                    Mailing To (Recipient)
+                    {isMultiSend ? "Previewing one of " + cardCount + " cards" : "Mailing To (Recipient)"}
                   </div>
                   <div className="font-semibold text-stone-900 mt-0.5">{recipientDisplayName}</div>
                   {previewRecipient.street1?.trim() ? (
@@ -1115,6 +1115,7 @@ function InnerPaymentForm({
                     </div>
                   )}
 
+                  <p className="text-xs text-stone-600">Stripe Link is optional. You can pay by card without creating an account.</p>
                   {/* EXPRESS CHECKOUT ELEMENT (Apple Pay / Google Pay / Link) */}
                   <div className={walletAvailable ? "space-y-3" : "h-0 overflow-hidden opacity-0 pointer-events-none"}>
                     {!promoLoading && <ExpressCheckoutElement

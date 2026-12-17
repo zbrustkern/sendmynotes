@@ -114,6 +114,7 @@ export function Rates({
 function PayForm({
   batch,
   projectId,
+  recipients,
   busy,
   stagingReviewOnly,
   confirm,
@@ -121,6 +122,7 @@ function PayForm({
 }: {
   batch: Batch;
   projectId: string;
+  recipients: Person[];
   busy: boolean;
   stagingReviewOnly: boolean;
   confirm: () => Promise<void>;
@@ -130,6 +132,7 @@ function PayForm({
     elements = useElements(),
     [submitting, setSubmitting] = useState(false),
     [fieldsReady, setFieldsReady] = useState(false);
+  const submittingRef = useRef(false);
   const count = batch.quote?.count ?? batch.count ?? 0;
   return (
     <form
@@ -137,7 +140,8 @@ function PayForm({
       className="wed-pay-form"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!stripe || !elements || !fieldsReady || submitting || busy) return;
+        if (!stripe || !elements || !fieldsReady || submittingRef.current || busy) return;
+        submittingRef.current=true;
         setSubmitting(true);
         try {
           if (batch.batchId) {
@@ -160,12 +164,18 @@ function PayForm({
         } catch (err) {
           fail(errorMessage(err));
         } finally {
+          submittingRef.current=false;
           setSubmitting(false);
         }
       }}
     >
+      <details><summary>{pluralize(count,"card")} in this payment — view recipients</summary>
+        <ul>{batch.quote.lines.map(line=><li key={line.householdId}>{recipients.find(row=>row.id===line.householdId)?.envelopeName || "Saved recipient"}</li>)}</ul>
+      </details>
       <strong>{dollars(batch.quote.totalCents)} total · {batch.quote.mailingCents ? "Mailing" : "U.S. postage"} and tax included</strong>
-      <PaymentElement onReady={()=>setFieldsReady(true)} onLoadError={()=>{
+      <p>Enter the payer’s billing details. Link is optional; you can pay by card without a Link account.</p>
+      <p>Receipt and private tracker: {batch.buyerEmail}</p>
+      <PaymentElement options={{defaultValues:{billingDetails:{name:""}}}} onReady={()=>setFieldsReady(true)} onLoadError={()=>{
         setFieldsReady(false);
         fail("Payment fields could not load. Reload to resume your checkout.");
       }}/>
@@ -217,7 +227,7 @@ function envelopeBadge(
 }
 
 export function ReviewPanel({
-  state: { project: p, households, actor, reviewSelection },
+  state: { project: p, households, actor, reviewSelection, reviewSelectionVersion },
   receiptEmail,
   refresh,
   notify,
@@ -279,31 +289,89 @@ export function ReviewPanel({
     if(statusFilter==="skipped") return r.excluded && !r.paidBatchId;
     return true;
   });
-  const selectionKey = "smn-review-v2:"+p.id+":"+actor.actorId;
   type Choice = {id:string;revision:number};
-  const [choices, setChoices] = useState<Choice[]>(() => {
-    try {
-      const raw = sessionStorage.getItem(selectionKey);
-      if(raw!==null) {
-        const saved=JSON.parse(raw);
-        return Array.isArray(saved) && saved.every(r=>typeof r?.id==="string" && Number.isSafeInteger(r.revision)) ? saved : [];
-      }
-    } catch { return []; }
-    return reviewSelection || [];
-  });
-  const pendingSave = useRef<Promise<void>>(Promise.resolve());
+  // The server snapshot is authoritative. Legacy tab storage cannot authorize a checkout.
+  const [choices,setChoices] = useState<Choice[]>(reviewSelectionVersion ? reviewSelection || [] : []);
+  const [selectionVersion,setSelectionVersion] = useState(reviewSelectionVersion || 0);
+  const versionRef = useRef(selectionVersion);
   const [syncIssue,setSyncIssue] = useState(false);
+  const [savingSelection,setSavingSelection] = useState(false);
+  const [reviewRequired,setReviewRequired] = useState(false);
+  const savingRef = useRef(false);
+  const pendingSave = useRef<Promise<void>>(Promise.resolve());
+  // A notification is only a reason to read the authenticated snapshot.
+  // No names, addresses, receipt details or selection IDs cross the channel.
+  const reviewChannel = useRef<BroadcastChannel | null>(null);
+  function notifyTabs() {
+    try { reviewChannel.current?.postMessage("refresh"); } catch { /* Focus and transaction checks still apply. */ }
+  }
   const remember = (rows:Choice[]) => {
+    if(savingRef.current || lockedRef.current) return;
+    savingRef.current=true;
+    setSavingSelection(true);
+    ++quoteSeqRef.current;
+    setBatch(null);
     setChoices(rows);
-    try { sessionStorage.setItem(selectionKey,JSON.stringify(rows)); } catch {}
-    // Serialize writes so a slow response cannot undo Clear or a later exclusion.
-    pendingSave.current=pendingSave.current.then(async ()=>{
+    pendingSave.current=(async ()=>{
       try {
-        await postWedding("project",{action:"rememberSelection",projectId:p.id,rows});
-        if(mounted.current) setSyncIssue(false);
-      } catch { if(mounted.current) setSyncIssue(true); }
-    });
+        const saved=await postWedding<{reviewSelectionVersion:number}>("project",{
+          action:"rememberSelection",projectId:p.id,projectRevision:p.revision,
+          expectedSelectionVersion:versionRef.current,rows
+        });
+        if(!mounted.current) return;
+        if(saved.reviewSelectionVersion<versionRef.current) { setReviewRequired(true); return; }
+        versionRef.current=saved.reviewSelectionVersion;
+        setSelectionVersion(saved.reviewSelectionVersion);
+        notifyTabs();
+        setSyncIssue(false);
+        setReviewRequired(false);
+        await refresh();
+      } catch {
+        if(mounted.current) { setSyncIssue(true); setReviewRequired(true); await refresh().catch(()=>{}); }
+      } finally {
+        savingRef.current=false;
+        if(mounted.current) setSavingSelection(false);
+      }
+    })();
   };
+  useEffect(()=>{
+    const incoming=reviewSelectionVersion || 0;
+    if(incoming<versionRef.current) return; // Ignore an out-of-order refresh.
+    if(incoming!==versionRef.current) {
+      ++quoteSeqRef.current;
+      setBatch(previous=>previous?.batchId ? previous : null);
+      setChoices(reviewSelection || []);
+      versionRef.current=incoming;
+      setSelectionVersion(incoming);
+      setReviewRequired(true);
+    }
+  },[reviewSelectionVersion,reviewSelection]);
+  useEffect(()=>{
+    const readLatest=()=>{
+      void pendingSave.current.then(()=>refresh()).catch(()=>setSyncIssue(true));
+    };
+    const reconcile=()=>{ if(document.visibilityState!=="hidden") readLatest(); };
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        const channel=new BroadcastChannel("smn-review:"+p.id);
+        reviewChannel.current=channel;
+        channel.onmessage=readLatest;
+      } catch { /* Some private browsers restrict cross-tab communication. */ }
+    }
+    void refresh().catch(()=>setSyncIssue(true));
+    window.addEventListener("focus",reconcile);
+    window.addEventListener("pageshow",reconcile);
+    window.addEventListener("popstate",reconcile);
+    document.addEventListener("visibilitychange",reconcile);
+    return ()=>{
+      reviewChannel.current?.close();
+      reviewChannel.current=null;
+      window.removeEventListener("focus",reconcile);
+      window.removeEventListener("pageshow",reconcile);
+      window.removeEventListener("popstate",reconcile);
+      document.removeEventListener("visibilitychange",reconcile);
+    };
+  },[refresh,p.id]);
   function setSelection(ids:Set<string>) {
     remember(ready.filter(row=>ids.has(row.id)).map(({id,revision})=>({id,revision})));
   }
@@ -311,7 +379,10 @@ export function ReviewPanel({
     [promotionCode, setPromotionCode] = useState(""),
     [offerReference, setOfferReference] = useState(""),
     [showEmailIssue, setShowEmailIssue] = useState(false),
-    [buyerEmail, setBuyerEmail] = useState(() => receiptEmail.current || user?.email || ""),
+    [buyerEmail, setBuyerEmail] = useState(() => {
+      try { return sessionStorage.getItem("smn-receipt-v1:"+p.id+":"+actor.actorId) || user?.email || ""; }
+      catch { return user?.email || ""; }
+    }),
     [preview, setPreview] = useState(""),
     [batch, setBatch] = useState<Batch | null>(null),
     [busy, setBusy] = useState(false),
@@ -339,16 +410,21 @@ export function ReviewPanel({
     await pendingSave.current;
     return true;
   }),[registerFlush]);
-  useEffect(()=>{receiptEmail.current=buyerEmail;},[buyerEmail,receiptEmail]);
+  useEffect(()=>{
+    receiptEmail.current=buyerEmail;
+    try { sessionStorage.setItem("smn-receipt-v1:"+p.id+":"+actor.actorId,buyerEmail); } catch {}
+  },[buyerEmail,receiptEmail,p.id,actor.actorId]);
   useEffect(()=>{if(error)document.getElementById("wed-payment-problem")?.focus();},[error]);
   const internationalSelected = selected.filter(
     (r) => r.address.country !== "US",
   ).length;
   const shown =
     filteredRows.find((r) => r.id === preview) || filteredRows.find(r=>selection.has(r.id)) || filteredRows[0];
+  const hiddenCount = selected.filter(row=>!filteredRows.some(shown=>shown.id===row.id)).length;
   const signature = JSON.stringify(selected.map((r) => [r.id, r.revision]));
   const quoteKey = JSON.stringify({
     signature,
+    selectionVersion,
     promotionCode: promotionCode.trim(),
     offerReference,
     projectRevision: p.revision,
@@ -404,7 +480,7 @@ export function ReviewPanel({
     try {
       await fn();
     } catch (e) {
-      if (mounted.current) setError(errorMessage(e));
+      if (mounted.current) { setError(errorMessage(e)); await refresh().catch(()=>{}); }
     } finally {
       running.current=false;
       if (mounted.current) setBusy(false);
@@ -485,18 +561,30 @@ export function ReviewPanel({
     });
   }, [active, p.id, paymentReturn]);
 
+  // A sibling tab may have canceled or completed the currently displayed
+  // checkout. Ask for its final status rather than trusting a tab message.
+  const lastActive = useRef(active);
+  useEffect(()=>{
+    const previous = lastActive.current;
+    lastActive.current = active;
+    if (previous && !active && batch?.batchId===previous && !isSettledStatus(batch.status)) {
+      void work(async()=>{ await progress(await api("status",{batchId:previous})); });
+    }
+  },[active,batch?.batchId,batch?.status]);
+
   // Auto-quote current selection whenever Review & send opens or selection/offer changes.
   useEffect(() => {
     const seq = ++quoteSeqRef.current;
     if (active || batch?.batchId) return;
     setBatch(null);
-    if (!senderReady || selected.length === 0) {
+    if (savingSelection || syncIssue || reviewRequired || !selectionVersion || selectionChanged || !senderReady || selected.length === 0) {
       setBatch((b) => (b?.batchId ? b : null));
       return;
     }
     const delay = promotionCode.trim() ? 300 : 40;
     const timer = setTimeout(() => {
       void api("quote", {
+        selectionVersion,
         selection: selected.map((r) => ({ id: r.id, revision: r.revision })),
         promotionCode: promotionCode.trim() || undefined,
         offerReference: offerReference || undefined,
@@ -510,10 +598,12 @@ export function ReviewPanel({
           if (!mounted.current || seq !== quoteSeqRef.current) return;
           setBatch((prev) => (prev?.batchId ? prev : null));
           setError(errorMessage(e));
+          setReviewRequired(true);
+          void refresh().catch(()=>setSyncIssue(true));
         });
     }, delay);
     return () => clearTimeout(timer);
-  }, [quoteKey, active, senderReady, batch?.batchId]);
+  }, [quoteKey, active, senderReady, batch?.batchId, savingSelection, syncIssue, reviewRequired, selectionChanged]);
 
   async function openPaymentForm(targetBatch: Batch) {
     if (!targetBatch.batchId) return;
@@ -560,7 +650,7 @@ export function ReviewPanel({
       return;
     }
 
-    if (selectionChanged || !batch?.quote || batch.batchId) {
+    if (savingSelection || syncIssue || reviewRequired || selectionChanged || !batch?.quote || batch.batchId) {
       setError("Check the updated selection and total before continuing.");
       return;
     }
@@ -575,6 +665,7 @@ export function ReviewPanel({
       throw new Error("Your selection changed. Review the updated price.");
     }
     const reserved = await api("reserve", {
+      selectionVersion,
       quoteHash: currentQuote.quote.id,
       selection: selectionPayload,
       promotionCode: promotionCode.trim() || undefined,
@@ -583,6 +674,7 @@ export function ReviewPanel({
       attribution: readWeddingAttributionPayload(),
       socialAttribution: readSocialAttribution(),
     });
+    if (reserved.reservationCreated) notifyTabs();
     if (reserved.reservationCreated && reserved.batchId && reserved.studioProfile && reserved.currency) {
       trackWeddingReservation({
         batchId: reserved.batchId,
@@ -664,8 +756,11 @@ export function ReviewPanel({
         Some previously selected cards changed or are no longer ready. Review your selection.
         <button type="button" onClick={()=>setSelection(selection)}>Confirm remaining {selected.length} cards</button>
       </div>}
-      {syncIssue && <p role="alert">Your selection could not sync. Review it again before switching devices.
-        <button type="button" onClick={()=>remember(choices)}>Retry</button></p>}
+      {(syncIssue || reviewRequired) && !locked && <div role="alert">
+        Your selection needs review. It may have changed in another tab. Check the selected names below.
+        <button type="button" disabled={savingSelection || selectionChanged} onClick={()=>remember(choices)}>Confirm this selection</button>
+        <button type="button" disabled={savingSelection} onClick={()=>void refresh().catch(()=>setSyncIssue(true))}>Reload saved selection</button>
+      </div>}
       <div className="wed-columns">
         <section className="wed-panel" id="wed-choose">
           <h2>{frozen ? "Cards in checkout" : "Choose your cards"}</h2>
@@ -690,7 +785,7 @@ export function ReviewPanel({
           {priceBasis === "mixed" && <p role="alert">Select saved-price cards separately from extra recipients, or have your project plan extended.</p>}
           {ready.length > 0 && <div className="wed-actions">
             <button
-              disabled={frozen || busy}
+              disabled={frozen || busy || savingSelection}
               onClick={() => {
                 setSelection(new Set(ready.map((r) => r.id)));
                 setBatch(null);
@@ -699,7 +794,7 @@ export function ReviewPanel({
               Select all {ready.length} ready
             </button>
             <button
-              disabled={frozen || busy}
+              disabled={frozen || busy || savingSelection}
               onClick={() => {
                 setSelection(new Set());
                 setBatch(null);
@@ -720,6 +815,10 @@ export function ReviewPanel({
               {skippedCount > 0 && <option value="skipped">Skipped ({skippedCount})</option>}
             </select>
           </label>
+          {hiddenCount>0 && <p role="status">
+            {hiddenCount} selected {hiddenCount===1?"card":"cards"} hidden by this filter. Your selection and total are unchanged.
+            <button type="button" onClick={()=>setStatusFilter("all")}>Show all cards</button>
+          </p>}
           {!filteredRows.length && <p>No cards in this view.</p>}
           <ul className="wed-list wed-scroll wed-selection">
             {filteredRows.map((r) => {
@@ -731,7 +830,7 @@ export function ReviewPanel({
                       type="checkbox"
                       disabled={
                         frozen ||
-                        busy ||
+                        busy || savingSelection ||
                         !isPurchasable(r) ||
                         (!selection.has(r.id) && selected.length >= WEDDING_CHECKOUT_LIMIT)
                       }
@@ -762,7 +861,7 @@ export function ReviewPanel({
               );
             })}
           </ul>
-          {shown && <CardInspection key={shown.id} row={shown} project={p} />}
+          {shown && <><p>Previewing one card for {shown.envelopeName}.</p><CardInspection key={shown.id} row={shown} project={p} /></>}
           <details>
             <summary>Project reference</summary>
             <p>{p.id}</p>
@@ -794,7 +893,7 @@ export function ReviewPanel({
                 <ReturnAddress senderDraft={sender} font={handFont(p.handwriting)} showIssue />
               </fieldset>
               <label id="wed-receipt">
-                Email for receipt &amp; private tracker link
+                Your email for the receipt &amp; private tracker link
                 <input
                   id="wed-receipt-email"
                   aria-invalid={showEmailIssue && !emailReady}
@@ -810,6 +909,7 @@ export function ReviewPanel({
                   }}
                 />
               </label>
+              <p className="wed-meta">This email belongs to the payer, not a card recipient. No account is required.</p>
               {showEmailIssue && !emailReady && (
                 <p role="alert" className="wed-notice" id="wed-email-error">Enter a valid email for your receipt and private tracker link.</p>
               )}
@@ -924,7 +1024,7 @@ export function ReviewPanel({
                   type="button"
                   disabled={
                     busy ||
-                    selectionChanged || locked || !batch?.quote || priceBasis === "mixed" || !selected.length ||
+                    savingSelection || syncIssue || reviewRequired || selectionChanged || locked || !batch?.quote || priceBasis === "mixed" || !selected.length ||
                     !(actor.role === "owner" || actor.canPay)
                   }
                   className="wed-primary"
@@ -967,6 +1067,7 @@ export function ReviewPanel({
                 <PayForm
                   batch={batch}
                   projectId={p.id}
+                  recipients={households}
                   busy={busy}
                   stagingReviewOnly={stagingReviewOnly}
                   fail={setError}
@@ -1012,7 +1113,8 @@ export function ReviewPanel({
                       }
                       if(canceled.status!=="canceled") throw new Error("Payment is still being checked. Please wait before editing.");
                       clearPaymentReturn(batch.batchId);
-                      remember(batch.quote.lines.map(line=>({id:line.householdId,revision:line.expectedRevision})));
+                      notifyTabs();
+                      setReviewRequired(true);
                       setBatch(null);
                       await refresh();
                       requestAnimationFrame(()=>document.getElementById("wed-choose")?.scrollIntoView({block:"start"}));

@@ -9,7 +9,8 @@ import {
   getScenariosByCategory,
   OCCASION_ALIASES,
 } from "@/lib/seo-scenarios";
-import { isReworkV3Enabled } from "@/lib/feature-flags";
+import { SINGLE_CARD_SHIPPING_TIME, PRODUCT_TIMING } from "@/lib/product-facts";
+import { getFeatureFlagsState, isReworkV3Enabled } from "@/lib/feature-flags";
 import { ExperienceRouter } from "@/components/ExperienceRouter";
 import {
   PenTool,
@@ -32,6 +33,8 @@ interface PageProps {
 }
 
 // Explicitly allow dynamic rendering on-demand for any other ad URLs or incoming aliases
+// Multi-send availability and campaign entry are evaluated per request.
+export const dynamic = "force-dynamic";
 export const dynamicParams = true;
 
 export async function generateStaticParams() {
@@ -93,7 +96,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function ScenarioPage({ params, searchParams }: PageProps) {
   const { occasion, slug } = await params;
   const resolvedParams = searchParams ? await searchParams : {};
-  const isV3 = await isReworkV3Enabled({ searchParams: resolvedParams });
+  const [isV3, flags] = await Promise.all([isReworkV3Enabled({ searchParams: resolvedParams }), getFeatureFlagsState()]);
   const scenario = getScenario(occasion, slug);
 
   if (!scenario) {
@@ -125,7 +128,7 @@ export default async function ScenarioPage({ params, searchParams }: PageProps) 
         }
       >
         <ExperienceRouter
-          initialIsV3={isV3}
+          initialIsV3={isV3} initialMultiSendEnabled={flags.flags.multiSendEnabled === true}
           initialOccasion={scenario.occasionName}
           initialCoverUrl={scenario.coverUrl}
           initialPrintedGreeting={scenario.printedGreeting}
@@ -164,15 +167,7 @@ export default async function ScenarioPage({ params, searchParams }: PageProps) 
           value: "0.00",
           currency: "USD",
         },
-        deliveryTime: {
-          "@type": "ShippingDeliveryTime",
-          transitTime: {
-            "@type": "QuantitativeValue",
-            minValue: 2,
-            maxValue: 5,
-            unitCode: "DAY",
-          },
-        },
+        deliveryTime: SINGLE_CARD_SHIPPING_TIME,
       },
     },
   };
@@ -282,6 +277,7 @@ export default async function ScenarioPage({ params, searchParams }: PageProps) 
           <h1 className="font-serif text-xl sm:text-4xl lg:text-5xl font-bold text-stone-950 tracking-tight leading-tight">
             {scenario.h1Title}
           </h1>
+          <p className="text-xs text-stone-600">{PRODUCT_TIMING.summaryGuidance}</p>
 
           <p className="hidden sm:block text-base sm:text-lg text-stone-600 max-w-2xl mx-auto leading-relaxed">
             {scenario.heroTagline}
@@ -319,7 +315,7 @@ export default async function ScenarioPage({ params, searchParams }: PageProps) 
             }
           >
             <ExperienceRouter
-              initialIsV3={isV3}
+              initialIsV3={isV3} initialMultiSendEnabled={flags.flags.multiSendEnabled === true}
               initialOccasion={scenario.occasionName}
               initialCoverUrl={scenario.coverUrl}
               initialPrintedGreeting={scenario.printedGreeting}

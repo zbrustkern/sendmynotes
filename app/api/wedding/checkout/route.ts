@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
           readSelection(body.selection),
           undefined,
           offer,
-          { buyerEmail: body.buyerEmail },
+          { selectionVersion: body.selectionVersion, buyerEmail: body.buyerEmail },
         );
         break;
       case "reserve":
@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
           readSelection(body.selection),
           body.quoteHash,
           offer,
-          { buyerEmail: body.buyerEmail, attribution, socialAttribution: body.socialAttribution, founderDevice: req.cookies.get("smn_founder_device")?.value === "1" },
+          { selectionVersion: body.selectionVersion, buyerEmail: body.buyerEmail, attribution, socialAttribution: body.socialAttribution, founderDevice: req.cookies.get("smn_founder_device")?.value === "1" },
         );
         break;
       case "advance":

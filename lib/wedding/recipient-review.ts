@@ -11,9 +11,11 @@ export function suggestGreetingName(label:string):string {
   if (!name || name.length > 150 || /[\d@<>{}\[\],;:/\r\n]/.test(label) ||
       /^(?:and\b|&)|(?:\band|&|[+])$/i.test(name)) return "";
   if (/\bfamily$/i.test(name)) return name.replace(/^the\s+/i, "");
-  const formal = name.match(/^(mr\.? & mrs\.?) (?:\S+ )?(\S+)$/i);
+  const formal = name.match(/^(mr\.? (?:&|and) mrs\.?) (?:\S+ )?(\S+)$/i);
   if (formal) return formal[1] + " " + formal[2];
+  if (/^mr\.? (?:&|and) mrs\.? /i.test(name) || /\b(?:jr|sr|ii|iii|iv)\.?$/i.test(name)) return "";
   const parts = name.split(/ (\band\b|&) /i);
+  if (parts.length > 3) return "";
   const greeting:string[] = [];
   for (const [index,part] of parts.entries()) {
     if (index % 2) { greeting.push(part); continue; }
@@ -46,6 +48,7 @@ export function importAddress(row:WeddingImportRow):WeddingAddress {
 
 export function reviewImport(rows:WeddingImportRow[], prior:Pick<WeddingHousehold,"address"|"envelopeName"|"sourceHouseholdId">[], includeUS:boolean) {
   const keys = new Set(prior.map(r=>recipientKey(r.envelopeName,r.address)).filter(Boolean));
+  const seenInFile = new Set<string>();
   const ids = new Set(prior.map(r=>r.sourceHouseholdId).filter(Boolean));
   const occurrences = new Map<string,number>();
   for (const r of rows) occurrences.set(r.sourceId,(occurrences.get(r.sourceId) || 0)+1);
@@ -58,11 +61,19 @@ export function reviewImport(rows:WeddingImportRow[], prior:Pick<WeddingHousehol
     const row={...source,country,insideNames};
     const key=recipientKey(row.envelopeName,importAddress(row));
     const sourceId=source.sourceId && occurrences.get(source.sourceId)===1 ? source.sourceId : source.id;
-    const existing=ids.has(sourceId);
-    const duplicate=!existing && !!key && keys.has(key);
-    if(key && !existing) keys.add(key);
-    const addressIssue=!row.zip.trim() || (normalizeCountryCode(country)==="US" && !validUsZip(row.zip)) ||
-      !validateMailingAddress(row).valid;
-    return {row,likelyUS,existing,duplicate,addressIssue};
+    const duplicate=!!key && seenInFile.has(key);
+    const existing=!duplicate && (ids.has(sourceId) || (!!key && keys.has(key)));
+    if (key) seenInFile.add(key);
+    const code=normalizeCountryCode(country);
+    // Explain a short ZIP without silently assigning a country.
+    const usRegion = !country && !!row.state.trim() &&
+      validateMailingAddress({...row,zip:"00000",country:"US"}).valid;
+    const invalidZip = (code==="US" || usRegion) && !validUsZip(row.zip);
+    const addressIssue=invalidZip || !row.zip.trim() || !validateMailingAddress(row).valid;
+    const needsGreeting=!insideNames && !row.body.trim();
+    const status=duplicate ? "Duplicate in file" : existing ? "Already in project — preserved" :
+      ["New",addressIssue ? "Needs address" : "", needsGreeting ? "Needs greeting" : ""].filter(Boolean).join(" · ");
+    return {row,likelyUS,existing,duplicate,addressIssue,invalidZip,status,
+      international:!!code && code!=="US" && !addressIssue};
   });
 }

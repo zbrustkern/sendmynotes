@@ -569,7 +569,8 @@
 }
 .wed-letter {
   white-space: pre-wrap;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
   word-break: normal;
   background: var(--wed-surface);
   color: var(--wed-ink);
@@ -1632,6 +1633,8 @@
 }
 
 .wed-active-recipient {
+  scroll-margin-block-start: 4rem;
+  white-space: normal;
   position:sticky;
   top:env(safe-area-inset-top,0px);
   z-index:2;

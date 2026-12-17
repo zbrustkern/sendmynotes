@@ -1,5 +1,5 @@
 import { validUsZip } from "./recipient-review";
-import { normalizeBodyText, normalizeGreetingText, normalizeSignOffText } from '../multi-send/contracts';
+import { hasTemplateField, normalizeBodyText, normalizeGreetingText, normalizeSignOffText } from '../multi-send/contracts';
 import { analyzeHandwryttenFit, resolveHandwryttenFontMetric, type HandwryttenFitResult } from '../handwrytten-text-policy';
 import { getSupplierCountry, validateMailingAddress } from '../mailing-destinations';
 import { weddingFontDisplayName } from './fonts';
@@ -83,9 +83,9 @@ export function weddingWordingIssues(project: WeddingProject,row: WeddingHouseho
   const fit = analyzeHandwryttenFit(text, project.handwriting, project.cover.orientation, studioFontDisplayName(project.handwriting));
   if (!row.identityConfirmed || !row.firstName.trim() || !row.envelopeName.trim()) issues.push('Confirm the envelope name.');
   if (row.greeting === null && (!row.insideName.trim() || !row.insideNameConfirmed) || row.greetingNeedsReview) issues.push('Confirm the inside greeting.');
-  if (!body) issues.push('Write a note.');
+  if (!body.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g,'')) issues.push('Write a note.');
   issues.push(...fit.issues);
-  if (/\{\{.*?\}\}|\[(?:name|guest|recipient|gift)\]|<name>/i.test(text)) issues.push('Resolve the placeholder.');
+  if (hasTemplateField(text) || /<name>/i.test(text)) issues.push('Resolve the placeholder.');
   // Shared bodies must not inherit a named salutation from a previous recipient.
   if (row.bodyOverride === null && /^(?:dear|hi|hello|hey)\s+[^\n,!:]{1,100}[,!:]/i.test(body)) issues.push('Move the greeting into each household’s greeting field.');
   if (greeting.length > 200) issues.push('Review the inside greeting.');

@@ -238,10 +238,22 @@ export function WritingPanel(props: WritingProps) {
     signOff: group?.signOff ?? p.signOff,
   };
   const [overflowAllow, setOverflowAllow] = useState("");
+  // Compare the resolved wording just as the server does. A second field
+  // can widen the affected set while an edit is still pending.
+  const affectedCount = (value: typeof inherited) => {
+    const next = group
+      ? {...p, templates:p.templates.map(t=>t.id===group.id ? {...t,...value} : t)}
+      : {...p,sharedBody:value.body,signOff:value.signOff};
+    return households.filter(r => r.templateId === (template || null) && !r.excluded &&
+      !r.paidBatchId && !p.paidHouseholds?.[r.id] && isApproved(p,r) &&
+      weddingApprovalFingerprint(next,r) !== r.approvedFingerprint).length;
+  };
   const shared = useWeddingDraft(
     inherited,
     p.revision,
     async (value, revision) => {
+      if (!value.body.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g,""))
+        throw new Error("Write a shared message before saving.");
       const patch = group
         ? {
             templates: p.templates.map((t) =>
@@ -254,9 +266,12 @@ export function WritingPanel(props: WritingProps) {
         throw new Error(
           "Review the cards over the writing limit before saving this wording.",
         );
+      const count = affectedCount(value);
       const r = await mutate("saveProject", { revision, patch });
+      if (count) props.notify("Your shared wording changed. Review and approve " + pluralize(count,"card") + " again.");
       return (r.project as Project).revision;
     },
+    value => affectedCount(value) > 0,
   );
   const [previousTemplate, setPreviousTemplate] = useState(template);
   // Template switching is an explicit editor transition even when the project revision is unchanged.
@@ -338,13 +353,8 @@ export function WritingPanel(props: WritingProps) {
   const openRows = households.filter(r=>!r.excluded && !r.paidBatchId && !p.paidHouseholds?.[r.id]);
   const totalNotes = openRows.length;
   const progress = openRows.filter(r=>isApproved(p,r)).length;
-  const inheritedApprovals = households.filter(r => !r.paidBatchId && !p.paidHouseholds?.[r.id] &&
-    r.templateId === (template || null) && isApproved(p,r));
+  const affected = shared.dirty ? affectedCount(shared.value) : 0;
   const editShared = (next:typeof inherited) => {
-    const affected = inheritedApprovals.filter(r=>(r.bodyOverride===null && next.body!==inherited.body) ||
-      (r.signOffOverride===null && next.signOff!==inherited.signOff));
-    if (affected.length && !shared.dirty &&
-      !window.confirm("Changing this wording will require approval again for "+pluralize(affected.length,"card")+". Continue?")) return;
     setPreview(null);
     shared.update(next);
   };
@@ -611,6 +621,15 @@ export function WritingPanel(props: WritingProps) {
                   </button>
                 </div>
               )}
+              {affected > 0 && <div id="wed-confirm-shared" className="wed-notice" role="status" tabIndex={-1}>
+                <p>{pluralize(affected,"card")} will need approval again if you save this wording.</p>
+                <div className="wed-actions">
+                  <button type="button" disabled={busy || shared.status==="saving" || shared.status==="conflict"}
+                    onClick={()=>void shared.confirmSave()}>Save wording</button>
+                  <button type="button" disabled={busy || shared.status==="saving"}
+                    onClick={()=>shared.useTheirs()}>Discard changes</button>
+                </div>
+              </div>}
               <SaveStatus
                 draft={shared}
                 other={
@@ -1015,7 +1034,7 @@ function RowWriter({
   onAcceptSuggestion: () => void;
 }) {
   const [personal, setPersonal] = useState(
-      individual || row.bodyOverride !== null,
+      individual || row.bodyOverride !== null || row.signOffOverride !== null,
     ),
     [restore, setRestore] = useState(false);
   useEffect(() => {
@@ -1163,6 +1182,7 @@ function RowWriter({
             Personal sign-off
             <textarea
               rows={2}
+              aria-label="Personal sign-off"
               value={draft.value.signOffOverride ?? fields.signOff}
               onChange={(e) =>
                 draft.update({
@@ -1210,7 +1230,7 @@ function RowWriter({
         </>
       )}
       <p className="wed-meta">
-        {draft.value.bodyOverride === null
+        {draft.value.bodyOverride === null && draft.value.signOffOverride === null && draft.value.greeting === null
           ? "Using shared note"
           : "Personalized note"}
       </p>

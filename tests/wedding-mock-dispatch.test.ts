@@ -1,3 +1,4 @@
+import {quoteAfterReview} from "./support/wedding-selection";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -130,8 +131,8 @@ async function prepare() {
       await rowRef.set(row);
       selection.push({ id, revision: row.revision });
     }
-    const { quote } = await checkout.quoteWeddingSelection(actor, selection);
-    const reserved = await checkout.quoteWeddingSelection(
+    const { quote } = await quoteAfterReview(actor, selection);
+    const reserved = await quoteAfterReview(
       actor,
       selection,
       quote.id,

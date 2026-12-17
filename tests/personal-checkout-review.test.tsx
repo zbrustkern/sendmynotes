@@ -73,13 +73,13 @@ async function main() {
     assert(!mailing.includes(other.street1));
     assert(!mailing.includes("2 recipients"));
     const location = section(html, "step4-recipient-location", "</div>");
-    assert(location.includes(person.name) && location.includes(person.city));
+    assert(location.includes("2 cards") && location.includes("2 recipients") && !location.includes(person.name));
     assert(!location.includes(other.city));
     const note = section(html, "step4-note-preview-text", "</div>");
     assert(note.includes(person.greeting) && !note.includes(other.greeting));
     const sheet = section(html, "mock-card-preview", "</div>");
     assert(sheet.includes(person.greeting) && !sheet.includes(other.greeting));
-    assert.equal(billingOptions.defaultValues.billingDetails.name, "Maya Example", "preview switching does not change Stripe billing defaults");
+    assert.equal(billingOptions.defaultValues.billingDetails.name, undefined, "neither envelope name is a payer billing default");
     assert.deepEqual(billingOptions.paymentMethodOrder, ["apple_pay", "google_pay", "card", "link"]);
     assert.equal(providerOptions.clientSecret, "fixture-secret");
   }

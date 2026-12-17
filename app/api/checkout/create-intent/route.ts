@@ -27,6 +27,7 @@ import { ORDER_PRICE_VERSION } from "@/lib/order-pricing";
 import { checkoutLineageKey, checkoutMeasurement } from "@/lib/stats/social-checkout";
 import { prepareCheckoutOrderAttribution } from "@/lib/order-attribution";
 import { getFeatureFlags } from "@/lib/feature-flags";
+import { findInheritedGreetingNameMismatches } from "@/lib/multi-send/greeting-guard";
 import { validUSZip, validPersonalMessage, personalNoteError, composeRecipientMessage, normalizedMailingAddressKey, resolveGreeting, validateMultiSendInput } from "@/lib/multi-send/contracts";
 import { abortMultiSendCheckoutClaim, blockMultiSendCheckout, claimMultiSendCheckout, claimMultiSendRetry, finishMultiSendCheckout, multiSendCheckoutOwnerKey, multiSendCheckoutRef, resetMultiSendCheckoutAfterCanceledReplacement, recoverMultiSendCheckout, verifyMultiSendCheckoutOwner } from "@/lib/multi-send/checkout";
 
@@ -107,6 +108,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Multi-send checkout is not available yet.", code: "MULTI_SEND_DISABLED" }, { status: 503 });
       }
       const { multiSend } = body;
+      const mismatch = findInheritedGreetingNameMismatches(multiSend.note.salutation, multiSend.recipients)[0];
+      if (mismatch) return NextResponse.json({
+        error: "Check this recipient’s inside greeting. Personalize it or confirm keeping it.",
+        recipientId: mismatch.recipientId, code: "RECIPIENT_GREETING_MISMATCH",
+      }, { status: 400 });
       if (body.addressDeferred || body.address_deferred || body.scheduledSendDate) return NextResponse.json({ error: "Multi-send requires complete U.S. addresses and immediate sending." }, { status: 400 });
       if (!body.returnAddress || !body.frontImageUrl && !body.uploadDesign && !body.accountImage) return NextResponse.json({ error: "A card design and complete return address are required." }, { status: 400 });
       const senderCountry = body.returnAddress.country === undefined ? "US" : normalizeCountryCode(body.returnAddress.country);

@@ -1,3 +1,4 @@
+import {quoteAfterReview} from "./support/wedding-selection";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
@@ -44,7 +45,6 @@ async function main() {
   } = await import("../lib/wedding/server");
   const {
     resolveWeddingPaymentRuntime,
-    quoteWeddingSelection,
     advanceWeddingPreparation,
     issueWeddingIntent,
     settleWeddingIntent,
@@ -350,14 +350,14 @@ async function main() {
       const { actor, selection } = await seedProject(3, false);
 
       await assert.rejects(
-        quoteWeddingSelection(actor, selection, undefined, undefined, { buyerEmail: "not-an-email" }),
+        quoteAfterReview(actor, selection, undefined, undefined, { buyerEmail: "not-an-email" }),
         /valid email/i,
       );
 
-      const { quote } = await quoteWeddingSelection(actor, selection, undefined, undefined, {
+      const { quote } = await quoteAfterReview(actor, selection, undefined, undefined, {
         buyerEmail: "Couple@Example.COM ",
       });
-      const reserved = await quoteWeddingSelection(actor, selection, quote.id, undefined, {
+      const reserved = await quoteAfterReview(actor, selection, quote.id, undefined, {
         buyerEmail: "Couple@Example.COM ",
         attribution: {
           utmSource: "meta",
@@ -515,8 +515,8 @@ async function main() {
     {
       const { serviceDuePricingHolds } = await import("../lib/large-order-worker");
       const { actor, selection } = await seedProject(11);
-      const { quote } = await quoteWeddingSelection(actor, selection);
-      const reserved = await quoteWeddingSelection(actor, selection, quote.id);
+      const { quote } = await quoteAfterReview(actor, selection);
+      const reserved = await quoteAfterReview(actor, selection, quote.id);
       const batchId = (reserved as { batchId: string }).batchId;
       const ref = weddingBatchRef(batchId);
       await advanceWeddingPreparation(actor, batchId);
@@ -566,8 +566,8 @@ async function main() {
     {
       const { serviceDuePricingHolds } = await import("../lib/large-order-worker");
       const { actor, selection } = await seedProject(11);
-      const { quote } = await quoteWeddingSelection(actor, selection);
-      const reserved = await quoteWeddingSelection(actor, selection, quote.id);
+      const { quote } = await quoteAfterReview(actor, selection);
+      const reserved = await quoteAfterReview(actor, selection, quote.id);
       const id = (reserved as {batchId: string}).batchId;
       const ref = weddingBatchRef(id);
       await advanceWeddingPreparation(actor, id);
@@ -612,8 +612,8 @@ async function main() {
     {
       process.env.WEDDING_DISPATCH_MODE = "manual_release";
       const { actor, selection, coverBytes, coverSha } = await seedProject(2, true);
-      const { quote } = await quoteWeddingSelection(actor, selection);
-      const reserved = await quoteWeddingSelection(actor, selection, quote.id);
+      const { quote } = await quoteAfterReview(actor, selection);
+      const reserved = await quoteAfterReview(actor, selection, quote.id);
       const batchId = (reserved as { batchId: string }).batchId;
       await advanceWeddingPreparation(actor, batchId);
 
@@ -668,8 +668,8 @@ async function main() {
     // 5. Systemic 401/402/403 circuit breaker, ambiguous quarantine, expired lease quarantine, and retryRejectedWeddingCards
     {
       const { actor, selection } = await seedProject(4, false);
-      const { quote } = await quoteWeddingSelection(actor, selection);
-      const reserved = await quoteWeddingSelection(actor, selection, quote.id);
+      const { quote } = await quoteAfterReview(actor, selection);
+      const reserved = await quoteAfterReview(actor, selection, quote.id);
       const batchId = (reserved as { batchId: string }).batchId;
       await advanceWeddingPreparation(actor, batchId);
       await issueWeddingIntent(actor, batchId);
@@ -811,8 +811,8 @@ async function main() {
     {
       const { actor, selection } = await seedProject(1);
       actor.pilot = false;
-      const { quote } = await quoteWeddingSelection(actor, selection);
-      const reserved = await quoteWeddingSelection(actor, selection, quote.id);
+      const { quote } = await quoteAfterReview(actor, selection);
+      const reserved = await quoteAfterReview(actor, selection, quote.id);
       assert.ok("batchId" in reserved);
       const { batchId } = reserved;
       await advanceWeddingPreparation(actor, batchId);

@@ -45,6 +45,27 @@ async function main(){
       const {channels} = await sharp(master).stats();
       for (const channel of channels) assert.equal(channel.min, channel.max);
     });
+    await test("Fit 1x retains every corner and a narrow right-edge mark in both card formats",async()=>{
+      for (const [w,h] of [[1200,900],[900,1200]]) {
+        const marks = [[0,0,"#ff0000"],[w-16,0,"#00ff00"],[0,h-16,"#0000ff"],
+          [w-16,h-16,"#ffff00"],[w-16,h/2,"#ff00ff"]] as const;
+        const source = await sharp({create:{width:w,height:h,channels:3,background:"#fff"}})
+          .composite(await Promise.all(marks.map(async ([left,top,background])=>({
+            left,top,input:await sharp({create:{width:16,height:16,channels:3,background}}).png().toBuffer(),
+          })))).png().toBuffer();
+        for(const orientation of ["portrait","landscape"] as const){
+          const {master,width,height}=await processWeddingArtwork(source,"image/png",
+            artworkComposition({orientation,fit:"contain",zoom:1,lettering:""}));
+          const scale=Math.min(width/w,height/h);
+          for(const [x,y,color] of marks){
+            const left=Math.round((width-w*scale)/2+(x+8)*scale);
+            const top=Math.round((height-h*scale)/2+(y+8)*scale);
+            const rgb=await sharp(master).extract({left,top,width:1,height:1}).removeAlpha().raw().toBuffer();
+            assert.equal(rgb.toString("hex"),color.slice(1),orientation+" "+w+"x"+h+" marker "+color);
+          }
+        }
+      }
+    });
     const base=await processWeddingArtwork(chart,'image/png',artworkComposition({}));
     const service=createWeddingArtworkService({db,objects:store,assertRuntime:()=>{},now:()=>now});
     const fast=createWeddingArtworkService({db,objects:store,assertRuntime:()=>{},now:()=>now,process:async()=>base});

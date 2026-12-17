@@ -1,3 +1,4 @@
+import {quoteAfterReview} from "./support/wedding-selection";
 import assert from 'node:assert/strict';
 import { CHRISTMAS_PATH, studioProfileFromPath } from '../lib/wedding/profiles';
 import { NextRequest } from 'next/server';
@@ -6,7 +7,7 @@ import { firestoreDb, isFirestoreMock } from '../lib/firebase-admin';
 import { createWeddingProject, sanitizeWeddingAttribution, weddingState, inviteWeddingMember, redeemWeddingInvite } from '../lib/wedding/project';
 import { requireWeddingActor, studioCookieName } from '../lib/wedding/server';
 import { newWeddingHousehold, weddingApprovalFingerprint } from '../lib/wedding/domain';
-import { quoteWeddingSelection, advanceWeddingPreparation, issueWeddingIntent, settleWeddingIntent, getWeddingBatch } from '../lib/wedding/checkout';
+import { advanceWeddingPreparation, issueWeddingIntent, settleWeddingIntent, getWeddingBatch } from '../lib/wedding/checkout';
 import { setStripeClientFactoryForTests } from '../lib/stripe';
 import { weddingReceiptSummary } from '../lib/wedding/receipt';
 import { sanitizeSocialAttribution } from '../lib/stats/social-touch';
@@ -73,8 +74,8 @@ async function main() {
     if(payer==='new-device')browser.state.stored=null;
     if(payer==='denied')browser.state.consent='denied';
     if(payer==='gpc')browser.state.consent='gpc_restricted';
-    const {quote}=await quoteWeddingSelection(actor,selection);
-    const reserved=await quoteWeddingSelection(actor,selection,quote.id,undefined,{attribution:browser.read() ? {...browser.read(),...extra} : null,socialAttribution:social});
+    const {quote}=await quoteAfterReview(actor,selection);
+    const reserved=await quoteAfterReview(actor,selection,quote.id,undefined,{attribution:browser.read() ? {...browser.read(),...extra} : null,socialAttribution:social});
     assert.ok('batchId' in reserved);
     noLeak(reserved);assert.equal(reserved.quote.totalCents,1800);
     let prepared=reserved;while(prepared.status==='preparing') prepared=await advanceWeddingPreparation(actor,reserved.batchId);

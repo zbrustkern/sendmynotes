@@ -459,7 +459,7 @@ export async function quoteWeddingSelection(
   selection: Selection[],
   reserveHash?: string,
   promotionCode?: string | { issuedId: string },
-  options?: { buyerEmail?: unknown; attribution?: unknown; socialAttribution?: unknown; founderDevice?: boolean },
+  options?: { selectionVersion?: unknown; buyerEmail?: unknown; attribution?: unknown; socialAttribution?: unknown; founderDevice?: boolean },
 ) {
   const runtime = reserveHash !== undefined ? requirePurchasing(Boolean(actor.founderCohort)) : resolveWeddingPaymentRuntime();
   assertRealWeddingSelection(selection.map(row => row.id));
@@ -474,7 +474,7 @@ export async function quoteWeddingSelection(
         "Extend your project before reserving a new checkout.",
         410,
       );
-    await assertWeddingActorInTransaction(
+    const {member} = await assertWeddingActorInTransaction(
       tx,
       actor,
       reserveHash !== undefined ? "pay" : "edit",
@@ -494,6 +494,13 @@ export async function quoteWeddingSelection(
       assertRealWeddingSelection(existing.quote.lines.map(line => line.householdId));
       return publicBatch(existing, project);
     }
+    if (project.activeBatchId || project.paymentReconciliationRequired)
+      throw new WeddingCheckoutError("Finish or cancel the existing checkout first.",409,"locked");
+    if (!Number.isSafeInteger(options?.selectionVersion) || !member.reviewSelectionVersion ||
+        options?.selectionVersion !== member.reviewSelectionVersion ||
+        member.reviewSelection?.length !== selection.length ||
+        selection.some(row=>!member.reviewSelection?.some(saved=>saved.id===row.id && saved.revision===row.revision)))
+      throw new WeddingCheckoutError("Your selection changed or needs review. Reload and review it before paying.",409,"selection_conflict");
     const docs = await Promise.all(
       selection.map((s) => tx.get(ref.collection("households").doc(s.id))),
     );
@@ -528,7 +535,9 @@ export async function quoteWeddingSelection(
     const promoted = promotionCode
       ? await prepareWeddingPromotion(tx, actor, baseQuote, promotionCode)
       : null;
-    const quote = promoted?.quote ?? baseQuote;
+    const {id: _priceId, ...priced} = promoted?.quote ?? baseQuote;
+    const authorized = {...priced,selectionAuthorization:{actorId:actor.actorId,version:member.reviewSelectionVersion}};
+    const quote = {...authorized,id:digest([actor.projectId,authorized])};
     if (reserveHash === undefined)
       return {
         quote,

@@ -163,7 +163,7 @@ export async function weddingState(actor:WeddingActor,options:{limit?:number;cur
     // Private object keys belong to trusted server consumers only; UI uses the authorized artwork endpoint.
     const {masterKey: _privateKey,...cover}=project.cover;
     const {attribution: _attribution, pendingSocialCheckout: _pending, socialAttribution: _social, ...publicProject} = project;
-    return {reviewSelection:member.reviewSelection ?? null,project:{...publicProject,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
+    return {reviewSelectionVersion:member.reviewSelectionVersion ?? 0,reviewSelection:member.reviewSelectionVersion ? member.reviewSelection ?? [] : null,project:{...publicProject,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
   });
 }
 export async function validateCover(tx:Tx,project:WeddingProject) {
@@ -533,4 +533,33 @@ export async function resumeWeddingAccount(identity:WeddingIdentity,input:Record
     if(used>=30)throw new WeddingError('session_limit','Too many device sessions. Try again tomorrow.',429);
     tx.set(limitRef,{count:used+1,expiresAt:limit&&limit.expiresAt>at?limit.expiresAt:at+WEDDING_DAY});tx.create(weddingSessionRef(secret.id),newWeddingSession(projectId,actorId));audit(tx,projectId,actorId,'account_resumed',secret.id);
   });return {token:secret.token,projectId,actorId,profile,projectPath:studioProfile(profile).path};
+}
+
+// Compare-and-swap is scoped to the authenticated editor, never a tab-supplied actor.
+export async function rememberWeddingSelection(actor:WeddingActor,input:Record<string,unknown>) {
+  const rows=input.rows as {id:string;revision:number}[];
+  if(input.projectId!==actor.projectId || !Array.isArray(rows) || rows.length>250 ||
+    rows.some(r=>!r || typeof r.id!=="string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(r.id) ||
+      !Number.isSafeInteger(r.revision) || r.revision<0) || new Set(rows.map(r=>r.id)).size!==rows.length)
+    throw new WeddingError("invalid_selection","Review your selection again.",400);
+  return firestoreDb.runTransaction(async tx=>{
+    const {project,member}=await assertWeddingActorInTransaction(tx,actor);
+    assertWeddingMutable(project);
+    if(!Number.isSafeInteger(input.expectedSelectionVersion) || input.expectedSelectionVersion!==(member.reviewSelectionVersion ?? 0))
+      throw new WeddingError("selection_conflict","Your selection changed in another tab. Reload and review it.",409);
+    if(input.projectRevision!==project.revision)
+      throw new WeddingError("selection_conflict","Your project changed. Reload and review your selection.",409);
+    const docs=await Promise.all(rows.map(r=>tx.get(weddingProjectRef(actor.projectId).collection("households").doc(r.id))));
+    docs.forEach((doc,i)=>{
+      const row=doc.data() as WeddingHousehold | undefined;
+      if(!row || row.revision!==rows[i].revision || !weddingRowReady(project,row) || row.paidBatchId ||
+        (project as WeddingProject & {paidHouseholds?:Record<string,string>}).paidHouseholds?.[row.id] || isWeddingSampleHousehold(row.id))
+        throw new WeddingError("selection_conflict","A selected card changed or needs review. Reload your selection.",409);
+    });
+    const version=(member.reviewSelectionVersion ?? 0)+1;
+    tx.update(weddingProjectRef(actor.projectId).collection("members").doc(actor.actorId),{
+      reviewSelection:rows.map(({id,revision})=>({id,revision})),reviewSelectionVersion:version
+    });
+    return {saved:true,reviewSelection:rows,reviewSelectionVersion:version};
+  });
 }
