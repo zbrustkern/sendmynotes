@@ -37,7 +37,7 @@ does not claim the current storefront has been corrected.
 
 ## Large orders and claims · December 15, 2026
 
-The founder requested a 24-hour window for supplier pricing review on individual orders above ten cards and narrower voluntary remedies for problems outside SendMyNotes’ control. The proposed implementation adds that window before the supplier preparation estimate and alerts the founder on verified payment. The proposed 60-day claim deadline and terms require review. See [policy evidence and operating notes](CLAIMS_AND_LARGE_ORDERS.md) and [release status](RELEASES.md).
+The founder requested a 24-hour window for supplier pricing review on individual orders above ten cards and narrower voluntary remedies for problems outside SendMyNotes’ control. December 17 clarification from the founder — this is a private production control for the first large orders. Keep the alert and release checks on verified live payments. Staging skips this pricing hold. Use the standard 1–2 business day preparation and 2–7 business day domestic transit estimates at every quantity. Keep the internal timer out of customer pages, receipts and date calculations. The proposed 60-day claim deadline and terms require review. See [policy evidence and operating notes](CLAIMS_AND_LARGE_ORDERS.md) and [release status](RELEASES.md).
 
 ## Group senders · November 30, 2026
 

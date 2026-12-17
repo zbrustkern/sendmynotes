@@ -6,7 +6,7 @@ import {
   sendDeferredAddressReceiptEmail,
   sendOrderPenningReceiptEmail,
 } from "@/lib/email/transactional";
-import { LARGE_ORDER_NOTICE, LARGE_ORDER_DELAY_MS } from "../lib/large-order";
+import { LARGE_ORDER_DELAY_MS } from "../lib/large-order";
 import { calculateDeliveryEstimate } from "../lib/delivery-estimate";
 import { Order } from "@/lib/types";
 
@@ -112,9 +112,7 @@ async function runTests() {
   const monday = new Date(2026, 11, 14, 12).getTime();
   const clock = mock.method(Date, "now", () => monday);
   try {
-    const shifted = calculateDeliveryEstimate(undefined, LARGE_ORDER_DELAY_MS).formattedRange;
     const regular = calculateDeliveryEstimate().formattedRange;
-    assert.notEqual(shifted, regular);
     for (const count of [10, 11]) {
       const batch = {
         ...mockCompletedOrder,
@@ -124,8 +122,8 @@ async function runTests() {
       let rendered = false;
       const receipt = await sendOrderPenningReceiptEmail({order: batch, customerEmail: testEmail}, async payload => {
         for (const body of [payload.text, payload.html]) {
-          assert(body.includes(count === 11 ? shifted : regular));
-          assert.equal(body.includes(LARGE_ORDER_NOTICE), count === 11);
+          assert(body.includes(regular));
+          assert.doesNotMatch(body, /extra 24 hours|pricing.hold|supplier pricing/i);
           if (count === 11) assert.doesNotMatch(body, /penning|preparing to ink|we are preparing|robotic equipment is queuing/i);
         }
         rendered = true;

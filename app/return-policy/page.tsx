@@ -1,7 +1,6 @@
 import React from "react";
 import Link from "next/link";
 import { ArrowLeft, RotateCcw } from "lucide-react";
-import { LARGE_ORDER_NOTICE } from "@/lib/large-order";
 
 export const metadata = {
   title: "Refund & Return Policy — SendMyNotes",
@@ -58,7 +57,7 @@ export default function ReturnPolicyPage() {
               Processing can start right away. Your order is canceled only when we confirm that we stopped it before production. We refund confirmed cancellations to the original payment method.
             </p>
             <p>
-              {LARGE_ORDER_NOTICE} Neither this preparation schedule nor a future mailing date guarantees a cancellation window.
+              A future mailing date does not guarantee a cancellation window.
             </p>
           </section>
           <section className="space-y-3">

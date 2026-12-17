@@ -70,7 +70,7 @@ function projectReadOnlyOrder(order: Order, deliveries: Awaited<ReturnType<typeo
       customerEmail: order.customerEmail,
       contactEmailChoice: order.contactEmailChoice,
       receiptEmailSentAt: order.receiptEmailSentAt,
-      fulfillmentStatus: order.fulfillmentStatus,
+      fulfillmentStatus: order.fulfillmentStatus === "MULTI_SEND_PRICING_HOLD" ? undefined : order.fulfillmentStatus,
       addressDeferred: order.addressDeferred,
       address_deferred: order.address_deferred,
       handwryttenOrderId: order.handwryttenOrderId,
@@ -154,6 +154,9 @@ export async function GET(
       const orderForResponse = stripPrivateRetention(stripPrivateOrderMedia(order)) as Order & { viewToken?: string };
       delete orderForResponse.viewToken;
       delete orderForResponse.pricingHold;
+      if (validCheckoutToken && orderForResponse.fulfillmentStatus === "MULTI_SEND_PRICING_HOLD") {
+        delete orderForResponse.fulfillmentStatus;
+      }
       delete orderForResponse.socialAttribution;
       delete orderForResponse.checkoutStartedAt;
       delete orderForResponse.checkoutLineageId;

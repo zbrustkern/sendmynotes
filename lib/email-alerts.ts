@@ -166,8 +166,7 @@ SendMyNotes Occasion Reminder
 =============================
 Just a friendly heads-up: ${occasionTitle} is coming up on ${occasionDateFormatted} (in ${daysRemaining} days).
 
-Physical cards written with real ballpoint pen ink typically take 1–2 business days to prepare and 2–7 business days to deliver via USPS First-Class. 
-Sending your card now gives it plenty of time to arrive before the date!
+Physical cards written with real ballpoint pen ink typically take 1–2 business days to prepare and 2–7 business days to deliver via USPS First-Class. Arrival dates are estimates.
 
 Send a card now:
 ${sendCardUrl}
@@ -202,7 +201,7 @@ SendMyNotes | sendmynotes.com
       <p>This is your friendly reminder that <strong>${escapeHtml(recipientName)}</strong> has a milestone coming up on <strong>${escapeHtml(occasionDateFormatted)}</strong>.</p>
       
       <div class="highlight-box">
-        <strong>📮 Delivery Timing:</strong> Real ballpoint pen inking typically takes 1–2 business days, followed by 2–7 business days USPS First-Class transit. Sending your card this week gives it plenty of time to arrive before the big day.
+        <strong>📮 Delivery Timing:</strong> Real ballpoint pen inking typically takes 1–2 business days, followed by 2–7 business days USPS First-Class transit. Arrival dates are estimates.
       </div>
       
       <a href="${escapeHtml(sendCardUrl)}" class="btn">Pick a Card for ${escapeHtml(recipientName)} &rarr;</a>

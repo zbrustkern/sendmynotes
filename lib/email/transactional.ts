@@ -1,7 +1,7 @@
 import { resend } from "./resend";
 import { Order, MailingAddress } from "@/lib/types";
-import { isLargeOrder, LARGE_ORDER_NOTICE } from "@/lib/large-order";
-import { orderDeliveryEstimate } from "@/lib/delivery-estimate";
+import { isLargeOrder } from "@/lib/large-order";
+import { calculateDeliveryEstimate } from "@/lib/delivery-estimate";
 import { createOrderReadToken } from "@/lib/order-access-credentials";
 import { deferredAddressPath, privateOrderPath } from "@/lib/order-tracking-links";
 
@@ -292,8 +292,8 @@ export async function sendOrderPenningReceiptEmail({
 
   // Delivery timing calculation via canonical specifications
   const large = isLargeOrder(batchCount);
-  const deliveryEstimate = orderDeliveryEstimate(batchCount, order.scheduledSendDate, order.pricingHold?.until);
-  const timing = large ? [LARGE_ORDER_NOTICE, mailingDetails.deliveryText].join(" ") : mailingDetails.deliveryText;
+  const deliveryEstimate = calculateDeliveryEstimate(order.scheduledSendDate);
+  const timing = mailingDetails.deliveryText;
   const confirmation = large
     ? `We received your payment for ${batchCount} separately addressed cards. We’ll write each note in real ink and mail each card individually.`
     : `Good news! We are preparing ${batchCount ? `your ${batchCount} separately addressed cards` : `your handwritten card for ${recipientName}`}.

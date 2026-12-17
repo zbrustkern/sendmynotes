@@ -1,3 +1,4 @@
+import { PRODUCT_TIMING } from "./product-facts";
 import { ScenarioConfig } from "./types";
 
 export const OCCASION_ALIASES: Record<string, string> = {
@@ -194,7 +195,7 @@ export const SEO_SCENARIOS: ScenarioConfig[] = [
     etiquetteTips: [
       {
         title: "Send Within 24 Hours",
-        content: "Hiring decisions move quickly. Sending your physical card within 24 hours of your interview ensures it arrives while you are fresh in their mind.",
+        content: "Hiring decisions move quickly. Write your note while the conversation is fresh and allow time for preparation and mailing.",
       },
       {
         title: "Reference One Specific Topic",
@@ -620,7 +621,7 @@ export const SEO_SCENARIOS: ScenarioConfig[] = [
     faq: [
       {
         question: "Can I schedule the send date for their birthday?",
-        answer: "Yes! In Step 3 you can pick an exact scheduled send date to ensure timely mailbox arrival.",
+        answer: "A scheduled send date targets mailing. The arrival date is an estimate.",
       },
     ],
   },
@@ -714,7 +715,7 @@ export const SEO_SCENARIOS: ScenarioConfig[] = [
     faq: [
       {
         question: "How long does delivery take?",
-        answer: "USPS First Class generally arrives in 3 to 5 business days anywhere in the United States.",
+        answer: PRODUCT_TIMING.summaryGuidance,
       },
     ],
   },

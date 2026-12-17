@@ -556,13 +556,13 @@ export function AddressStep({
             }`}
           >
             <div className="flex items-center justify-between mb-1">
-              <span className="text-xs font-bold text-stone-900">Send Immediately</span>
+              <span className="text-xs font-bold text-stone-900">Send as soon as ready</span>
               <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-full">
                 Standard
               </span>
             </div>
             <p className="text-[11px] text-stone-500 leading-tight">
-              Inked & posted into USPS First Class mail stream within 24 hours.
+              {deliveryEstimate.guidanceText}
             </p>
           </button>
 
@@ -627,7 +627,7 @@ export function AddressStep({
             </div>
           </div>
           <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full shrink-0">
-            {deliveryEstimate.isScheduled ? "Scheduled Hold" : "Dispatches Next Day"}
+            {deliveryEstimate.isScheduled ? "Scheduled mailing" : "Estimated arrival"}
           </span>
         </div>
       </div>

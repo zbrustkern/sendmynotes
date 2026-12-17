@@ -1,4 +1,3 @@
-import { LARGE_ORDER_NOTICE } from "@/lib/large-order";
 import React from "react";
 import Link from "next/link";
 import { ArrowLeft, Shield, Scale } from "lucide-react";
@@ -79,7 +78,7 @@ export default function TermsPage() {
                 Postal Carrier Notice &amp; Transit Times:
               </p>
               <ul className="list-disc pl-4 space-y-1 text-amber-900/90">
-                <li>{LARGE_ORDER_NOTICE} Preparation typically takes 1–2 business days, depending on order size and queue. Domestic USPS transit usually takes another 2–7 business days. International delivery varies. All dates are estimates.</li>
+                <li>Preparation typically takes 1–2 business days, depending on order size and queue. Domestic USPS transit usually takes another 2–7 business days. International delivery varies. All dates are estimates.</li>
                 <li>Check your wording, artwork, recipient and return addresses before payment. Errors in the details you supply and postal problems after correct handoff are excluded from voluntary refunds and replacements.</li>
               </ul>
             </div>

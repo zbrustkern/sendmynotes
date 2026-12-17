@@ -28,7 +28,7 @@ import {
   Feather,
   Eye,
 } from "lucide-react";
-import { orderDeliveryEstimate } from "@/lib/delivery-estimate";
+import { calculateDeliveryEstimate } from "@/lib/delivery-estimate";
 import { AddressData, isInternationalCountry } from "./Step3EnvelopeAddressing";
 import { personalCheckoutNotice } from "@/lib/personal-checkout-review";
 import type { PaymentMode } from "@/lib/payment-mode";
@@ -257,7 +257,7 @@ function InnerPaymentForm({
   const [priceReconfirmationRequired, setPriceReconfirmationRequired] = useState(false);
 
   const cardCount = multiSendRecipients?.length || 1;
-  const deliveryEstimate = useMemo(() => orderDeliveryEstimate(cardCount), [cardCount]);
+  const deliveryEstimate = useMemo(() => calculateDeliveryEstimate(), []);
 
   // Excerpt of handwritten note
   const noteExcerpt = useMemo(() => {
@@ -1057,7 +1057,7 @@ function InnerPaymentForm({
             )}
           </div>
 
-          <OrderPolicyNotice count={cardCount} />
+          <OrderPolicyNotice />
           {/* STRIPE PAYMENT CONTAINER - DIRECTLY ABOVE THE FOLD */}
           {isZeroCost ? (
             <div className="p-5 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-2">

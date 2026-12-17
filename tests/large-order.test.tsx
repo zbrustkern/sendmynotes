@@ -3,7 +3,8 @@ import React from "react";
 import { mock } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { firestoreDb, isFirestoreMock } from "../lib/firebase-admin";
-import { createPricingHold, LARGE_ORDER_NOTICE } from "../lib/large-order";
+import { weddingReceiptMailingStatus } from "../lib/wedding/receipt-status";
+import { createPricingHold } from "../lib/large-order";
 import { serviceDuePricingHolds, servicePricingHold } from "../lib/large-order-worker";
 import { SupplierClaimLink } from "../components/admin/SupplierClaimLink";
 import { OrderPolicyNotice } from "../components/OrderPolicyNotice";
@@ -105,10 +106,11 @@ async function main() {
   assert.match(terms, /href="\/return-policy"/);
   assert.doesNotMatch(policy + terms, /zero charge|free immediate|50% re-order|within 7 days/);
   for (const profile of Object.values(STUDIO_PROFILES)) {
-    assert.ok(profile.faqItems.some(item => item.answer.includes(LARGE_ORDER_NOTICE)));
+    assert.ok(profile.faqItems.some(item => item.answer.includes("1–2 business days") && item.answer.includes("2–7 business days")));
+    assert.doesNotMatch(JSON.stringify(profile.faqItems), /extra 24 hours|pricing.hold/i);
   }
-  assert.ok(!renderToStaticMarkup(<OrderPolicyNotice count={10} />).includes(LARGE_ORDER_NOTICE));
-  assert.ok(renderToStaticMarkup(<OrderPolicyNotice count={11} />).includes(LARGE_ORDER_NOTICE));
+  assert.doesNotMatch(policy + terms + renderToStaticMarkup(<OrderPolicyNotice />), /extra 24 hours|pricing.hold|supplier pricing/i);
+  assert.equal(weddingReceiptMailingStatus("pricing_hold"), "Queued for preparation");
   assert.equal(renderToStaticMarkup(<SupplierClaimLink supplierId="bad&bcc=other" />), "");
   assert.match(renderToStaticMarkup(<SupplierClaimLink supplierId="hw_1" />), /mailto:contact@handwrytten.com.*hw_1/);
   console.log("Large order alerts, release exceptions, checkout and claims passed.");

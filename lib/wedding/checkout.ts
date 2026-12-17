@@ -443,7 +443,7 @@ function publicBatch(b: Batch, project?: Project | null, reservationCreated = fa
       (isWeddingStagingRuntime() ? "stripe_test" : "live"),
     stagingReviewOnly: runtime ? runtime.stagingReviewOnly : isWeddingStagingRuntime(),
     buyerEmail: b.buyerEmail || null,
-    dispatchStatus: b.dispatchStatus || null,
+    dispatchStatus: b.dispatchStatus === "pricing_hold" ? "queued" : b.dispatchStatus || null,
     dispatchMode: b.dispatchMode || configuredDispatchMode(),
   };
 }

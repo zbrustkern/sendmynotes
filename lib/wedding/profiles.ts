@@ -1,9 +1,8 @@
 export const STUDIO_RATE_COPY = "$9 each for the first five cards in an order. $7 for each additional card. U.S. mailing included.";
 export const STUDIO_PRICE_FAQ = STUDIO_RATE_COPY + " Send up to 250 cards per order. Each new order starts at $9 per card. Eligible international envelopes add $5 each.";
 import { scarfNote } from "./examples";
-import { LARGE_ORDER_NOTICE } from "../large-order";
 
-export const STUDIO_TIMING = LARGE_ORDER_NOTICE + " Preparation typically takes 1–2 business days depending on order size and queue. Estimated domestic USPS transit takes another 2–7 business days. International delivery varies by country.";
+export const STUDIO_TIMING = "Preparation typically takes 1–2 business days depending on order size and queue. Estimated domestic USPS transit takes another 2–7 business days. International delivery varies by country.";
 
 export type StudioProfileId = 'corporate' | 'wedding' | 'kids';
 

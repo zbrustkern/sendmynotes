@@ -104,7 +104,6 @@ export function Rates({
         {!!plannedUnitCents && plannedUnitCents*selected>base &&
           <p>Regular pricing is lower than your saved rate. We’ll use the lower total.</p>}
         {selected>5 && !plannedUnitCents && <p>Save {dollars(selected*900-base)} compared with {selected} regular $9 cards.</p>}
-        {selected>=11 && <p>Allow an extra 24 hours before preparation.</p>}
       </>}
       <p className="wed-meta">Each order is priced separately. International mailing adds $5 per eligible envelope.</p>
     </div>
@@ -885,8 +884,7 @@ export function ReviewPanel({
               ? "Allow 1–2 business days for preparation and typically 2–7 business days for domestic USPS transit. International timing varies. Test orders stay on hold."
               : "1–2 business days preparation + 2–7 business days estimated domestic USPS transit. International delivery varies by country."}
           </p>
-          {stagingReviewOnly && settledCount>=11 && <p>Orders of 11 or more take an extra 24 hours before preparation.</p>}
-          {!stagingReviewOnly && <OrderPolicyNotice count={batch?.batchId ? settledCount : selected.length} />}
+          {!stagingReviewOnly && <OrderPolicyNotice />}
           {!batch?.batchId && (
             <>
               <fieldset disabled={busy}>
