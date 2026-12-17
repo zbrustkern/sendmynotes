@@ -21,7 +21,7 @@ import {
   type PanelProps,
 } from "./client";
 import { handFont } from "./CardPanel";
-import { SaveStatus, useWeddingDraft } from "./useWeddingDraft";
+import { canRetryOriginalRevision, SaveStatus, useWeddingDraft } from "./useWeddingDraft";
 import { DraftAssistant } from "./DraftAssistant";
 
 const BRIDAL_STARTERS = [
@@ -618,7 +618,7 @@ export function WritingPanel(props: WritingProps) {
               {affected > 0 && <div id="wed-confirm-shared" className="wed-notice" role="status" tabIndex={-1}>
                 <p>{pluralize(affected,"card")} will need approval again if you save this wording.</p>
                 <div className="wed-actions">
-                  <button type="button" disabled={busy || shared.status==="saving" || shared.status==="conflict"}
+                  <button type="button" disabled={busy || shared.status==="saving" || (shared.status==="conflict" && !canRetryOriginalRevision(shared))}
                     onClick={()=>void shared.confirmSave()}>Save wording</button>
                   <button type="button" disabled={busy || shared.status==="saving"}
                     onClick={()=>shared.useTheirs()}>Discard changes</button>
@@ -626,6 +626,7 @@ export function WritingPanel(props: WritingProps) {
               </div>}
               <SaveStatus
                 draft={shared}
+                confirmWording={affected > 0}
                 other={
                   <pre className="wed-letter">
                     {shared.server.body + "\n\n" + shared.server.signOff}

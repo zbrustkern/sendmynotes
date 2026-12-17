@@ -194,21 +194,30 @@ type SaveState = {
   useTheirs: () => void;
   keepMine: () => void;
 };
+export function canRetryOriginalRevision(draft: SaveState) {
+  return draft.status === "conflict" &&
+    (draft.conflictCode === "project_switched" || draft.conflictCode === "checkout_reserved");
+}
+
 export function SaveStatus({
   draft,
   savedLabel = "Saved",
   other,
+  confirmWording,
 }: {
   draft: SaveState;
+  confirmWording?: boolean;
   savedLabel?: string;
   other?: React.ReactNode;
 }) {
-  if (draft.status === "conflict" && ["project_switched", "checkout_reserved"].includes(draft.conflictCode || ""))
+  if (canRetryOriginalRevision(draft))
     return <div role="alert" className="wed-notice">
       {draft.conflictCode === "project_switched"
         ? "Another tab opened a different project. Your edits remain here. Use Reopen this project above, then retry saving."
         : "This project has an open checkout. Your edits remain here. Finish or cancel that checkout before saving."}
-      <button type="button" onClick={() => void draft.flush()}>Retry after recovery</button>
+      {confirmWording
+        ? <p>After recovery, choose Save wording to confirm the approval changes.</p>
+        : <button type="button" onClick={() => void draft.flush()}>Retry after recovery</button>}
     </div>;
   if (draft.status === "conflict")
     return (

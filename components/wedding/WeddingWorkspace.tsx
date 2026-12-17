@@ -15,7 +15,7 @@ import {
   trackWeddingLanding,
   trackWeddingFunnelEvent,
 } from "@/lib/wedding/attribution-client";
-import { CardPanel } from "./CardPanel";
+import { CardPanel, revealCoveredCard } from "./CardPanel";
 import { isWeddingSampleHousehold, weddingAddressReady } from "@/lib/wedding/domain";
 import { PeoplePanel, PrivateLink } from "./PeoplePanel";
 import { WritingPanel } from "./WritingPanel";
@@ -204,7 +204,12 @@ export function WeddingWorkspace({
         if (state)
           sessionStorage.setItem("wed-step-" + state.project.id, String(n));
       } catch {}
-      requestAnimationFrame(() => heading.current?.focus());
+      requestAnimationFrame(() => {
+        heading.current?.focus();
+        if (n === 0 && state?.project.cover.kind === "upload") {
+          revealCoveredCard(document.getElementById("wed-artwork-proof"));
+        }
+      });
     },
     [flushAll, state],
   );

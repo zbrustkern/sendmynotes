@@ -33,7 +33,7 @@ function fixture(): Snapshot {
     actor: { projectId: "synthetic-writing", actorId: "synthetic", role: "owner", verified: true, pilot: false },
   };
 }
-function harness(initial = fixture(), rowOnly = false) {
+function harness(initial = fixture(), rowOnly = false, firstSaveConflict?: string) {
   const slots: any[] = [], effects: (() => void)[] = [];
   let cursor = 0, state = initial, tree: any, reviewCalls = 0;
   const calls: { action: string; payload: any }[] = [], notices: string[] = [];
@@ -68,6 +68,11 @@ function harness(initial = fixture(), rowOnly = false) {
         assert.equal(payload.revision, row.revision);
         state = {...state, project:{...state.project, revision:state.project.revision+1}, households:state.households.map(r => r.id===row.id ? {...r,...payload.patch,revision:r.revision+1,approvedFingerprint:null} : r)};
       } else if (action === "saveProject") {
+        if (firstSaveConflict) {
+          const code = firstSaveConflict;
+          firstSaveConflict = undefined;
+          throw Object.assign(new WeddingRequestError("Blocked"), {code});
+        }
         assert.equal(payload.revision, state.project.revision);
         state = { ...state, project: { ...state.project, ...payload.patch, revision: state.project.revision + 1 } };
       } else throw new Error(`Unexpected mock action ${action}`);
@@ -164,6 +169,20 @@ async function main() {
   assert.match(typeShared("Sign-off","With gratitude,\nSam"),/8 cards will need approval again/);
   await changes.click("Save wording");
   assert.equal(changes.state.project.signOff,"With gratitude,\nSam");
+  for (const code of ["project_switched", "checkout_reserved", "revision_conflict"]) {
+    const reopened = harness(structuredClone(approved), false, code);
+    nodes(reopened.render()).find(n=>n.type==="textarea" && n.props["aria-label"]==="Your shared note")!.props.onChange({target:{value:"Keep my edit."}});
+    await reopened.click("Save wording");
+    const retry = button(reopened.render(), "Save wording");
+    if (code === "revision_conflict") {
+      assert(retry.props.disabled, "An actual competing edit requires explicit conflict resolution");
+      continue;
+    }
+    assert(!retry.props.disabled, "Reopening the original project must allow explicit confirmation again");
+    await reopened.click("Save wording");
+    assert.equal(reopened.calls[0].payload.revision, reopened.calls[1].payload.revision);
+    assert.equal(reopened.state.project.sharedBody, "Keep my edit.");
+  }
   const personalClosing = person("Iris",{signOffOverride:"With gratitude,\r\nSam"});
   assert.ok(domain.resolveWeddingNote(approved.project,personalClosing).endsWith("With gratitude,\nSam"));
   assert.ok(domain.weddingWordingIssues(approved.project,{...personalClosing,signOffOverride:"[Your Name]"}).length);

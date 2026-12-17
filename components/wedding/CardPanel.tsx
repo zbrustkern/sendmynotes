@@ -60,6 +60,15 @@ type Meta = {
   resetsAt?: number;
 };
 
+// Focus and mobile sticky actions can move over the front when the current step is reselected.
+export function revealCoveredCard(preview: HTMLElement | null) {
+  const face = preview?.querySelector(".wed-card-face");
+  if (!face) return;
+  const box = face.getBoundingClientRect();
+  const visible = (y: number) => face.contains(document.elementFromPoint(box.left + box.width / 2, y));
+  if (!visible(box.top + 4) || !visible(box.bottom - 4)) preview?.scrollIntoView({block:"start"});
+}
+
 export function CardPanel({
   state,
   mutate,
@@ -131,13 +140,7 @@ export function CardPanel({
   // Returning from People can focus the heading with the action bar still over the photo.
   useEffect(() => {
     if (p.cover.kind !== "upload") return;
-    const frame = requestAnimationFrame(() => {
-      const face = preview.current?.querySelector(".wed-card-face");
-      if (!face) return;
-      const box = face.getBoundingClientRect();
-      const bottom = document.elementFromPoint(box.left + box.width / 2, box.bottom - 4);
-      if (!bottom || !face.contains(bottom)) preview.current?.scrollIntoView({block:"start"});
-    });
+    const frame = requestAnimationFrame(() => revealCoveredCard(preview.current));
     return () => cancelAnimationFrame(frame);
   }, [p.cover.kind, p.cover.id]);
   const problem = useRef<HTMLDivElement>(null);
