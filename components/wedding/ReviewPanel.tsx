@@ -296,6 +296,7 @@ export function ReviewPanel({
   const [syncIssue,setSyncIssue] = useState(false);
   const [savingSelection,setSavingSelection] = useState(false);
   const [reviewRequired,setReviewRequired] = useState(false);
+  const [canceledHere,setCanceledHere] = useState(false);
   const savingRef = useRef(false);
   const pendingSave = useRef<Promise<void>>(Promise.resolve());
   // A notification is only a reason to read the authenticated snapshot.
@@ -324,6 +325,7 @@ export function ReviewPanel({
         notifyTabs();
         setSyncIssue(false);
         setReviewRequired(false);
+        setCanceledHere(false);
         await refresh();
       } catch {
         if(mounted.current) { setSyncIssue(true); setReviewRequired(true); await refresh().catch(()=>{}); }
@@ -673,7 +675,14 @@ export function ReviewPanel({
       attribution: readWeddingAttributionPayload(),
       socialAttribution: readSocialAttribution(),
     });
-    if (reserved.reservationCreated) notifyTabs();
+    if (reserved.reservationCreated) {
+      notifyTabs();
+      // One Back step returns to the locked list, without canceling or reserving again.
+      if (!history.state?.smnStudioPayment) {
+        try { history.pushState({...history.state, smnStudioPayment:true}, "", location.href); }
+        catch { /* Payment stays usable when history writes are unavailable. */ }
+      }
+    }
     if (reserved.reservationCreated && reserved.batchId && reserved.studioProfile && reserved.currency) {
       trackWeddingReservation({
         batchId: reserved.batchId,
@@ -708,6 +717,15 @@ export function ReviewPanel({
     !["held", "paid", "queued", "dispatched", "canceled", "cancelled"].includes(
       batch?.status || "",
     );
+  useEffect(() => {
+    if (!frozen) return;
+    const showPosition = (event: PopStateEvent) => {
+      const target = event.state?.smnStudioPayment ? "wed-batch-actions" : "wed-locked-review";
+      requestAnimationFrame(() => document.getElementById(target)?.scrollIntoView({block:"start"}));
+    };
+    window.addEventListener("popstate", showPosition);
+    return () => window.removeEventListener("popstate", showPosition);
+  }, [frozen]);
   const priceBasis = classifyPlanSelection(p.pricePlan, selected);
   const savedRate = priceBasis === "planned" ? p.pricePlan?.unitCents : undefined;
   const activePlan = p.pricePlan && p.pricePlan.expiresAt > Date.now() ? p.pricePlan : null;
@@ -747,7 +765,7 @@ export function ReviewPanel({
       ];
   return (
     <>
-      {frozen && <div className="wed-notice" role="status">
+      {frozen && <div id="wed-locked-review" className="wed-notice" role="status">
         This checkout keeps your chosen cards together.{" "}
         <a href="#wed-batch-actions">Resume payment or cancel to edit</a>
       </div>}
@@ -756,7 +774,9 @@ export function ReviewPanel({
         <button type="button" onClick={()=>setSelection(selection)}>Confirm remaining {selected.length} cards</button>
       </div>}
       {(syncIssue || reviewRequired) && !locked && <div role="alert">
-        Your selection needs review. It may have changed in another tab. Check the selected names below.
+        {canceledHere
+          ? "Checkout canceled. Your cards are available to edit. Confirm the selected names before starting another checkout."
+          : "Your selection needs review. The saved selection changed or could not be confirmed. Check the selected names below."}
         <button type="button" disabled={savingSelection || selectionChanged} onClick={()=>remember(choices)}>Confirm this selection</button>
         <button type="button" disabled={savingSelection} onClick={()=>void refresh().catch(()=>setSyncIssue(true))}>Reload saved selection</button>
       </div>}
@@ -1112,6 +1132,7 @@ export function ReviewPanel({
                       if(canceled.status!=="canceled") throw new Error("Payment is still being checked. Please wait before editing.");
                       clearPaymentReturn(batch.batchId);
                       notifyTabs();
+                      setCanceledHere(true);
                       setReviewRequired(true);
                       setBatch(null);
                       await refresh();

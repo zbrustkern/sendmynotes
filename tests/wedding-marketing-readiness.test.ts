@@ -107,6 +107,26 @@ async function run(){
   const blocked=await call("kids",create,429);
   assert.equal(blocked.code,"project_rate_limit");
   assert.equal((await call("kids")).project.id,kids.project.id);
+  // Exhausted device allowance must still permit an in-place conversion.
+  const keep = "Thank you for the wonderful afternoon.";
+  const saved = await call("kids",{action:"saveProject",revision:kids.project.revision,patch:{sharedBody:keep}});
+  const transition = {action:"finishSample",projectId:kids.project.id,revision:saved.project.revision,confirmed:true};
+  await call("kids",{...transition,confirmed:false},403);
+  await call("kids",{...transition,revision:kids.project.revision},409);
+  const converted = await call("kids",transition);
+  assert.equal(converted.project.id,kids.project.id);
+  assert.equal(converted.project.sharedBody,keep);
+  assert.deepEqual(converted.project.cover,kids.project.cover);
+  assert.equal(converted.project.householdCount,0);
+  assert.equal(converted.project.sampleProject,false);
+  assert.equal(converted.households.length,0);
+  await call("kids",transition,409);
+  const fullList=Array.from({length:250},(_,i)=>({envelopeName:"Guest "+i,insideName:"Guest "+i,street1:(i+1)+" Example Street",city:"Chicago",state:"IL",country:"US",zip:"60601"}));
+  const filled=await call("kids",{action:"importHouseholds",importId:"full_after_sample",rows:fullList});
+  assert.equal(filled.households.length,250);
+  assert.equal(filled.project.householdCount,250);
+  assert.ok(filled.households.every(row=>!row.id.startsWith("sample_")));
+  assert.equal(quoteWeddingBatch(filled.households.length).subtotalCents,176000);
   const retry=await call("corporate",{action:"create"});
   assert.equal(retry.project.id,real.project.id);
   assert.equal(retry.projectCreated,undefined);
@@ -143,6 +163,10 @@ async function run(){
   assert.deepEqual(prior.reviewSelection,rows);
   await call("corporate",{...choose,expectedSelectionVersion:1,rows:[]});
   assert.deepEqual((await call("corporate")).reviewSelection,[]);
+  const withReal=await call("corporate",{action:"importHouseholds",importId:"one_real",rows:[fullList[0]]});
+  const mixed=await call("corporate",{...transition,projectId:group.project.id,revision:withReal.project.revision});
+  assert.deepEqual(mixed.households,withReal.households.filter(r=>!r.id.startsWith("sample_")));
+  assert.equal(mixed.project.householdCount,1);
   console.log("PASS samples, private switches, prices, Christmas routing, immutable occasion, recovery, device limit and expiry");
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

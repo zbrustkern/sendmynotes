@@ -6,6 +6,20 @@
 
 [Work plan](#work-plan) · [Pricing and payment tests](#pricing-and-payment-tests) · [Release decisions](#release-decisions) · [Feedback and responses](#feedback-and-responses) · [Editable review register](evidence/SPRINT-0046/REGISTER.csv)
 
+## December 17 corrective pass after independent review
+
+Muse gave a conditional desktop go. Gemini found two reproducible purchase blockers. The follow-up includes all seven engineering refinements. Keep production and paid traffic on hold pending evidence on the new hosted candidate.
+
+| Owner | Scope and decision | Acceptance |
+|---|---|---|
+| Personal · 1A | N01 clears the guard and canceled editor buffer synchronously. N09 covers personal multi-send with at least two recipients. Keep binds the normalized name, exact recipient ID and effective greeting. | Cancel, re-add, reload a real draft, test body-only and custom names, change acknowledged text and verify server rejection. |
+| Studio · 1B | N02 and M10 preserve explicit greetings and complete letters, resolve conflicting fields, explain short ZIPs and suppress false change labels. Existing drafts retain their meaning. | Compare CSV, paste and XLSX through save and reimport, including older custom notes. |
+| Entry · 2A | N05 separates occasion drafts. F21 and N08 convert editable samples in place after owner confirmation. Keep real rows, edited cover and shared wording. Render the studio heading at first paint. | Verify direct and tagged return, mixed list and 250 real rows after conversion, including at the device limit. |
+| Checkout · 2B | N03, N04, F15, F16, F23 and M14e cover Back, truthful cancellation, scoped reopen, saved vs pending approval counts, rapid approval and multiline recovery. | Preserve selection and locks. Reject stale writes after Group and Christmas switch. Their shared cookie can require reopening the opposite tab. |
+| Artwork and pages · 2C | D02 keeps Fit during pan and pinch. M12 and N07 cover chooser timing, sender metadata and policies. | Check edge markers and first visible proof. Verify both timing ranges, sender images and footer links. |
+| Growth · J | N06 requires a trace by event type and unique logical action before any paid placement. Preserve staging suppression. | Resolve ordinary navigation 429s and prove consent, one purchase per settled order, none on cancellation or reload, with actual creative and device tests. |
+| Release · I | Match /api/revision to the serving rollout. Verify test keys and manual dispatch. Use a fresh isolated decline, retry and settlement on this build. | Record immutable order content, replay, no dispatch and independent reviews. Physical devices, inbox, tracking, operator and rollback remain separate evidence. |
+
 ## Execution update · December 16
 
 **Local checkpoint e7f7239.** TypeScript, offline CI, the production-mode build and local Chrome checks passed. The [execution record](evidence/SPRINT-0046/REVIEW.md) separates local results from [remaining release checks](drafts/SPRINT-0046-BLOCKERS.md). None of the 31 findings has independent closure. The five-day estimate covers local engineering and offline tests. Reassess if production containment becomes necessary. Hosted payment and physical devices remain separate dependencies.

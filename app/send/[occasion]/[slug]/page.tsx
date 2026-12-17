@@ -1,3 +1,4 @@
+import { OccasionFooter } from "@/components/flow/OccasionFooter";
 import React, { Suspense } from "react";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -148,11 +149,11 @@ export default async function ScenarioPage({ params, searchParams }: PageProps) 
     "@context": "https://schema.org",
     "@type": "Product",
     name: scenario.h1Title,
-    image: scenario.coverUrl,
+    image: new URL(scenario.coverUrl, "https://sendmynotes.com").href,
     description: scenario.metaDescription,
     brand: {
       "@type": "Brand",
-      name: "sendmynotes",
+      name: "SendMyNotes",
     },
     offers: {
       "@type": "Offer",
@@ -435,6 +436,7 @@ export default async function ScenarioPage({ params, searchParams }: PageProps) 
           )}
         </section>
       </div>
+      <OccasionFooter />
     </>
   );
 }

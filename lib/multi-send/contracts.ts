@@ -4,10 +4,23 @@ export type RecipientGreetingChoice =
   | { mode: "inherit" }
   | { mode: "custom"; text: string };
 
+export interface GreetingAcknowledgement {
+  recipientId: string;
+  greeting: string;
+  recipientName: string;
+}
+
+export function validGreetingAcknowledgement(value: unknown): value is GreetingAcknowledgement {
+  if (!value || typeof value !== "object") return false;
+  const ack = value as GreetingAcknowledgement;
+  return typeof ack.recipientId === "string" && typeof ack.greeting === "string" && typeof ack.recipientName === "string";
+}
+
 export interface MultiSendRecipientInput {
   id: string;
   address: MailingAddress;
   greeting: RecipientGreetingChoice;
+  greetingAcknowledgement?: GreetingAcknowledgement;
   householdAcknowledgedWith?: Array<{ id: string; addressKey: string }>;
 }
 
@@ -161,6 +174,7 @@ export function validateMultiSendInput(value: unknown): value is MultiSendChecko
     if (!recipient.address || typeof recipient.address !== "object" ||
         typeof recipient.address.firstName !== "string" ||
         (recipient.address.lastName != null && typeof recipient.address.lastName !== "string")) return false;
+    if (recipient.greetingAcknowledgement !== undefined && !validGreetingAcknowledgement(recipient.greetingAcknowledgement)) return false;
     if (recipient.greeting?.mode === "inherit") return true;
     return recipient.greeting?.mode === "custom" && typeof recipient.greeting.text === "string";
   });

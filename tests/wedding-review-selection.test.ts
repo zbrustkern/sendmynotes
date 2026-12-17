@@ -29,6 +29,7 @@ function harness() {
    if(delayed)return new Promise(resolve=>{delayed=resolve;});
    return {reviewSelectionVersion:body.expectedSelectionVersion+1};
   }
+  if(body.action==='cancel'){state={...state,project:{...state.project,activeBatchId:null},reviewSelectionVersion:state.reviewSelectionVersion+1,reviewSelection:[{id:'A',revision:1}]};return {batchId:body.batchId,status:'canceled'};}
   if(body.action==='quote')return {quote:{id:'quote',count:body.selection.length,lines:body.selection.map((r:any)=>({householdId:r.id,expectedRevision:r.revision})),totalCents:body.selection.length*900,bands:[],baseCents:body.selection.length*900,mailingCents:0}};
   if(body.action==='status')return {batchId:body.batchId,status:'ready',buyerEmail:'confirmed@example.test',quote:{id:'frozen',count:1,lines:[{householdId:'A',expectedRevision:1}],totalCents:900,bands:[],baseCents:900,mailingCents:0}};
   throw Error('Unexpected action '+body.action);
@@ -36,7 +37,7 @@ function harness() {
  const noop=()=>{};
  const modules:any={react,'react/jsx-runtime':{jsx:(type:any,props:any)=>({type,props}),jsxs:(type:any,props:any)=>({type,props})},'./client':client,'@/lib/wedding/domain':domain,'@/lib/wedding-pricing':pricing,'@/lib/wedding/profiles':profiles,'@/lib/wedding/receipt-status':receipt,'@/context/AuthContext':{useAuth:()=>({})},'./ReturnAddress':{useReturnAddress:()=>({value:project.returnAddress,dirty:false,flush:async()=>true}),returnAddressIssue:()=>null},'./CardPanel':{handFont:()=>''},'@stripe/stripe-js':{loadStripe:noop},'@stripe/react-stripe-js':{PaymentElement:'payment-element',useStripe:()=>({confirmPayment:async()=>{paymentCalls++;await tick();return paymentResult;}}),useElements:()=>({})},'./CardFaces':{},'@/components/OrderPolicyNotice':{},'@/lib/stats/social-client':{},'@/lib/wedding/attribution-client':{}};
  const exports:any={};
- vm.runInNewContext(code,{exports,module:{exports},require:(name:string)=>{assert(name in modules,name);return modules[name];},console,window:{addEventListener:(n:string,fn:any)=>listeners[n]=fn,removeEventListener:noop},document:{visibilityState:'visible',addEventListener:(n:string,fn:any)=>listeners[n]=fn,removeEventListener:noop,getElementById:()=>null},location:{search:'',origin:'https://example.test',pathname:'/group'},URLSearchParams,sessionStorage:{getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v)},setTimeout:(fn:any)=>{timers.set(++timer,fn);return timer;},clearTimeout:(id:number)=>timers.delete(id)});
+ vm.runInNewContext(code,{exports,module:{exports},require:(name:string)=>{assert(name in modules,name);return modules[name];},console,window:{addEventListener:(n:string,fn:any)=>listeners[n]=fn,removeEventListener:noop},document:{visibilityState:'visible',addEventListener:(n:string,fn:any)=>listeners[n]=fn,removeEventListener:noop,getElementById:()=>null},location:{search:'',origin:'https://example.test',pathname:'/group'},URLSearchParams,requestAnimationFrame:(fn:any)=>fn(),sessionStorage:{removeItem:(k:string)=>storage.delete(k),getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v)},setTimeout:(fn:any)=>{timers.set(++timer,fn);return timer;},clearTimeout:(id:number)=>timers.delete(id)});
  const props:any={state,receiptEmail:{current:'wrong-project@example.test'},refresh:async()=>{await tick();render();},registerFlush:()=>noop,notify:noop,signIn:noop,mutate:noop,purchasingOpen:true};
  function render(){cursor=0;props.state=state;tree=exports.ReviewPanel(props);while(effects.length)effects.shift()!();return tree;}
  function button(text:string){const b=nodes(render()).find(n=>n.type==='button'&&label(n)===text);assert(b,text);assert(!b.props.disabled,text+' disabled');return b;}
@@ -69,6 +70,12 @@ async function main(){
  assert(label(locked.tree).includes('This checkout keeps your chosen cards together'));
  assert.equal(nodes(locked.tree).find(n=>n.props.id==='wed-receipt-email'),undefined);
  assert.equal(locked.storage.get('smn-receipt-v1:p:owner'),'confirmed@example.test');
+ await locked.click('Cancel checkout and keep editing');
+ assert(label(locked.tree).includes('Checkout canceled. Your cards are available to edit.'));
+ assert(!label(locked.tree).includes('may have changed in another tab'));
+ assert.equal(locked.calls.filter(c=>c.action==='cancel').length,1);
+ await locked.click('Confirm this selection');
+ assert(!label(locked.tree).includes('Checkout canceled.'));
  const pay=harness();let payTree=pay.renderPay();
  assert(label(payTree).includes('Link is optional'));
  assert(label(payTree).includes('confirmed@example.test'));

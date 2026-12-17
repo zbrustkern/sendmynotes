@@ -1,4 +1,5 @@
 "use client";
+import { clearMultiSendEditorBuffer } from "@/lib/draft/multi-send-editor-buffer";
 import { clearSecondCardIntent, startSecondCard } from "@/lib/second-card-restart";
 import { checkoutOrderPath } from "../../../lib/order-tracking-links";
 import { checkoutDraftKey, clearCheckoutDraftKey, previousCheckoutProof } from "../../../lib/checkout-draft-client";
@@ -7,7 +8,7 @@ import { getStoredFollowupLink } from "@/lib/post-purchase/link-client";
 import React, { useState, useEffect, useMemo, useCallback, useRef, useLayoutEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { CARD_PRESETS, OCCASIONS, CardPreset, matchOccasionToPreset, getTopPresetForOccasion, canonicalOccasion } from "@/lib/card-presets";
-import { previousCard } from "@/lib/draft/entry-context";
+import { hasHomeDraft, previousCard } from "@/lib/draft/entry-context";
 import { saveDraft, useDraft, AddressDraft } from "@/lib/draft";
 import {
   FlowHeader,
@@ -177,7 +178,8 @@ export function EntryPrototypeClient({
     ? (initialCoverUrl || initialPreset?.imageUrl || CARD_PRESETS[0].imageUrl)
     : undefined;
 
-  const { draft, dispatch, clearDraft, isLoaded, wasRestored, hasStoredDraft, saveLocation } = useDraft({
+  const { draft, dispatch, clearDraft, isLoaded, wasRestored, hasStoredDraft, saveLocation, entryContext: entryKey } = useDraft({
+    occasionScope: targetOccasionSlug !== "general" && targetOccasionSlug.length <= 120 ? targetOccasionSlug : undefined,
     experienceVersion: "candidate_v1",
     initialPresetId: resolvedInitialPresetId,
     initialPresetTitle: resolvedInitialPresetTitle,
@@ -408,7 +410,13 @@ export function EntryPrototypeClient({
   const restoredToastShown = useRef(false);
   const [hasCustomUserEdits, setHasCustomUserEdits] = useState(false);
 
-  const entryKey = resolvedInitialPresetId ? "preset:" + resolvedInitialPresetId : "general";
+
+  const [homeDraftAvailable, setHomeDraftAvailable] = useState(false);
+  useEffect(() => {
+    if (!entryKey.startsWith("occasion:")) return;
+    try { setHomeDraftAvailable(hasHomeDraft(sessionStorage) || hasHomeDraft(localStorage)); }
+    catch { /* Private browsing may have disabled storage. */ }
+  }, [entryKey]);
   const [canReopen, setCanReopen] = useState(false);
   useEffect(() => {
     try { setCanReopen(Boolean(previousCard(sessionStorage, entryKey).read())); }
@@ -515,6 +523,13 @@ export function EntryPrototypeClient({
     addressRevision.current += 1;
   };
   const undoMultiSend = () => {
+    clearMultiSendEditorBuffer();
+    multiSendUnsavedRef.current = false;
+    multiSendEditorFocusRef.current = null;
+    setMultiSendPreviewUnsaved(false);
+    setMultiSendPreviewGreeting(null);
+    setAddressValidationError(null);
+    setCheckoutInitError(null);
     const batch = draft.multiSend;
     const survivor = batch?.recipients[0];
     dispatch({ type: "SET_MULTI_SEND", payload: null });
@@ -578,7 +593,7 @@ export function EntryPrototypeClient({
     if (!telemetryDraftIdRef.current) {
       let storedId: string | null = null;
       try {
-        const saved = localStorage.getItem(`smn_active_draft_v2_${targetOccasionSlug}`) || localStorage.getItem("smn_active_draft_v2");
+        const saved = localStorage.getItem(`smn_active_draft_v2_${targetOccasionSlug}`);
         const parsed = saved ? JSON.parse(saved) : null;
         if (typeof parsed?.draftId === "string" && parsed.draftId !== `draft_${targetOccasionSlug}`) storedId = parsed.draftId;
       } catch { /* use a fresh opaque identifier */ }
@@ -956,17 +971,7 @@ export function EntryPrototypeClient({
       );
 
       // Do not restore or delete another destination's legacy work.
-      if (isCrossOccasion) {
-        if (parsed.recipientAddress && !recipient.fullName && !recipient.street1) {
-          setRecipient(parsed.recipientAddress);
-          if (parsed.domesticRecipientAddress) setDomesticRecipient(parsed.domesticRecipientAddress);
-          else if (isInternationalCountry(parsed.recipientAddress.country)) setInternationalRecipient(parsed.recipientAddress);
-        }
-        if (parsed.senderAddress && !sender.fullName && !sender.street1) {
-          setSender(parsed.senderAddress);
-        }
-        return;
-      }
+      if (isCrossOccasion) return;
 
       // Restore only after the tab draft has hydrated and the occasion check passed.
       // Persist the accepted tuple, never a private preview URL; the API revalidates
@@ -1753,7 +1758,9 @@ export function EntryPrototypeClient({
             country: item.address.country || "US",
           },
           greeting: item.greeting,
+          greetingAcknowledgement: item.greetingAcknowledgement,
         })),
+        draft.note.text,
       );
       if (greetingMismatches.length > 0) {
         const m = greetingMismatches[0];
@@ -1951,6 +1958,7 @@ export function EntryPrototypeClient({
                 country: item.address.country || "US",
               },
               greeting: item.greeting,
+              greetingAcknowledgement: item.greetingAcknowledgement,
             })),
           } } : {}),
           ...(priorCheckoutBinding ? { replaces: priorCheckoutBinding } : {}),
@@ -2413,7 +2421,7 @@ export function EntryPrototypeClient({
         throw Error("storage");
       }
       const next = previous.currentStep === "address" || previous.currentStep === "note" ? previous.currentStep : "card";
-      window.location.replace(window.location.pathname + "?step=" + next);
+      window.location.replace(getStepUrl(next));
     } catch {
       window.alert("This tab couldn’t save a copy. Keep editing your current card here.");
     }
@@ -2524,6 +2532,10 @@ export function EntryPrototypeClient({
       </div>}
       {secondCard === "offer" && !pendingOffer && !isOrderConfirmed && !pricePending && checkoutPrice?.discountCents === 200 && step !== "pay" &&
         <p role="status" className="mx-auto w-full max-w-6xl px-4 pt-3 text-sm text-emerald-950">Your $2 thank-you is applied to this U.S. order.</p>}
+      {homeDraftAvailable && entryKey.startsWith("occasion:") && step==="card" &&
+        <p className="mx-auto max-w-6xl px-4 pt-3 text-sm text-emerald-950">
+          You also have a saved card. <a className="underline" href="/">Resume your earlier card</a>
+        </p>}
       {/* RESTORED DRAFT HYDRATION TOAST */}
       {(restoredToast || canReopen) && !isOrderConfirmed && !draft.completed && (
         <div className="mx-auto w-full max-w-6xl px-4 pt-3 sm:px-6 lg:max-w-7xl lg:px-8">

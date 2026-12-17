@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createInitialDraft } from "../lib/draft/reducer";
 import { MemoryDraftStorage, loadDraft, saveDraft } from "../lib/draft/store";
-import { loadEntryDraft, persistEntryDraft, clearEntryDraft, draftEntryContext, previousCard } from "../lib/draft/entry-context";
+import { hasHomeDraft, loadEntryDraft, persistEntryDraft, clearEntryDraft, draftEntryContext, previousCard } from "../lib/draft/entry-context";
 import { getAllScenarios, parseScenarioNote } from "../lib/seo-scenarios";
 import { DraftState, DraftStorage, DRAFT_STORAGE_KEY, DRAFT_EXPIRY_MS } from "../lib/draft/types";
 
@@ -78,4 +78,18 @@ check("starting again preserves a tab-only, entry-specific draft and returns pay
   assert.equal(previousCard(device, client).read(), null);
   assert.equal(slot.save({...edited,completed:true}),false);
 });
+
+
+check("tagged holiday greeting keeps homepage and scenario work separate", () => {
+  const local = new MemoryDraftStorage(), session = new MemoryDraftStorage();
+  const occasion = "occasion:christmas-and-holidays";
+  persistEntryDraft(edited, session, local, "general");
+  assert.equal(loadEntryDraft(session, local, occasion).draft, null);
+  const holiday = {...edited, note:{...edited.note,text:"Happy holidays"}};
+  persistEntryDraft(holiday,session,local,occasion);
+  assert.ok(hasHomeDraft(local));
+  assert.equal(loadEntryDraft(session,local,"general").draft?.note.text,edited.note.text);
+  assert.equal(loadEntryDraft(new MemoryDraftStorage(),local,occasion).draft?.note.text,"Happy holidays");
+});
+
 console.log(`${checks} entry-context checks passed`);

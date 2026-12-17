@@ -123,7 +123,7 @@ assert.equal(
   ]).length,
   0,
 );
-// Customized or explicitly kept greeting on Recipient 2 clears the mismatch
+// A matching custom name passes; a mismatched custom greeting requires scoped Keep.
 assert.equal(
   findInheritedGreetingNameMismatches("Dear Sarah,", [
     { id: "r1", address: sarahAddr, greeting: { mode: "inherit" } },
@@ -136,7 +136,7 @@ assert.equal(
     { id: "r1", address: sarahAddr, greeting: { mode: "inherit" } },
     { id: "r2", address: bobAddr, greeting: { mode: "custom", text: "Dear Sarah," } },
   ]).length,
-  0,
+  1,
 );
 // Same first name on Recipient 2 does not warn
 assert.equal(

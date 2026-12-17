@@ -7,7 +7,9 @@ import {
   type WeddingImportPreview,
   type WeddingImportRow,
 } from "@/lib/wedding/import-contract";
-import { reviewImport } from "@/lib/wedding/recipient-review";
+import {importWording, importNotePreview, incomingDetailsDiffer} from "@/lib/wedding/import-wording";
+import type {WeddingProject} from "@/lib/wedding/domain";
+import { reviewImport, recipientKey, importAddress } from "@/lib/wedding/recipient-review";
 import { prepareWeddingAiExcerpt } from "@/lib/wedding/ai-schema";
 import { errorMessage, pluralize, postWedding, weddingRequest } from "./client";
 
@@ -28,7 +30,7 @@ const baseFields = {
   gift: "Gift",
   giver: "Gift giver",
   giftId: "Gift ID",
-  body: "Finished message (optional)",
+  body: "Message (body or complete letter)",
   status: "Thank-you status",
 };
 const editFields = [
@@ -48,6 +50,8 @@ type ExistingHousehold = {
   sourceHouseholdId?: string;
   envelopeName: string;
   insideName: string;
+  greeting?: string | null;
+  signOffOverride?: string | null;
   gift: string;
   bodyOverride: string | null;
   address: {
@@ -63,6 +67,7 @@ type ExistingHousehold = {
 type Props = {
   profile?:StudioProfileId;
   projectId?:string;
+  project:WeddingProject;
   existingHouseholds?: ExistingHousehold[];
   onApply: (rows: WeddingImportRow[], importId: string) => Promise<void>;
   onClose?: () => void;
@@ -106,6 +111,7 @@ export default function WeddingListImport({
   onClose,
   profile = "wedding",
   projectId,
+  project,
   existingHouseholds = [],
   verified = false,
   onSignIn,
@@ -268,29 +274,15 @@ export default function WeddingListImport({
     setDeferred((d) => d.filter((n) => n !== sourceIndex));
   }
 
-  const existingById = new Map(
-    existingHouseholds.map((r) => [r.sourceHouseholdId, r]),
-  );
-  const matches = rows.flatMap((r) => {
-    const repeated =
-      r.sourceId && rows.some((other) => other !== r && other.sourceId === r.sourceId);
-    const prior = existingById.get(repeated ? r.id : r.sourceId || r.id);
-    if (!prior) return [];
-    const changed =
-      prior.envelopeName !== r.envelopeName ||
-      prior.insideName !== r.insideNames ||
-      prior.gift !== r.gift ||
-      (prior.bodyOverride || "") !== r.body ||
-      prior.address.address1 !== r.street1 ||
-      prior.address.address2 !== r.street2 ||
-      prior.address.city !== r.city ||
-      prior.address.state !== r.state ||
-      prior.address.zip !== r.zip ||
-      prior.address.country !== r.country;
-    return [{ id: r.id, name: prior.envelopeName, changed }];
-  });
-
   const review = reviewImport(rows, existingHouseholds, includeUS);
+  const matches = review.flatMap(({row,existing,duplicate}) => {
+    if (!existing || duplicate) return [];
+    const prior = existingHouseholds.find(r => r.sourceHouseholdId === row.sourceId ||
+      r.sourceHouseholdId === row.id || recipientKey(r.envelopeName,r.address) === recipientKey(row.envelopeName,importAddress(row)));
+    if (!prior) return [];
+    const changed=incomingDetailsDiffer(row,prior);
+    return [{id:row.id,name:prior.envelopeName,changed}];
+  });
   const additions = review.filter(item => !item.existing && !item.duplicate);
   const repeatedRows = review.filter(item => item.duplicate);
   const preserved = review.filter(item => item.existing);
@@ -303,10 +295,11 @@ export default function WeddingListImport({
   async function apply() {
     if (!preview) return;
     if (!additions.length || overCapacity) return;
+    if (additions.some(({row})=>importWording(row).conflict)) throw Error("Choose which greeting to use for each conflicting note.");
     let selected = additions.map(({row}) => ({
       ...row,
       firstName: row.firstName || row.envelopeName,
-      sourceId: row.sourceId && rows.some(other => other!==row && other.sourceId===row.sourceId) ? row.id : row.sourceId,
+      sourceId: row.sourceId && rows.filter(other => other.sourceId===row.sourceId).length > 1 ? row.id : row.sourceId,
     }));
     if (selected.some((r) => !r.envelopeName.trim()))
       throw Error(
@@ -353,8 +346,7 @@ export default function WeddingListImport({
         as text to keep leading zeros.
       </p>
       <p className="wed-meta">
-        Leave “Finished Message” blank to use your shared note. If you enter a message,
-        include the greeting and closing. You’ll review each note before sending.
+        Leave the message blank to use your shared note. A message body uses the inside greeting and shared closing. A complete letter keeps its own wording. Check the rendered note below before confirming.
       </p>
       <fieldset disabled={busy}>
         <label>
@@ -783,7 +775,27 @@ export default function WeddingListImport({
                       {rowLabel(row)} · Edit incoming row
                     </button></div>
                     {!existing && !duplicate && <>
-                      <div>{row.body.trim() ? row.body : row.insideNames ? "Dear "+row.insideNames+"," : "Choose a greeting in Words"}</div>
+                      <pre className="wed-letter">{importNotePreview(row, project)}</pre>
+                      {row.gift && <small>For reference: {row.gift}</small>}
+                      {importWording(row).conflict && <p role="alert">The inside greeting and message greeting differ. Choose which wording to keep.</p>}
+                      {!!row.body.trim() && <div>
+                        <label>Message wording
+                        <select value={row.messageMode || ""} onChange={e=>putRow({...row,messageMode:(e.target.value || undefined) as WeddingImportRow["messageMode"]})}>
+                          <option value="">Suggested wording — review above</option>
+                          <option value="body">Use inside greeting and message body</option>
+                          <option value="letter">Keep complete letter exactly as supplied</option>
+                        </select>
+                        </label>
+                        <small>Body uses the inside greeting. Complete letter adds nothing.</small>
+                        {row.messageMode!=="letter" && <label>
+                          Closing
+                          <select value={row.closingMode || ""} onChange={e=>putRow({...row,messageMode:"body",closingMode:(e.target.value || undefined) as WeddingImportRow["closingMode"]})}>
+                            <option value="">Suggested closing — review above</option>
+                            <option value="shared">Add shared closing</option>
+                            <option value="included">Closing already included — add nothing</option>
+                          </select>
+                        </label>}
+                      </div>}
                       <small>{[row.street1,row.street2,row.city,row.state,row.zip,row.country].filter(Boolean).join(" ")}
                         {invalidZip && " · Enter a five-digit ZIP or ZIP+4 for a U.S. address"}
                         {international && " · +$5 international mailing"}{row.alreadyThanked && " · Already thanked"}
@@ -821,12 +833,11 @@ export default function WeddingListImport({
                           <textarea
                             value={current[f]}
                             onChange={(e) =>
-                              putRow({ ...current, [f]: e.target.value })
+                              putRow({ ...current, [f]: e.target.value, messageMode:undefined, closingMode:undefined })
                             }
                           />
                           <small>
-                            Include the full message, greeting and closing. Leave
-                            blank to use the shared note.
+                            Enter a body or a complete letter and check the wording preview. Leave blank to use the shared note.
                           </small>
                         </>
                       ) : (
@@ -842,7 +853,7 @@ export default function WeddingListImport({
                                     firstName: value,
                                     lastName: "",
                                   }
-                                : { ...current, [f]: value },
+                                : { ...current, [f]: value, ...(f==="insideNames" ? {messageMode:undefined, closingMode:undefined} : {}) },
                             );
                           }}
                         />

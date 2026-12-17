@@ -131,6 +131,35 @@ export async function createWeddingProject(deviceId:string,sample=false,options:
   });
   return {projectId:id,actorId,token:session.token,sessionId:session.id};
 }
+// Transition the same project, even when the device has no new starts left.
+// Only the owner can explicitly remove generated examples. Never replace a real list.
+export async function finishWeddingSample(actor: WeddingActor, input: Record<string,unknown>) {
+  return firestoreDb.runTransaction(async tx => {
+    const {project, member} = await assertWeddingActorInTransaction(tx, actor);
+    if (member.role !== "owner" || input.confirmed !== true || input.projectId !== project.id)
+      throw new WeddingError("owner_required", "Only the owner can confirm removing the sample list.", 403);
+    assertWeddingMutable(project);
+    matchVersion(project.revision, input.revision);
+    const rows = await allRows(tx, project.id);
+    const examples = rows.filter(row => /^sample_\d{3}$/.test(row.id));
+    if (!project.sampleProject || !examples.length || rows.length !== project.householdCount ||
+        examples.some(row => !!row.paidBatchId))
+      throw new WeddingError("sample_changed", "Reopen the project and review the current list.", 409);
+    const ref = weddingProjectRef(project.id);
+    const studio = entryProfile(project.profile, project.occasion);
+    const realCount = rows.length - examples.length;
+    const next = bump({...project, sampleProject:false, householdCount:realCount});
+    // Remove fictional sender text only before the first real recipient. Keep edits.
+    if (!realCount) {
+      if (next.sharedBody === studio.sampleBody) next.sharedBody = studio.defaultBody;
+      if (next.signOff === studio.sampleSignOff) next.signOff = studio.defaultSignOff;
+    }
+    for (const row of examples) tx.delete(ref.collection("households").doc(row.id));
+    tx.set(ref, next);
+    return {removedExamples:examples.length};
+  });
+}
+
 export async function weddingState(actor:WeddingActor,options:{limit?:number;cursor?:string}={}) {
   return firestoreDb.runTransaction(async tx=>{
     const {project,member}=await assertWeddingActorInTransaction(tx,actor);
@@ -204,6 +233,8 @@ export async function saveWeddingHousehold(actor:WeddingActor,input:Record<strin
   return firestoreDb.runTransaction(async tx=>{
     const {project}=await assertWeddingActorInTransaction(tx,actor);assertWeddingMutable(project);
     const ref=weddingProjectRef(project.id).collection('households').doc(id),snap=await tx.get(ref);const row=snap.exists?snap.data() as WeddingHousehold:newWeddingHousehold(id);
+    if (!snap.exists && isWeddingSampleHousehold(id))
+      throw new WeddingError("sample_changed", "This example is no longer available. Reopen the current list.", 409);
     if(snap.exists){editableRow(project,row);matchVersion(row.revision,input.revision);}else if(project.householdCount>=WEDDING_MAX_HOUSEHOLDS)throw new WeddingError('household_limit','A project can contain up to 250 households.',409);
     const next=householdPatch(row,input.patch,project),changed=weddingApprovalFingerprint(project,row)!==weddingApprovalFingerprint(project,next);
     if(changed){next.approvedFingerprint=null;next.contentRevision=row.contentRevision+1;}

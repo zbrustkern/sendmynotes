@@ -33,7 +33,8 @@ test('Fit resets crop and estimates use actual output scale including panorama',
   assert.equal(cropGeometry({width:846,height:1095},crop).ppi,199);
   assert.ok(cropGeometry({width:20000,height:1000},fit).ppi>200);
   assert.ok(cropGeometry({width:20000,height:1000},crop).ppi<200);
-  assert.equal(panCrop(fit,{width:3000,height:1650},255,10,0).fit,'cover');
+  assert.deepEqual(panCrop(fit,{width:3000,height:1650},255,10,0),fit);
+  assert.deepEqual(pinchCrop(fit,{width:3000,height:1650},255,2,{x:10,y:5},{x:20,y:8}),fit);
 });
 test('exact lettering uses graphemes and preserves invalid text for editing',()=>{
   assert.equal(letteringIssue('e\u0301'.repeat(40)),'');

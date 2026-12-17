@@ -56,8 +56,7 @@ export function reviewImport(rows:WeddingImportRow[], prior:Pick<WeddingHousehol
     const address=importAddress(source);
     const likelyUS=usCandidate(address);
     const country=source.country || (likelyUS && includeUS ? "US" : "");
-    const insideNames=source.body.trim() ? source.insideNames : source.insideNames.trim()
-      ? greetingName(source.insideNames) : suggestGreetingName(source.envelopeName);
+    const insideNames=source.insideNames.trim() || (source.body.trim() ? "" : suggestGreetingName(source.envelopeName));
     const row={...source,country,insideNames};
     const key=recipientKey(row.envelopeName,importAddress(row));
     const sourceId=source.sourceId && occurrences.get(source.sourceId)===1 ? source.sourceId : source.id;
@@ -66,9 +65,7 @@ export function reviewImport(rows:WeddingImportRow[], prior:Pick<WeddingHousehol
     if (key) seenInFile.add(key);
     const code=normalizeCountryCode(country);
     // Explain a short ZIP without silently assigning a country.
-    const usRegion = !country && !!row.state.trim() &&
-      validateMailingAddress({...row,zip:"00000",country:"US"}).valid;
-    const invalidZip = (code==="US" || usRegion) && !validUsZip(row.zip);
+    const invalidZip = invalidUsZip(importAddress(row));
     const addressIssue=invalidZip || !row.zip.trim() || !validateMailingAddress(row).valid;
     const needsGreeting=!insideNames && !row.body.trim();
     const status=duplicate ? "Duplicate in file" : existing ? "Already in project — preserved" :
@@ -76,4 +73,13 @@ export function reviewImport(rows:WeddingImportRow[], prior:Pick<WeddingHousehol
     return {row,likelyUS,existing,duplicate,addressIssue,invalidZip,status,
       international:!!code && code!=="US" && !addressIssue};
   });
+}
+
+// A missing country must not hide the more actionable short-ZIP error after save.
+export function invalidUsZip(address:WeddingAddress) {
+  const code=normalizeCountryCode(address.country);
+  const usRegion=!address.country && !!address.state.trim() && validateMailingAddress({
+    ...address, street1:address.address1, zip:"00000", country:"US",
+  }).valid;
+  return (code==="US" || usRegion) && !validUsZip(address.zip);
 }

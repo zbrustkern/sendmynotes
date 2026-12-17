@@ -119,9 +119,12 @@ export class WeddingRequestError extends Error {
 export async function weddingRequest<T>(
   path: string,
   init: RequestInit = {},
+  restoringProject = false,
 ): Promise<T> {
   const headers = new Headers(init.headers);
   for (const [k, v] of Object.entries(await authHeaders())) headers.set(k, v);
+  // Restoration authenticates the backup session; the current cookie belongs to another project.
+  if (restoringProject) headers.delete("x-smn-project");
   const res = await fetch("/api/wedding/" + path, {
     credentials: "same-origin",
     cache: "no-store",
@@ -144,7 +147,7 @@ export function postWedding<T>(path: string, body: Record<string, unknown>) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  });
+  }, path === "project" && body.action === "restoreProject");
 }
 export const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : "Please try again.";

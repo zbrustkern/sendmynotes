@@ -8,6 +8,7 @@ import { loadEntryDraft, persistEntryDraft, clearEntryDraft } from "./entry-cont
 
 interface UseDraftOptions {
   storage?: DraftStorage;
+  occasionScope?: string;
   experienceVersion?: string;
   initialPresetId?: string;
   initialPresetTitle?: string;
@@ -36,7 +37,7 @@ export function useDraft(options: UseDraftOptions = {}) {
   const [isLoaded, setIsLoaded] = useState(false);
   const [wasRestored, setWasRestored] = useState(false);
   const [hasStoredDraft, setHasStoredDraft] = useState(false);
-  const entryContext = initialPresetId ? `preset:${initialPresetId}` : "general";
+  const entryContext = initialPresetId ? `preset:${initialPresetId}` : options.occasionScope ? `occasion:${options.occasionScope}` : "general";
   const [saveLocation, setSaveLocation] = useState<"device" | "tab" | "unavailable">("unavailable");
   const [state, dispatch] = useReducer(draftReducer, createInitialDraft(experienceVersion));
   const storageRef = useRef<DraftStorage>(storage);
@@ -113,6 +114,7 @@ export function useDraft(options: UseDraftOptions = {}) {
   }, [experienceVersion, entryContext]);
 
   return {
+    entryContext,
     draft: state,
     dispatch,
     clearDraft: handleClearDraft,

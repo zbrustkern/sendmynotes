@@ -103,7 +103,7 @@ export default function RootLayout({
               "@context": "https://schema.org",
               "@type": "Product",
               name: "Custom Handwritten Folded Greeting Card",
-              image: "https://sendmynotes.com/aster-blanche-backplate.png",
+              image: "https://sendmynotes.com/presets/thank-you-botanical.jpg",
               description:
                 "Physical folded A2 greeting cards written with real ballpoint pen inking on quality cardstock. Stamped and mailed via USPS First Class.",
               brand: {

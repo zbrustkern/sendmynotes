@@ -1,4 +1,6 @@
+import { OccasionFooter } from "@/components/flow/OccasionFooter";
 import { isChristmasOccasion } from "@/lib/card-entry-links";
+import { PRODUCT_TIMING } from "@/lib/product-facts";
 import React, { Suspense } from "react";
 import { WeddingEntry } from "@/components/wedding/WeddingLink";
 import { Metadata } from "next";
@@ -173,6 +175,7 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
 
         <p className="text-base sm:text-lg text-stone-600 max-w-2xl mx-auto leading-relaxed">
           Choose an occasion to see a card and a suggested note. Make the words your own and we’ll mail it for you.
+          {" "}{PRODUCT_TIMING.summaryGuidance}
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2 text-xs font-medium text-stone-600">
@@ -256,6 +259,7 @@ export default async function SendCatalogPage({ searchParams }: PageProps) {
           );
         })}
       </main>
+      <OccasionFooter />
     </div>
   );
 }

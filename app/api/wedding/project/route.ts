@@ -4,7 +4,7 @@ import { WEDDING_DAY } from '@/lib/wedding/domain';
 import { normalizeWeddingRecoveryEmail, sendWeddingDeviceRecoveryEmail } from '@/lib/wedding/email';
 import {studioProfile, studioProfileId} from '@/lib/wedding/profiles';
 import { studioCookieName, requestStudio, studioSessionCookie, WEDDING_DEVICE_COOKIE, WEDDING_PRIVATE_HEADERS, isWeddingFounderCohortRequest, assertWeddingActorInTransaction, assertWeddingOrigin, assertWeddingRuntime, newWeddingSecret, readWeddingBody, requireWeddingActor, setWeddingCookie, weddingCookie, weddingErrorResponse, weddingIdentity, weddingJson, weddingProjectRef, WeddingError } from '@/lib/wedding/server';
-import { rememberWeddingSelection, confirmSuggestions, acceptWeddingAddress, approveWeddingHouseholds, changeWeddingGrant, claimWeddingMembership, createWeddingProject, exportWeddingTracker, extendWeddingProject, importWeddingHouseholds, inviteWeddingMember, redeemWeddingInvite, revokeWeddingInvite, revokeWeddingSession, saveWeddingHousehold, saveWeddingProject, weddingState } from '@/lib/wedding/project';
+import { finishWeddingSample, rememberWeddingSelection, confirmSuggestions, acceptWeddingAddress, approveWeddingHouseholds, changeWeddingGrant, claimWeddingMembership, createWeddingProject, exportWeddingTracker, extendWeddingProject, importWeddingHouseholds, inviteWeddingMember, redeemWeddingInvite, revokeWeddingInvite, revokeWeddingSession, saveWeddingHousehold, saveWeddingProject, weddingState } from '@/lib/wedding/project';
 import { issueWeddingPilot } from '@/lib/wedding/pilot';
 import {editWeddingSelection} from '@/lib/wedding/project-commands';
 import { enforceWeddingNetworkRateLimit } from '@/lib/wedding/rate-limit';
@@ -101,6 +101,7 @@ export async function POST(req:Request) {
     }
     const actor=await requireWeddingActor(req,body.action==='export'?'export':'edit');
     switch(body.action){
+      case 'finishSample':extra=await finishWeddingSample(actor,body);break;
       case 'rememberSelection': return weddingJson(await rememberWeddingSelection(actor,body));
       case 'saveProject':extra=await saveWeddingProject(actor,body);break;
       case 'previewProject':return weddingJson(await saveWeddingProject(actor,body,true));

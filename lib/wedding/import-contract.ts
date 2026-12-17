@@ -12,6 +12,8 @@ export interface WeddingImportRow {
   id: string; source: string; sourceId: string; sources: string[];
   envelopeName: string; insideNames: string; firstName: string; lastName: string;
   street1: string; street2: string; city: string; state: string; zip: string; country: string;
+  messageMode?: "body" | "letter";
+  closingMode?: "shared" | "included";
   gift: string; body: string; memory?: string; alreadyThanked: boolean; guestCount: number; issues: string[];
 }
 export interface WeddingImportPreview {

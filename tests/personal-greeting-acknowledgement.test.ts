@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import { acknowledgeGreeting, findInheritedGreetingNameMismatches as mismatches } from "../lib/multi-send/greeting-guard";
+import { validateMultiSendInput, composeRecipientMessage, type MultiSendRecipientInput } from "../lib/multi-send/contracts";
+import { sanitizeDraftState } from "../lib/draft/store";
+import { createInitialDraft } from "../lib/draft/reducer";
+const address = { firstName:"Iris", lastName:"Park", street1:"1 Main St", city:"Chicago", state:"IL", zip:"60601", country:"US" };
+const rows: MultiSendRecipientInput[] = ["Iris", "Nora"].map((name, i) => ({id:`r${i}`, address:{...address, firstName:name}, greeting:{mode:"inherit"}}));
+for (const pair of [rows, [...rows].reverse()]) {
+  assert.deepEqual(mismatches("Dear Nora,", pair).map(r=>r.recipientId), ["r0"]);
+  assert.equal(mismatches("Dear Sarah,", pair).length, 2);
+}
+assert.equal(mismatches("Dear Sarah,", rows.slice(0,1)).length, 0, "single stays unchanged");
+assert.equal(mismatches("Dear friends,", rows).length, 0);
+assert.equal(mismatches("", rows, "\r\n Dear Sarah,\r\nA note.").length, 2);
+assert.equal(mismatches("", rows, "I hope Sarah is well.\nA note.").length, 0);
+const kept = rows.map(r=>({...r, greetingAcknowledgement:acknowledgeGreeting("Dear Sarah,", r)}));
+assert.equal(mismatches("Dear Sarah,", kept).length, 0);
+assert.equal(mismatches(" Dear   Sarah, ", kept).length, 0, "normalization is shared");
+assert.equal(mismatches("Dear Chris,", kept).length, 2, "default edits invalidate Keep");
+assert.equal(mismatches("Dear Sarah,", [{...kept[0], id:"readded"}, kept[1]]).length, 1, "new identity cannot inherit Keep");
+assert.equal(mismatches("Dear Sarah,", [{...kept[0], address:{...address,lastName:"Jones"}}, kept[1]]).length, 1);
+const custom = rows.map(r=>({...r, greeting:{mode:"custom" as const,text:"Dear Mom,"}}));
+assert.equal(mismatches("Dear friends,", custom).length, 2);
+const intentional = custom.map(r=>({...r, greetingAcknowledgement:acknowledgeGreeting("Dear friends,",r)}));
+assert.equal(mismatches("Dear friends,", intentional).length, 0);
+assert.equal(mismatches("Dear Chris,", intentional).length, 0, "unrelated default doesn't change custom text");
+const note = {salutation:"Dear Sarah,",text:"Thinking of you.",style:"hwDavid"};
+assert.equal(composeRecipientMessage(note,kept[0].greeting),"Dear Sarah,\n\nThinking of you.");
+const input = {version:1,checkoutId:"123e4567-e89b-42d3-a456-426614174000",note,recipients:kept};
+assert(validateMultiSendInput(input));
+assert(!validateMultiSendInput({...input,recipients:[{...kept[0],greetingAcknowledgement:true},kept[1]]}));
+const draft = createInitialDraft();
+draft.multiSend = {...input,version:1,recipients:kept.map(r=>({...r,address:{name:`${r.address.firstName} ${r.address.lastName}`,addressLine1:address.street1,city:address.city,state:address.state,zip:address.zip}}))};
+assert.deepEqual(sanitizeDraftState(JSON.parse(JSON.stringify(draft)))?.multiSend?.recipients[0].greetingAcknowledgement, kept[0].greetingAcknowledgement, "Keep survives reload");
+console.log("personal greeting acknowledgement regressions passed");

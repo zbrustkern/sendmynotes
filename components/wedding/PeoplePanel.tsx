@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { SaveStatus, useWeddingDraft } from "./useWeddingDraft";
 import { useAuth } from "@/context/AuthContext";
 import {entryProfile, type GroupOccasion, type StudioProfileId} from '@/lib/wedding/profiles';
-import { greetingName, suggestGreetingName, validUsZip, recipientKey, usCandidate } from "@/lib/wedding/recipient-review";
+import { greetingName, suggestGreetingName, validUsZip, invalidUsZip, recipientKey, usCandidate } from "@/lib/wedding/recipient-review";
 import { newWeddingHousehold, weddingAddressReady, isWeddingSampleHousehold } from "@/lib/wedding/domain";
 import { validateMailingAddress } from "@/lib/mailing-destinations";
 import type { WeddingImportRow } from "@/lib/wedding/import-contract";
+import {importWording, importedGreeting, explicitSalutation} from "@/lib/wedding/import-wording";
 import WeddingListImport from "./WeddingListImport";
 import { AddressFields } from "./AddressFields";
 import {
@@ -56,17 +57,21 @@ export function importPatch(r: WeddingImportRow, rows: WeddingImportRow[]) {
   const repeated =
     r.sourceId &&
     rows.filter((other) => other.sourceId === r.sourceId).length > 1;
+  const {messageMode, closingMode, ...source} = r;
+  const wording = importWording(r);
+  if (wording.conflict) throw Error("Choose which greeting to use before importing this note.");
   return {
-    ...r,
+    ...source,
     sourceId: repeated ? r.id : r.sourceId || r.id,
     sourceRowId: r.source,
     firstName: r.firstName || r.envelopeName,
     addressConfirmed: Boolean(r.street1 && r.city && r.zip && r.country && (r.country !== "US" || validUsZip(r.zip)) && validateMailingAddress(r).valid),
     identityConfirmed: Boolean(r.envelopeName),
     insideNameConfirmed: Boolean(r.insideNames),
-    body: r.body.trim() ? r.body : "",
-    // A finished message already contains its own greeting and closing.
-    ...(r.body.trim() ? { greeting: "", signOffOverride: "" } : {}),
+    body: wording.bodyOverride || "",
+    insideNames: wording.insideName,
+    ...(wording.greeting !== null ? {greeting: wording.greeting} : {}),
+    ...(wording.signOffOverride !== null ? {signOffOverride: wording.signOffOverride} : {}),
   };
 }
 
@@ -89,7 +94,7 @@ function addressIssues(row: RecipientDetails): string[] {
     street1: a.address1, street2: a.address2, city: a.city,
     state: a.state, zip: a.zip, country: a.country,
   }).errors;
-  if (a.country === "US" && a.zip.trim() && !validUsZip(a.zip)) issues.push("Enter a five-digit ZIP or ZIP+4.");
+  if (invalidUsZip(a)) issues.unshift("Enter a five-digit ZIP or ZIP+4 for a U.S. address.");
   // Show all missing fields even before the sender chooses a country. The
   // group-card mailing contract also requires a postal code for every country.
   if (!a.address1.trim() && !issues.includes("Street address is required.")) issues.push("Street address is required.");
@@ -398,6 +403,7 @@ export function PeoplePanel(
           <WeddingListImport
             profile={state.project.profile}
             projectId={state.project.id}
+            project={state.project}
             existingHouseholds={state.households}
             onApply={apply}
             headers={authHeaders}
@@ -565,7 +571,9 @@ function PersonForm({
         throw Error("This name and address are already on your list. Check the existing envelope.");
       const patch = {
         ...form,
-        insideName:greetingName(form.insideName),
+        // Leave legacy saved wording intact on unrelated address edits.
+        insideName:form.insideName,
+        ...(form.insideName !== row.insideName && row.greeting === null && explicitSalutation(form.insideName) ? {greeting:importedGreeting(form.insideName)} : {}),
         firstName: form.firstName || form.envelopeName,
         identityConfirmed: form.identityConfirmed && !envelopeIssues(form).length,
         insideNameConfirmed: form.insideNameConfirmed && !!greetingName(form.insideName),
@@ -665,8 +673,7 @@ function PersonForm({
           />
           {showIssues && row.greeting===null && !greetingName(form.insideName) && <small className="wed-field-error">Add a name or customize the greeting in Words.</small>}
           {row.greeting === null ? <small>
-            Opens with: &ldquo;Dear{" "}
-            {greetingName(form.insideName) || "…"},&rdquo;
+            Opens with: &ldquo;{form.insideName !== row.insideName ? importedGreeting(form.insideName) : form.insideName ? `Dear ${form.insideName},` : "…"}&rdquo;
           </small> : <small>This card keeps its custom greeting. Review the exact note in Write.</small>}
         </label>
         {row.greeting===null && !form.insideName.trim() && suggestedName &&

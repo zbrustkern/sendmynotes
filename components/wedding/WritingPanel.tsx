@@ -272,15 +272,8 @@ export function WritingPanel(props: WritingProps) {
       return (r.project as Project).revision;
     },
     value => affectedCount(value) > 0,
+    `smn-wording:${p.id}:shared:${template}`,
   );
-  const [previousTemplate, setPreviousTemplate] = useState(template);
-  // Template switching is an explicit editor transition even when the project revision is unchanged.
-  useEffect(() => {
-    if (previousTemplate !== template) {
-      shared.useTheirs();
-      setPreviousTemplate(template);
-    }
-  }, [template, previousTemplate, shared]);
   useEffect(
     () =>
       registerFlush(
@@ -621,6 +614,7 @@ export function WritingPanel(props: WritingProps) {
                   </button>
                 </div>
               )}
+              {shared.dirty && <p role="status">Unsaved shared wording. Card previews and approval counts still describe the saved version until you save.</p>}
               {affected > 0 && <div id="wed-confirm-shared" className="wed-notice" role="status" tabIndex={-1}>
                 <p>{pluralize(affected,"card")} will need approval again if you save this wording.</p>
                 <div className="wed-actions">
@@ -1052,6 +1046,8 @@ function RowWriter({
       const r = await mutate("saveHousehold", { id: row.id, revision, patch });
       return (r.households as Person[]).find((h) => h.id === row.id)!.revision;
     },
+    undefined,
+    `smn-wording:${p.id}:row:${row.id}`,
   );
   useEffect(() => {
     register(draft.flush);
@@ -1229,6 +1225,7 @@ function RowWriter({
           )}
         </>
       )}
+      {(draft.dirty || sharedDirty) && <p role="status" className="wed-notice">Unsaved wording preview. Approval counts describe saved notes until these changes are saved.</p>}
       <p className="wed-meta">
         {draft.value.bodyOverride === null && draft.value.signOffOverride === null && draft.value.greeting === null
           ? "Using shared note"
@@ -1274,7 +1271,9 @@ function RowWriter({
         <button
           className="wed-primary"
           disabled={busy || !!issues.length}
-          onClick={() => void onApprove()}
+          onClick={() => void (async () => {
+            if (await draft.flush()) await onApprove();
+          })()}
         >
           {hasNext ? "Looks great — next card →" : "Approve this note"}
         </button>

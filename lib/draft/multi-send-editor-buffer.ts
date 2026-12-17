@@ -17,3 +17,8 @@ export function parseMultiSendEditorBuffer(raw: string | null, checkoutId: strin
   } catch { /* ignore malformed session draft */ }
   return null;
 }
+
+/** Explicit discard must clear storage before an editor can unmount. */
+export function clearMultiSendEditorBuffer(): void {
+  try { window.sessionStorage.removeItem("sendmynotes:multi-send-editor-buffer"); } catch { /* Storage may be unavailable. */ }
+}

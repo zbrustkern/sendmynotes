@@ -58,6 +58,7 @@ export function WeddingWorkspace({
   stagingReviewOnly?: boolean;
 }) {
   const landing = entryProfile(profile, occasion);
+  const [confirmExamples, setConfirmExamples] = useState(false);
   const [tourId,setTourId] = useState<string | null>(null);
   const starting = useRef(false);
   const [startChoice,setStartChoice] = useState<{sample:boolean; projectId:string} | null>(null);
@@ -117,6 +118,7 @@ export function WeddingWorkspace({
     }
     return true;
   }, []);
+  const [projectSwitched, setProjectSwitched] = useState(false);
   const refreshSequence = useRef(0);
   const apply = useCallback((data: APIResult) => {
     ++refreshSequence.current; // A mutation supersedes any earlier read.
@@ -127,8 +129,13 @@ export function WeddingWorkspace({
   }, []);
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current;
-    const data = await weddingRequest<Snapshot>("project");
-    if (sequence === refreshSequence.current) apply(data);
+    try {
+      const data = await weddingRequest<Snapshot>("project");
+      if (sequence === refreshSequence.current) apply(data);
+    } catch (e) {
+      if (e instanceof WeddingRequestError && e.code === "project_switched") setProjectSwitched(true);
+      throw e;
+    }
   }, [apply]);
   const mutate = useCallback(
     async (action: string, payload: Record<string, unknown> = {}) => {
@@ -169,6 +176,7 @@ export function WeddingWorkspace({
         return data;
       } catch (e) {
         if (e instanceof WeddingRequestError && e.status === 409) {
+          if (e.code === "project_switched") setProjectSwitched(true);
           await refresh().catch(() => {});
         }
         throw e;
@@ -417,6 +425,28 @@ export function WeddingWorkspace({
     }
   }
 
+  async function useRealList() {
+    if (!state || starting.current) return;
+    starting.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      if (!(await flushAll())) return;
+      await mutate("finishSample", {confirmed:true, projectId:state.project.id, revision:state.project.revision});
+      setConfirmExamples(false);
+      setEditId(null);
+      setReviewNoteId(null);
+      setNotice("Your list is ready. We kept your design and shared edits.");
+      await navigate(1, true);
+    } catch (e) {
+      setConfirmExamples(false);
+      setError(errorMessage(e));
+    } finally {
+      starting.current = false;
+      setBusy(false);
+    }
+  }
+
   async function start(sample: boolean, confirmedProjectId?: string) {
     if (starting.current) return;
     starting.current = true;
@@ -448,6 +478,7 @@ export function WeddingWorkspace({
         socialAttribution: readSocialAttribution(),
       });
       setTourId(null);
+      setConfirmExamples(false);
       receiptEmail.current = "";
       setSaved(null);
       setStep(d.project?.activeBatchId ? 3 : sample ? 1 : 0);
@@ -554,6 +585,20 @@ export function WeddingWorkspace({
           </div>
         </section>
       )}
+      {projectSwitched && state && <div role="alert" className="wed-notice">
+        Another tab opened a different project. Your unsaved edits remain in this tab.
+        <button type="button" disabled={busy} onClick={() => void (async () => {
+          setBusy(true);
+          try {
+            const restored = await postWedding<Snapshot>("project", {action:"restoreProject", projectId:state.project.id});
+            if (restored.project.id !== state.project.id) throw new Error("Could not reopen this project.");
+            apply(restored);
+            setProjectSwitched(false);
+            setError("");
+          } catch (e) { setError(errorMessage(e)); }
+          finally { setBusy(false); }
+        })()}>Reopen this project</button>
+      </div>}
       {error && <p role="alert" ref={errorRef} tabIndex={-1} className="wed-notice">
         {error}{" "}
         <button onClick={()=>setError("")}>Dismiss</button>
@@ -570,9 +615,9 @@ export function WeddingWorkspace({
         </button>)}
       </details>}
       {loading ? (
-        <p className="wed-notice" role="status">
-          Opening your project…
-        </p>
+        <section className="wed-landing">
+          <div><h1>{landing.heading}</h1><p role="status">Opening your project…</p></div>
+        </section>
       ) : tourId === "preview" ? (
         <SampleTour state={samplePreview(profile,occasion)} action={landing.start} busy={busy}
           start={()=>void start(false)} explore={()=>void start(true)}/>
@@ -991,17 +1036,17 @@ export function WeddingWorkspace({
                 )}
               </details></section>
             )}
-            {hasSampleRows && !synthetic && (
-              <p className="wed-notice">This list includes fictional sample recipients. Only your own recipients can be purchased.</p>
-            )}
-            {synthetic && (
-              <p className="wed-notice">
-                You’re exploring fictional recipients.{" "}
-                {state.actor.role === "owner" ? <>
-                  <button disabled={busy} onClick={() => void start(false)}>Start my own project</button>{" "}
-                  <button disabled={busy} onClick={() => void start(true)}>Open a fresh sample</button>
-                </> : "Only the owner can start another project here."}
-              </p>
+            {hasSampleRows && (
+              <section className="wed-notice">
+                <p>Only your own recipients can be mailed cards. Remove the examples to make room for up to 250 recipients.</p>
+                {state.actor.role === "owner" && !state.project.activeBatchId && (confirmExamples ? <>
+                  <p role="alert">Remove all fictional recipients and any changes to those examples? Your own recipients, cover and shared edits will stay in this project.</p>
+                  <button type="button" disabled={busy} onClick={() => void useRealList()}>Remove examples and use my list</button>{" "}
+                  <button type="button" disabled={busy} onClick={() => setConfirmExamples(false)}>Keep examples</button>
+                </> : <button type="button" disabled={busy} onClick={() => setConfirmExamples(true)}>
+                  {synthetic ? "Start my own project" : "Remove sample recipients"}
+                </button>)}
+              </section>
             )}
             {step === 0 && (
               <CardPanel {...props} registerFlush={registerFlush} onContinue={() => navigate(1, true)} />

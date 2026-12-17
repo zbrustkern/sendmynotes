@@ -8,12 +8,23 @@ export function useWeddingDraft<T extends object>(
   revision: number,
   save: (value: T, base: number) => Promise<number>,
   confirmBeforeSave?: (value: T) => boolean,
+  recoveryKey?: string,
 ) {
   const [value, setValue] = useState(initial);
   const [status, setStatus] = useState<
     "saved" | "dirty" | "saving" | "error" | "conflict"
   >("saved");
   const [error, setError] = useState("");
+  const [conflictCode, setConflictCode] = useState<string | undefined>();
+  const recovery = useRef(recoveryKey);
+  recovery.current = recoveryKey;
+  const persist = () => {
+    if (!recovery.current) return;
+    try {
+      if (dirty.current) sessionStorage.setItem(recovery.current, JSON.stringify({value:local.current, revision:base.current}));
+      else sessionStorage.removeItem(recovery.current);
+    } catch { /* beforeunload still warns when storage is unavailable. */ }
+  };
   const dirty = useRef(false),
     base = useRef(revision),
     generation = useRef(0);
@@ -28,6 +39,31 @@ export function useWeddingDraft<T extends object>(
   server.current = { initial, revision };
   callback.current = save;
   useEffect(() => {
+    if (!recoveryKey) return;
+    dirty.current = false;
+    base.current = revision;
+    local.current = initial;
+    setValue(initial);
+    setStatus("saved");
+    setError("");
+    setConflictCode(undefined);
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(recoveryKey) || "null");
+      if (stored && JSON.stringify(stored.value) === JSON.stringify(initial)) {
+        sessionStorage.removeItem(recoveryKey);
+        return;
+      }
+      if (stored && Number.isInteger(stored.revision) && stored.value &&
+          Object.keys(initial).every(key => key in stored.value)) {
+        local.current = stored.value;
+        base.current = stored.revision;
+        dirty.current = true;
+        setValue(stored.value);
+        setStatus("dirty");
+      }
+    } catch { /* Ignore an invalid local buffer. */ }
+  }, [recoveryKey]);
+  useEffect(() => {
     if (!dirty.current) {
       base.current = revision;
       local.current = server.current.initial;
@@ -35,10 +71,11 @@ export function useWeddingDraft<T extends object>(
     }
   }, [revision]);
   const submitDraft = useCallback(async function submit(confirmedGeneration?: number): Promise<boolean> {
+    if (!mounted.current) return false;
     if (timer.current) clearTimeout(timer.current);
     if (inFlight.current) {
       const success = await inFlight.current;
-      return success && (!dirty.current || submit());
+      return success && (!dirty.current || submit(confirmedGeneration));
     }
     if (!dirty.current) return true;
     if (confirmation.current?.(local.current) && confirmedGeneration !== generation.current) {
@@ -51,17 +88,21 @@ export function useWeddingDraft<T extends object>(
     setStatus("saving");
     const promise = (async () => {
       try {
-        const next = await callback.current(current, oldBase);
+        // Defer invocation so even a synchronous failure sees the registered promise.
+        const next = await Promise.resolve().then(() => callback.current(current, oldBase));
         base.current = next;
         dirty.current = seq !== generation.current;
+        persist();
         if (mounted.current) {
           setStatus(dirty.current ? "dirty" : "saved");
           setError("");
+          setConflictCode(undefined);
         }
         return true;
       } catch (e) {
         if (mounted.current) {
           setError(errorMessage(e));
+          setConflictCode(e instanceof WeddingRequestError ? e.code : undefined);
           setStatus(
             e instanceof WeddingRequestError && e.status === 409
               ? "conflict"
@@ -106,9 +147,13 @@ export function useWeddingDraft<T extends object>(
     return () => window.removeEventListener("beforeunload", prevent);
   }, []);
   const update = (next: T) => {
+    // An approval/cancel can render a newer revision before its passive effect runs.
+    // Only a clean editor can adopt it; dirty drafts retain their conflict fence.
+    if (!dirty.current) base.current = Math.max(base.current, server.current.revision);
     dirty.current = true;
     generation.current++;
     local.current = next;
+    persist();
     setValue(next);
     if (status !== "conflict") setStatus("dirty");
   };
@@ -120,17 +165,22 @@ export function useWeddingDraft<T extends object>(
     dirty: dirty.current,
     status,
     error,
+    conflictCode,
     server: server.current.initial,
     useTheirs: () => {
       dirty.current = false;
+      generation.current++;
+      persist();
       base.current = server.current.revision;
       local.current = server.current.initial;
       setValue(server.current.initial);
       setStatus("saved");
       setError("");
+      setConflictCode(undefined);
     },
     keepMine: () => {
       base.current = server.current.revision;
+      persist();
       setStatus("dirty");
       setError("");
     },
@@ -139,6 +189,7 @@ export function useWeddingDraft<T extends object>(
 type SaveState = {
   status: string;
   error: string;
+  conflictCode?: string;
   flush: () => Promise<boolean>;
   useTheirs: () => void;
   keepMine: () => void;
@@ -152,10 +203,17 @@ export function SaveStatus({
   savedLabel?: string;
   other?: React.ReactNode;
 }) {
+  if (draft.status === "conflict" && ["project_switched", "checkout_reserved"].includes(draft.conflictCode || ""))
+    return <div role="alert" className="wed-notice">
+      {draft.conflictCode === "project_switched"
+        ? "Another tab opened a different project. Your edits remain here. Use Reopen this project above, then retry saving."
+        : "This project has an open checkout. Your edits remain here. Finish or cancel that checkout before saving."}
+      <button type="button" onClick={() => void draft.flush()}>Retry after recovery</button>
+    </div>;
   if (draft.status === "conflict")
     return (
       <div role="alert" className="wed-notice">
-        <strong>Your partner saved an update while you were editing.</strong>
+        <strong>The saved version changed while you were editing.</strong>
         <p>
           Your edits are still in these fields. The current saved version
           follows.

@@ -1,3 +1,4 @@
+import * as importWording from "../lib/wedding/import-wording";
 import * as review from "../lib/wedding/recipient-review";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -56,6 +57,7 @@ function harness(initial = complete(), locked = false) {
     formatAddress: (value: any) => [value.envelopeName, value.address?.address1, value.address?.city, value.address?.state, value.address?.zip, value.address?.country].filter(Boolean).join("\n"),
   };
   const modules: Record<string, any> = {
+    "@/lib/wedding/import-wording": importWording,
     "@/lib/wedding/recipient-review": review, react, "react/jsx-runtime": { jsx: (type: any, props: any) => ({ type, props }), jsxs: (type: any, props: any) => ({ type, props }) },
     "./client": clients, "@/lib/wedding/domain": domain, "@/lib/wedding/profiles": profiles,
     "@/lib/mailing-destinations": mailing,
@@ -217,6 +219,7 @@ async function main() {
       [{ ...complete(), address: { ...complete().address, state: "invalid" } }, /Select a valid region/],
       [{ ...complete(), address: { ...complete().address, zip: "" } }, /Postal code is required/],
       [{ ...complete(), address: { ...complete().address, zip: "6270" } }, /five-digit ZIP/],
+      [{ ...complete(), address: { ...complete().address, zip: "6270", country: "" } }, /five-digit ZIP/],
       [{ ...complete(), firstName: "A".repeat(81) }, /at most 80 characters/],
       [{ ...complete(), firstName: "   " }, /first name|entire label/i],
     ] as const) {
@@ -361,6 +364,18 @@ async function main() {
     assert.equal(panel.form(view)!.props.existing, false, "the form remains in add mode with no selected source");
     assert.equal(panel.form(view)!.props.locked, true, "the project paid map locks an autosaved new row too");
     assert.equal(panel.form(view)!.props.row.paidBatchId, null, "the project lock must not depend on row.paidBatchId");
+  });
+  await check("legacy inside names survive unrelated saves; newly entered salutations become explicit greetings", async () => {
+    for(const name of ["Jamie", "Hi Jamie,", "Hello Jamie,", "Hey Jamie,", "To Jamie,", "Dearest Jamie,"]) {
+      const h=harness({...complete(),insideName:name});
+      await h.submit();
+      assert.equal(h.row().insideName,name);
+      assert.equal(h.row().greeting,null);
+    }
+    const h=harness();
+    h.edit("Greeting name inside","Hi Jamie,");
+    await h.submit();
+    assert.equal(h.row().greeting,"Hi Jamie,");
   });
   console.log(`Passed ${checks} focused People form checks.`);
 }

@@ -22,6 +22,12 @@ function scopedStorage(storage: DraftStorage, context: string): DraftStorage {
   };
 }
 
+export function hasHomeDraft(storage: DraftStorage) {
+  const prior = loadDraft(scopedStorage(storage, "general")) ?? loadDraft(storage);
+  return Boolean(prior && draftEntryContext(prior) === "general" && !prior.completed &&
+    (prior.selectedDesign?.imageUrl || prior.note.text || prior.recipient));
+}
+
 export function loadEntryDraft(tab: DraftStorage, device: DraftStorage | null, context: string) {
   const tabActive = loadDraft(tab);
   const deviceActive = device ? loadDraft(device) : null;

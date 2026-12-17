@@ -1,3 +1,4 @@
+import { validGreetingAcknowledgement } from "../multi-send/contracts";
 import {
   DraftState,
   DraftStorage,
@@ -126,7 +127,7 @@ export function sanitizeDraftState(raw: unknown): DraftState | null {
 
   // Ensure note is well-formed
   sanitized.entryContext = typeof record.entryContext === "string" &&
-    /^(general|preset:[a-z0-9-]{1,120})$/.test(record.entryContext)
+    /^(general|(?:preset|occasion):[a-z0-9-]{1,120})$/.test(record.entryContext)
     ? record.entryContext : undefined;
   const noteObj = record.note as Record<string, unknown> | undefined;
   sanitized.note = {
@@ -158,6 +159,7 @@ export function sanitizeDraftState(raw: unknown): DraftState | null {
           ? { mode: "custom" as const, text: greeting.text }
           : { mode: "inherit" as const };
         return { id: item.id.slice(0, 128), address: cleanAddress, greeting: cleanGreeting,
+          greetingAcknowledgement: validGreetingAcknowledgement(item.greetingAcknowledgement) ? { recipientId: item.greetingAcknowledgement.recipientId, greeting: item.greetingAcknowledgement.greeting, recipientName: item.greetingAcknowledgement.recipientName } : undefined,
           householdAcknowledgedWith: Array.isArray(item.householdAcknowledgedWith) ? item.householdAcknowledgedWith.filter((entry): entry is {id:string;addressKey:string} => Boolean(entry && typeof entry === "object" && typeof (entry as any).id === "string" && typeof (entry as any).addressKey === "string")).slice(0,25) : undefined };
       }).filter((item): item is NonNullable<typeof item> => Boolean(item));
     if (recipients.length) {

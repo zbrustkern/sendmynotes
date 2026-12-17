@@ -1,3 +1,4 @@
+import { acknowledgeGreeting } from "../lib/multi-send/greeting-guard";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { NextRequest } from "next/server";
@@ -64,6 +65,28 @@ await withSafeTestHarness(async () => {
     assert.equal(result.code,"RECIPIENT_GREETING_MISMATCH");
     assert.equal(result.recipientId,"recipient_1");
   }
+  for (const bodyOnly of [true, false]) {
+    const wrong = structuredClone(payload);
+    wrong.multiSend.checkoutId = crypto.randomUUID();
+    wrong.multiSend.note.salutation = bodyOnly ? "" : "Dear Friends,";
+    wrong.multiSend.note.text = bodyOnly ? "Dear Sarah,\r\nThinking of you." : "Thinking of you.";
+    wrong.multiSend.recipients[1].greeting = { mode:"custom", text:bodyOnly ? "" : "Dear Mom," };
+    const initial = await POST(request(wrong));
+    assert.equal((await initial.json()).code, "RECIPIENT_GREETING_MISMATCH", "body/custom mismatches block before payment");
+    for (const row of wrong.multiSend.recipients) row.greetingAcknowledgement = acknowledgeGreeting(wrong.multiSend.note.salutation, row, wrong.multiSend.note.text);
+    const stale = structuredClone(wrong);
+    stale.multiSend.recipients[1].address.lastName = "Changed";
+    assert.equal((await (await POST(request(stale))).json()).code, "RECIPIENT_GREETING_MISMATCH", "name edit invalidates Keep on server");
+    const edited = structuredClone(wrong);
+    if (bodyOnly) edited.multiSend.note.text = "Dear Chris,\nThinking of you.";
+    else edited.multiSend.recipients[1].greeting.text = "Dear Bobby,";
+    assert.equal((await (await POST(request(edited))).json()).code, "RECIPIENT_GREETING_MISMATCH", "wording edit invalidates Keep on server");
+    const accepted = await POST(request(wrong));
+    assert.equal(accepted.status, 200, "acknowledged exception reaches mocked checkout");
+    const frozen = await getOrderById((await accepted.json()).orderId);
+    assert.equal(frozen?.multiSend?.recipients[1].printedMessage, bodyOnly ? "Dear Sarah,\nThinking of you.\n\nLove, Sam" : "Dear Mom,\n\nThinking of you.\n\nLove, Sam");
+    assert.equal(frozen?.amountInCents, 1800);
+  }
   const unconfirmed = structuredClone(payload);
   delete unconfirmed.multiSend.recipients[1].householdAcknowledgedWith;
   const rejected = await POST(request(unconfirmed));
@@ -110,6 +133,7 @@ await withSafeTestHarness(async () => {
 
   const changed = structuredClone(payload);
   changed.multiSend.recipients[1].greeting = { mode: "custom", text: "Dear Lee and Pat," };
+  changed.multiSend.recipients[1].greetingAcknowledgement = acknowledgeGreeting(changed.multiSend.note.salutation, changed.multiSend.recipients[1], changed.multiSend.note.text);
   const changedResult = await POST(request(changed, cookie));
   assert.notEqual(changedResult.status, 200, "current checkout ID cannot silently replace an immutable snapshot");
   changed.replaces = { orderId: first.orderId, viewToken: first.viewToken };

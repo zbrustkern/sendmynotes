@@ -12,9 +12,9 @@ export function CropSurface({active,crop,source,onChange,children}:{active:boole
   const clear=()=>{points.current.clear();start.current=null;intentional.current=false;};
   useEffect(()=>{clear();},[active,crop.orientation]);
   useEffect(()=>{window.addEventListener('resize',clear);return ()=>window.removeEventListener('resize',clear);},[]);
-  return <div className={'wed-live-front'+(active?' wed-crop-surface':'')} tabIndex={active?0:undefined} role={active?'group':undefined} aria-label={active?'Crop image. Drag or pinch, or use arrow keys and the position controls.':undefined}
-    onKeyDown={event=>{if(!active || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();const step=event.shiftKey?20:5;onChange(panCrop(crop,source,event.currentTarget.clientWidth,event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0,event.key==='ArrowUp'?-step:event.key==='ArrowDown'?step:0));}}
-    onPointerDown={event=>{if(!active || points.current.size>=2 || (event.pointerType==='mouse' && event.button!==0))return;event.currentTarget.setPointerCapture(event.pointerId);points.current.set(event.pointerId,{x:event.clientX,y:event.clientY});start.current={x:event.clientX,y:event.clientY};intentional.current=false;}}
+  return <div className={'wed-live-front'+(active?' wed-crop-surface':'')} style={crop.fit==="contain"?{touchAction:"auto",cursor:"auto"}:undefined} tabIndex={active?0:undefined} role={active?'group':undefined} aria-label={active && crop.fit==="contain"?"Whole image shown. Choose Fill card to adjust the crop.":active?'Crop image. Drag or pinch, or use arrow keys and the position controls.':undefined}
+    onKeyDown={event=>{if(!active || crop.fit==="contain" || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();const step=event.shiftKey?20:5;onChange(panCrop(crop,source,event.currentTarget.clientWidth,event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0,event.key==='ArrowUp'?-step:event.key==='ArrowDown'?step:0));}}
+    onPointerDown={event=>{if(!active || crop.fit==="contain" || points.current.size>=2 || (event.pointerType==='mouse' && event.button!==0))return;event.currentTarget.setPointerCapture(event.pointerId);points.current.set(event.pointerId,{x:event.clientX,y:event.clientY});start.current={x:event.clientX,y:event.clientY};intentional.current=false;}}
     onPointerMove={event=>{
       if(!active || !points.current.has(event.pointerId))return;
       const previous=[...points.current.values()];

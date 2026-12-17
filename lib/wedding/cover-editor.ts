@@ -8,6 +8,7 @@ export function cropGeometry(source: {width:number;height:number}, crop: Artwork
   return {width:source.width*scale*displayScale, height:source.height*scale*displayScale, frameHeight:output.height*displayScale, ppi:Math.round(300/scale)};
 }
 export function panCrop(crop: ArtworkComposition, source: {width:number;height:number}, width:number, dx:number, dy:number): ArtworkComposition {
+  if (crop.fit === 'contain') return crop;
   const next = {...crop, fit:'cover' as const};
   const geometry = cropGeometry(source,next,width);
   const offset = (position:number, delta:number, room:number) => room > .01 ? clamp(position - 2*delta/room,-1,1) : 0;
@@ -15,6 +16,7 @@ export function panCrop(crop: ArtworkComposition, source: {width:number;height:n
 }
 /** Keep the source point beneath the old midpoint beneath the new midpoint. */
 export function pinchCrop(crop:ArtworkComposition, source:{width:number;height:number}, width:number, factor:number, from:{x:number;y:number}, to:{x:number;y:number}): ArtworkComposition {
+  if (crop.fit === 'contain') return crop;
   const base = {...crop,fit:'cover' as const};
   const next = {...base,zoom:clamp(base.zoom*factor,1,3)};
   const before=cropGeometry(source,base,width), after=cropGeometry(source,next,width);

@@ -11,7 +11,7 @@ import type { Snapshot } from "../components/wedding/client";
 const compile = (path: string) => ts.transpileModule(fs.readFileSync(path, "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
-const panelCode = compile("components/wedding/WritingPanel.tsx");
+const panelCode = compile("components/wedding/WritingPanel.tsx") + "\nexports.TestRowWriter = RowWriter;";
 const draftCode = compile("components/wedding/useWeddingDraft.tsx");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 type Node = { type: unknown; props: Record<string, any> };
@@ -33,7 +33,7 @@ function fixture(): Snapshot {
     actor: { projectId: "synthetic-writing", actorId: "synthetic", role: "owner", verified: true, pilot: false },
   };
 }
-function harness(initial = fixture()) {
+function harness(initial = fixture(), rowOnly = false) {
   const slots: any[] = [], effects: (() => void)[] = [];
   let cursor = 0, state = initial, tree: any, reviewCalls = 0;
   const calls: { action: string; payload: any }[] = [], notices: string[] = [];
@@ -63,6 +63,10 @@ function harness(initial = fixture()) {
         assert.equal(payload.projectRevision, state.project.revision);
         for (const id of payload.ids) assert.equal(payload.revisions[id], state.households.find(r => r.id === id)!.revision);
         state = { ...state, project: { ...state.project, revision: state.project.revision + 1 }, households: state.households.map(r => payload.ids.includes(r.id) ? { ...r, revision: r.revision + 1, approvedFingerprint: domain.weddingApprovalFingerprint(state.project, r) } : r) };
+      } else if (action === "saveHousehold") {
+        const row = state.households.find(r => r.id === payload.id)!;
+        assert.equal(payload.revision, row.revision);
+        state = {...state, project:{...state.project, revision:state.project.revision+1}, households:state.households.map(r => r.id===row.id ? {...r,...payload.patch,revision:r.revision+1,approvedFingerprint:null} : r)};
       } else if (action === "saveProject") {
         assert.equal(payload.revision, state.project.revision);
         state = { ...state, project: { ...state.project, ...payload.patch, revision: state.project.revision + 1 } };
@@ -71,11 +75,25 @@ function harness(initial = fixture()) {
       return state;
     },
   };
-  function render() { cursor = 0; props.state = state; tree = exports.WritingPanel(props); while (effects.length) effects.shift()!(); return tree; }
+  function render() { cursor = 0; props.state = state; tree = rowOnly ? exports.TestRowWriter({...props, row:state.households[0],individual:true,beforePersonal:async()=>true,register:()=>{},sharedDirty:false,hasNext:false,busy:false,onAcceptSuggestion:()=>{},onApprove:async()=>{
+    const row=state.households[0];
+    await props.mutate("approve",{ids:[row.id],revisions:{[row.id]:row.revision},projectRevision:state.project.revision});
+  }}) : exports.WritingPanel(props); while (effects.length) effects.shift()!(); return tree; }
   return { render, calls, notices, exports, get state() { return state; }, get reviewCalls() { return reviewCalls; }, setState(next: Snapshot) { state = next; }, failApproval() { failApproval = true; }, deferMutationRender() { deferMutationRender = true; }, async click(text: string) { const b = button(render(), text); assert(!b.props.disabled, `${text} is disabled`); b.props.onClick(); await tick(); return render(); } };
 }
 
 async function main() {
+  for(const closing of ["With gratitude,\nTaylor","With gratitude,\r\nTaylor"]){
+    const solo=harness(fixture(),true);
+    nodes(solo.render()).find(n=>n.type==="textarea" && n.props["aria-label"]==="Personal sign-off")!.props.onChange({target:{value:closing}});
+    assert(label(solo.render()).includes("Unsaved wording preview"));
+    assert(label(solo.render()).includes("Personalized note"));
+    await solo.click("Approve this note");
+    assert.deepEqual(solo.calls.map(c=>c.action),["saveHousehold","approve"]);
+    assert.equal(solo.calls[0].payload.patch.signOffOverride,closing);
+    assert.equal(solo.calls[1].payload.revisions.Alex,2);
+    assert(domain.resolveWeddingNote(solo.state.project,solo.state.households[0]).endsWith("With gratitude,\nTaylor"));
+  }
   const h = harness(), before = structuredClone(h.state);
   const snapshot = h.exports.captureSharedNoteReview(before.project, before.households, before.households.map(r => r.id), null);
   assert.deepEqual(Array.from(snapshot.recipients, (r: any) => r.id), ["Alex", "Dana"]);

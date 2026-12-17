@@ -64,6 +64,7 @@ export interface MultiSendRecipientDraft {
   id: string;
   address: AddressDraft;
   greeting: GreetingChoice;
+  greetingAcknowledgement?: import("../multi-send/contracts").GreetingAcknowledgement;
   householdAcknowledgedWith?: Array<{ id: string; addressKey: string }>;
 }
 

@@ -110,7 +110,9 @@ export function CardPanel({
   useEffect(()=>{
     if (!tool || tool==="Preview card") return;
     controls.current?.focus({preventScroll:true});
-    controls.current?.scrollIntoView({block:"start"});
+    if (tool === "Crop" && preview.current) {
+      preview.current.scrollIntoView({block:"start"});
+    } else controls.current?.scrollIntoView({block:"start"});
   },[tool]);
   const formats = useRef<EditorDraft['formats']>({});
   const coverKey = JSON.stringify([p.cover.id,p.cover.orientation,p.cover.composition]);
@@ -126,6 +128,18 @@ export function CardPanel({
   const primaryAction = needsProof ? "Review card proof" : visibleProof && modified ? "Accept proof and " + nextStep : "Save card and " + nextStep;
   const editor = useRef<HTMLElement>(null);
   const preview = useRef<HTMLDivElement>(null);
+  // Returning from People can focus the heading with the action bar still over the photo.
+  useEffect(() => {
+    if (p.cover.kind !== "upload") return;
+    const frame = requestAnimationFrame(() => {
+      const face = preview.current?.querySelector(".wed-card-face");
+      if (!face) return;
+      const box = face.getBoundingClientRect();
+      const bottom = document.elementFromPoint(box.left + box.width / 2, box.bottom - 4);
+      if (!bottom || !face.contains(bottom)) preview.current?.scrollIntoView({block:"start"});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [p.cover.kind, p.cover.id]);
   const problem = useRef<HTMLDivElement>(null);
   const working = useRef(false);
   // A phone sender can prepare a proof from below the return address.
@@ -288,6 +302,7 @@ export function CardPanel({
     }catch{}
     try { sessionStorage.removeItem(`smn-card-draft-${p.id}`); } catch { /* Storage can be unavailable in private browsing. */ }
     notify("Your card front is saved.");
+    requestAnimationFrame(() => preview.current?.scrollIntoView({block:"start"}));
   };
 
   const senderDraft = useReturnAddress(p, mutate, latest);
@@ -485,8 +500,8 @@ export function CardPanel({
             <button type="button" aria-pressed={fit==='contain'} onClick={()=>applyCrop(fitCrop(crop))}>Fit whole photo</button>
             <button type="button" aria-pressed={fit==='cover'} onClick={()=>applyCrop({...crop,fit:'cover'})}>Fill card</button>
           </div>
-          <p className="wed-meta">Drag or pinch the front to fill the card. Zoom in to make room to move in either direction.</p>
-          <label>Zoom · {zoom.toFixed(2)}×<input type="range" min="1" max="3" step=".01" value={zoom} onChange={e=>applyCrop({...crop,fit:'cover',zoom:+e.target.value})}/></label>
+          <p className="wed-meta">{fit==="contain" ? "Your whole image is visible. Choose Fill card to zoom or move it." : "Drag, pinch, or use the arrow keys to position the image."}</p>
+          {fit==="cover" && <label>Zoom · {zoom.toFixed(2)}×<input type="range" min="1" max="3" step=".01" value={zoom} onChange={e=>applyCrop({...crop,fit:'cover',zoom:+e.target.value})}/></label>}
           {fit==='cover' && <div className="wed-mini-grid">{([['Horizontal position',x,setX],['Vertical position',y,setY]] as const).map(([label,value,set])=><label key={label}>{label}<input type="range" min="-1" max="1" step=".02" value={value} onChange={e=>{set(+e.target.value);setModified(true);}}/></label>)}</div>}
           {sourceSize.width>1 && quality.ppi<200 && <p className="wed-notice" role="status">This crop may look soft in print (about {quality.ppi} ppi). Try less zoom or Fit whole photo. Your prepared proof includes the final quality check.</p>}
         </fieldset>}

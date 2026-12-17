@@ -108,7 +108,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Multi-send checkout is not available yet.", code: "MULTI_SEND_DISABLED" }, { status: 503 });
       }
       const { multiSend } = body;
-      const mismatch = findInheritedGreetingNameMismatches(multiSend.note.salutation, multiSend.recipients)[0];
+      const mismatch = findInheritedGreetingNameMismatches(multiSend.note.salutation, multiSend.recipients, multiSend.note.text)[0];
       if (mismatch) return NextResponse.json({
         error: "Check this recipient’s inside greeting. Personalize it or confirm keeping it.",
         recipientId: mismatch.recipientId, code: "RECIPIENT_GREETING_MISMATCH",

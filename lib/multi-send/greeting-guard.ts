@@ -1,4 +1,4 @@
-import { normalizeGreetingText, type MultiSendRecipientInput } from "./contracts";
+import { normalizeGreetingText, normalizeBodyText, resolveGreeting, validGreetingAcknowledgement, type GreetingAcknowledgement, type MultiSendRecipientInput } from "./contracts";
 
 const COLLECTIVE_GREETING_TARGETS = new Set([
   "friends",
@@ -81,44 +81,47 @@ function formatRecipientDisplayName(recipient: MultiSendRecipientInput, index: n
   return full || `Recipient ${index + 1}`;
 }
 
-/** Evaluate each inherited opening independently, even when nobody matches. */
+/** A blank opening can leave a clearly addressed first body line as the greeting. */
+export function effectiveGreeting(defaultGreeting: string | undefined | null, recipient: MultiSendRecipientInput, body = ""): string {
+  const greeting = resolveGreeting(defaultGreeting || "", recipient.greeting);
+  if (greeting) return greeting;
+  const firstLine = normalizeBodyText(body).split("\n")[0] || "";
+  return /^(?:dear|dearest|to|hello|hi|hey)\s+[^,!:;]+[,!:;]$/i.test(firstLine)
+    ? normalizeGreetingText(firstLine) : "";
+}
+
+export function acknowledgeGreeting(defaultGreeting: string | undefined | null, recipient: MultiSendRecipientInput, body = ""): GreetingAcknowledgement {
+  return {
+    recipientId: recipient.id,
+    greeting: effectiveGreeting(defaultGreeting, recipient, body),
+    recipientName: normalizeGreetingText(`${recipient.address.firstName || ""} ${recipient.address.lastName || ""}`).toLowerCase(),
+  };
+}
+
+/** Multi-send only (2+): check inherited, custom and body-only openings alike. */
 export function findInheritedGreetingNameMismatches(
   defaultGreeting: string | undefined | null,
   recipients: MultiSendRecipientInput[],
+  body = "",
 ): InheritedGreetingMismatch[] {
   if (!Array.isArray(recipients) || recipients.length < 2) return [];
-  const cleanDefaultGreeting = normalizeGreetingText(defaultGreeting);
-  if (!cleanDefaultGreeting) return [];
-
-  const extractedName = extractGreetingTargetName(cleanDefaultGreeting);
-  if (!extractedName) return [];
-
-  const extractedNorm = normalizePersonToken(extractedName);
-  if (!extractedNorm || COLLECTIVE_GREETING_TARGETS.has(extractedNorm)) {
-    return [];
-  }
-
-  const match = recipients.findIndex(r => recipientMatchesExtractedName(r, extractedNorm));
-  const matchedRecipientDisplayName = match < 0 ? "" : formatRecipientDisplayName(recipients[match], match);
-  const mismatches: InheritedGreetingMismatch[] = [];
-
-  for (let i = 0; i < recipients.length; i += 1) {
-    const recipient = recipients[i];
-    if (!recipient || recipient.greeting?.mode !== "inherit") continue;
-    // Skip blank/unsaved placeholder rows that don't have a recipient name yet
-    const hasName = Boolean((recipient.address?.firstName || "").trim() || (recipient.address?.lastName || "").trim());
-    if (!hasName) continue;
-    if (recipientMatchesExtractedName(recipient, extractedNorm)) continue;
-
-    mismatches.push({
-      recipientId: recipient.id,
-      recipientIndex: i,
+  return recipients.flatMap((recipient, i) => {
+    const greeting = effectiveGreeting(defaultGreeting, recipient, body);
+    const extractedName = extractGreetingTargetName(greeting);
+    const extractedNorm = normalizePersonToken(extractedName);
+    if (!extractedNorm || COLLECTIVE_GREETING_TARGETS.has(extractedNorm)) return [];
+    if (!normalizeGreetingText(`${recipient.address.firstName || ""} ${recipient.address.lastName || ""}`)) return [];
+    if (recipientMatchesExtractedName(recipient, extractedNorm)) return [];
+    const expected = acknowledgeGreeting(defaultGreeting, recipient, body);
+    const ack = recipient.greetingAcknowledgement;
+    if (validGreetingAcknowledgement(ack) && ack.recipientId === expected.recipientId &&
+        ack.greeting === expected.greeting && ack.recipientName === expected.recipientName) return [];
+    const match = recipients.findIndex(r => recipientMatchesExtractedName(r, extractedNorm));
+    return [{
+      recipientId: recipient.id, recipientIndex: i,
       recipientDisplayName: formatRecipientDisplayName(recipient, i),
-      matchedRecipientDisplayName,
-      defaultGreeting: cleanDefaultGreeting,
-      extractedName,
-    });
-  }
-
-  return mismatches;
+      matchedRecipientDisplayName: match < 0 ? "" : formatRecipientDisplayName(recipients[match], match),
+      defaultGreeting: greeting, extractedName,
+    }];
+  });
 }

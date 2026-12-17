@@ -1,3 +1,4 @@
+import { PRODUCT_TIMING } from "@/lib/product-facts";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
@@ -59,6 +60,7 @@ export default function ThankYouPage() {
         <p>
           Choose a studio for your list. Every card is written in real ballpoint
           ink on folded 120 lb vellum cardstock, stamped, and mailed for you.
+          {" "}{PRODUCT_TIMING.summaryGuidance}
         </p>
       </section>
       <section className="wed-hub-grid" aria-label="Card studios">
