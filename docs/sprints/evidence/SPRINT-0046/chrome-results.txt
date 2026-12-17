@@ -1,0 +1,15 @@
+PASS household reordering. Final warnings 1
+Clean /thank-you/kids-birthday 1 workspace true
+importHouseholds 200
+approve 200
+Tab B before clear 3 Server before clear 3
+Clear request 200 Server after clear 0
+PASS both tabs cleared before reload
+Tab A restored count 0 Saved on server 0 Requote undefined no quote
+saveHousehold 200
+PASS multiline personal closing, unchanged shared body and badge after reload
+PASS form, project, stale tab, approval, discard, saved edit and start new
+PASS clean and restored entry /christmas
+PASS clean and restored entry /send/group
+PASS clean and restored entry /thank-you/wedding
+PASS clean and restored entry /thank-you/kids-birthday

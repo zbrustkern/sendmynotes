@@ -540,6 +540,18 @@
       "acceptance_status": "phase_1_local_checks_passed_hosted_and_device_review_pending",
       "evidence": "docs/sprints/evidence/SPRINT-0045/PHASE-1.md",
       "baseline": "docs/sprints/evidence/SPRINT-0045/BASELINE.md"
+    },
+    {
+      "id": "SPRINT-0046",
+      "title": "SendMyNotes launch readiness",
+      "path": "docs/sprints/SPRINT-0046.md",
+      "status": "in_progress",
+      "updated_at": "2026-12-16",
+      "execution_base": "bc63e22",
+      "release_target": "staging",
+      "implementation_commit": "e7f7239",
+      "acceptance_status": "local_checkpoint_passed_hosted_and_device_review_pending",
+      "evidence": "docs/sprints/evidence/SPRINT-0046/REVIEW.md"
     }
   ]
 }
