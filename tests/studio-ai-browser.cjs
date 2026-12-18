@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const host = "http://127.0.0.1:" + (process.env.PORT || "3000");
 const paths = ["/send/group/christmas-thank-you", "/send/group", "/thank-you/wedding", "/thank-you/kids-birthday"];
 
-async function studio(browser, path, verified = false, images = 3) {
+async function studio(browser, path, {verified = false, images = 3, stepUp = false} = {}) {
   const page = await browser.newPage({ ...devices["iPhone 13"], serviceWorkers: "block" });
   page.setDefaultTimeout(30000);
   let offline = path === "/thank-you/wedding";
@@ -21,14 +21,23 @@ async function studio(browser, path, verified = false, images = 3) {
         if (offline) return route.fulfill({status: 503, json: {error: "Unavailable"}});
         return route.fulfill({ json: {
           provider: "Test", model: "mock", available: true,
-          features: { image: verified, draft: verified, map: verified },
+          imageStepUpRequired: stepUp,
+          features: { image: !stepUp, draft: verified, map: verified },
           remaining: { images, drafts: 100, maps: 4 },
           nextResetAt: { image: images ? null : Date.now() + 120000 },
         } });
       }
       posts.push(request.postDataJSON());
-      images = 0;
-      return route.fulfill({status: 429, json: {code:"project_quota", error:"Project allowance used."}});
+      if (!images || verified) {
+        images = 0;
+        return route.fulfill({status: 429, json: {code:"project_quota", error:"Project allowance used."}});
+      }
+      images--;
+      const assetId = "art_" + String(posts.length).repeat(64);
+      return route.fulfill({ json: {assetId, url: "/api/wedding/artwork?id=" + assetId} });
+    }
+    if (url.pathname === "/api/wedding/artwork" && request.method() === "GET") {
+      return route.fulfill({path:"public/presets/thank-you-botanical.jpg",contentType:"image/jpeg"});
     }
     if (request.method() === "GET") return route.continue();
     if (url.pathname === "/api/wedding/project" && request.postDataJSON().action === "create") {
@@ -63,14 +72,14 @@ async function studio(browser, path, verified = false, images = 3) {
       await panel.getByText(/No more artwork requests/).waitFor();
       console.log("PASS exhausted allowance");
       assert.equal(await panel.getByRole("button", {name:/Sign in/}).count(), 0);
-    } else if (!verified) {
+    } else if (stepUp) {
       await panel.getByText(/3 artwork requests remaining/).waitFor();
       await panel.getByRole("button", {name:/Sign in/}).tap();
       await page.getByRole("button", {name:"Close sign in"}).tap();
       assert.equal(await input.inputValue(), prompt);
       assert.equal(posts.length, 0);
-    } else {
-      await panel.getByRole("button", {name:/Share description/}).tap();
+    } else if (verified) {
+      await panel.getByRole("button", {name:"Generate cover"}).tap();
       await panel.getByText(/No more artwork requests/).waitFor();
       await panel.getByText(/More available/).waitFor();
       assert.ok(await page.getByRole("button", {name:/Save card and/}).isEnabled());
@@ -79,6 +88,29 @@ async function studio(browser, path, verified = false, images = 3) {
       assert.equal(posts[0].prompt, prompt);
       assert.equal(posts[0].assetId, undefined);
       assert.equal(await input.inputValue(), prompt);
+    } else {
+      const generate = panel.getByRole("button", {name:"Generate cover"});
+      await panel.getByText(/3 artwork requests remaining/).waitFor();
+      assert.equal(await panel.getByRole("button", {name:/Sign in/}).count(), 0);
+      assert.ok(await generate.isEnabled());
+      if (path === paths[0]) {
+        for (let i = 1; i <= 3; i++) {
+          await generate.tap();
+          if (i < 3) {
+            await panel.getByText(new RegExp((3-i) + " artwork requests? remaining")).waitFor();
+            await panel.getByText(/selected image and description/).waitFor();
+          } else {
+            await panel.getByText(/No more artwork requests/).waitFor();
+            assert.equal(await generate.count(), 0);
+          }
+          assert.equal(posts.length, i);
+          assert.equal(posts[i-1].consent, true);
+          assert.equal(posts[i-1].prompt, prompt);
+          assert.equal(posts[i-1].assetId, i === 1 ? undefined : "art_" + String(i-1).repeat(64));
+        }
+        assert.equal(new Set(posts.map(p => p.idempotencyKey)).size, 3);
+        assert.ok(await page.getByRole("button", {name:"Review card proof"}).isEnabled());
+      }
     }
     if (path === "/send/group") {
       const steps = page.locator(".wed-steps button");
@@ -123,16 +155,18 @@ async function studio(browser, path, verified = false, images = 3) {
         const req = route.request();
         return new URL(req.url()).origin === host && req.method() === "GET" ? route.continue() : route.abort();
       });
-      await page.goto(host + path, { waitUntil: "domcontentloaded" });
+      await page.goto(host + path, { waitUntil: "load" });
       if (path === "/new") await page.getByRole("button", {name:/Create custom artwork/}).tap();
       const field = page.getByPlaceholder(/A favorite place|Whimsical watercolor/);
+      await field.tap();
       await field.fill("Winter garden", {timeout:9000});
       assert.equal(await field.inputValue(), "Winter garden");
       await page.close();
       console.log("PASS single card editing", path);
     }
     for (const path of paths) await studio(browser, path);
-    await studio(browser, paths[0], false, 0);
-    await studio(browser, paths[0], true);
+    await studio(browser, paths[0], {images:0});
+    await studio(browser, paths[0], {stepUp:true});
+    await studio(browser, paths[0], {verified:true});
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

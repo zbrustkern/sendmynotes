@@ -9,6 +9,7 @@ type AiStatus = {
   model: string;
   nextResetAt?: Record<WeddingAiFeature, number | null>;
   features: Record<WeddingAiFeature, boolean>;
+  imageStepUpRequired: boolean;
   remaining: { images: number; drafts: number; maps: number };
 };
 
@@ -52,7 +53,8 @@ export function AiAction({
   const [key, noun] = allowances[feature];
   const remaining = status?.remaining?.[key];
   if (status === undefined) return <p role="status">Checking AI availability…</p>;
-  const unavailable = !status?.available || remaining === undefined || (verified && !status.features?.[feature]);
+  const needsSignIn = !verified && (feature !== "image" || status?.imageStepUpRequired);
+  const unavailable = !status?.available || remaining === undefined || (!needsSignIn && !status.features?.[feature]);
   const nextReset = status?.nextResetAt?.[feature];
   // Resuming an existing batch uses the allowance reserved at its start.
   if (unavailable || remaining < units) {
@@ -68,7 +70,7 @@ export function AiAction({
   }
   return (
     <>
-      {verified ? (
+      {!needsSignIn ? (
         <button type="button" disabled={busy || disabled} onClick={() => void onShare().finally(refresh)}>
           {children}
         </button>

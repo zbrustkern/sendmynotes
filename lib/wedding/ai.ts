@@ -62,7 +62,9 @@ function limits(): Limits {
 }
 const paused = () => process.env.WEDDING_AI_PAUSED === 'true';
 const pilotOnly = () => process.env.WEDDING_AI_PILOT_ONLY === 'true';
-const verifiedOnly = (action: string) => (process.env.WEDDING_AI_VERIFIED_ONLY || '').split(',').map(v=>v.trim()).includes(action);
+// A guest's private project session covers artwork. Recipient details still require a verified account.
+const requiresAccount = (feature: WeddingAiFeature) =>
+  feature !== 'image' || (process.env.WEDDING_AI_VERIFIED_ONLY || '').split(',').some(value => value.trim() === feature);
 function budget(value: unknown, now: number): Budget {
   const b = value as Budget|undefined;
   // Uncertain calls NEVER disappear when a lease or quota window expires.
@@ -88,8 +90,8 @@ function safeInput(item: Item): WeddingAiDraftInput { return { id:item.id,gift:i
 function gate(actor: WeddingActor, feature: WeddingAiFeature, requireVerified = false) {
   if (pilotOnly() && !actor.pilot) throw new WeddingAiError('pilot_required', 'An active staging tester invitation is required.', 403);
   if (paused()) throw new WeddingAiError('ai_paused', 'AI is paused. You can keep writing and mapping manually.', 503);
-  if (!actor.verified || ((requireVerified || verifiedOnly(feature)) && !actor.verified)) {
-    throw new WeddingAiError('ai_sign_in_required', 'Sign in with a verified account to use AI writing and artwork tools. Your current cards are saved.', 401);
+  if (!actor.verified && (requireVerified || requiresAccount(feature))) {
+    throw new WeddingAiError('ai_sign_in_required', 'Sign in with a verified account to continue this AI request. Your current cards are saved.', 401);
   }
 }
 function aborted(signal: AbortSignal) { if (signal.aborted) throw new WeddingAiError('request_canceled','This request was canceled. Your existing work is saved.',408); }
@@ -150,8 +152,7 @@ export function createWeddingAiService(deps: Dependencies = {}) {
       const networkAttempts = ((network?.attempts || []) as number[]).filter(at=>at>now()-600_000);
       const config = limits(), units = request.action === 'draft' ? request.ids.length : 1;
       if (count(p,request.action)+units > L[request.action === 'draft'?'drafts':request.action === 'map'?'maps':'images']) throw new WeddingAiError('project_quota','Your project allowance is used for now. Keep working manually; check the reset time.',429);
-      const requiresVerified = request.action === 'image' && count(p,'image') >= 2;
-      gate(actor,request.action,requiresVerified);
+      const requiresVerified = requiresAccount(request.action);
       // A shared IP alone never requires sign-in. Combine a busy network with
       // repeated requests on this device; hard aggregate ceilings still apply.
       if (networkAttempts.length>=20 && d.events.length>=10 && !actor.verified) throw new WeddingAiError('ai_sign_in_required','Sign in to continue this AI request. Your current card and words are saved.',401);
@@ -382,7 +383,8 @@ export function createWeddingAiService(deps: Dependencies = {}) {
       return presentation(ctx,job);
     },
     async get(ctx: WeddingAiContext,id?: string) {
-      await fresh(ctx);
+      const actor = await fresh(ctx);
+      const eligible = (feature: WeddingAiFeature) => (!pilotOnly() || actor.pilot) && (actor.verified || !requiresAccount(feature));
       const b=budget((await budgetRefs(ctx.actor.projectId,ctx.deviceId)[0].get()).data(),now());
       // Requests expire independently. A list import cannot replenish artwork.
       const nextReset = (feature: WeddingAiFeature) => {
@@ -390,12 +392,12 @@ export function createWeddingAiService(deps: Dependencies = {}) {
         return times.length ? Math.min(...times) + L.dayMs : null;
       };
       const metadata={...provider.info,available:provider.info.available&&!isFirestoreMock&&!paused(),paused:paused(),policy:WEDDING_AI_POLICY,networkSignalAvailable:!!ctx.networkSignal,
-        features:{draft:ctx.actor.verified&&(!pilotOnly()||ctx.actor.pilot),map:ctx.actor.verified&&(!pilotOnly()||ctx.actor.pilot),image:ctx.actor.verified&&(!pilotOnly()||ctx.actor.pilot)},
-        limits:{drafts:100,maps:4,images:3,concurrent:2,chunk:5,excerptChars:L.excerptChars},
-        remaining:{drafts:Math.max(0,100-count(b,'draft')),maps:Math.max(0,4-count(b,'map')),images:Math.max(0,3-count(b,'image'))},
+        features:{draft:eligible('draft'),map:eligible('map'),image:eligible('image')},
+        limits:{drafts:L.drafts,maps:L.maps,images:L.images,concurrent:L.concurrency,chunk:L.chunk,excerptChars:L.excerptChars},
+        remaining:{drafts:Math.max(0,L.drafts-count(b,'draft')),maps:Math.max(0,L.maps-count(b,'map')),images:Math.max(0,L.images-count(b,'image'))},
         nextResetAt:{image:nextReset('image'),map:nextReset('map'),draft:nextReset('draft')},
         resetsAt:b.events.length?Math.min(...b.events.map(e=>e.at))+L.dayMs:null,
-        imageStepUpRequired:!ctx.actor.verified,
+        imageStepUpRequired:!actor.verified && requiresAccount('image'),
         cost:{kind:'reserved_estimate',reservedCents:count(b,'cents'),ceilingCents:limits().projectCents,observedProviderCost:null},
       };
       if(!id) {

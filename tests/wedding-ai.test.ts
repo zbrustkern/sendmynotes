@@ -100,23 +100,60 @@ async function main(){
     const excerpt='Noor and Kit: blue bowl.';const parsed=await f.service.post(f.ctx,request({action:'map',excerpt}));
     assert.deepEqual(Object.keys(parsed).sort(),['model','provider','suggestions']);assert.deepEqual(f.provider.calls[1].input,{excerpt});
   });
-  await test('AI requires verified sign-in step-up before budget/provider; sign-in allows up to 3 images per project',async()=>{
-    const f=await fixture();f.actor.verified=false;
-    await rejected(()=>f.service.post(f.ctx,request({action:'image',prompt:'Blue flowers'})),'ai_sign_in_required');assert.equal(f.provider.calls.length,0);
-    const guest = await f.service.get(f.ctx);
+  await test('guests get three project images, with no extra charge on replay and no reset at sign-in',async()=>{
+    const f=await fixture();
+    f.actor.verified=false;
+    const guest=await f.service.get(f.ctx);
+    assert.deepEqual(guest.features,{image:true,draft:false,map:false});
+    assert.equal(guest.imageStepUpRequired,false);
     assert.equal(guest.remaining.images,3);
-    assert.equal(guest.features.image,false);
     assert.equal(guest.nextResetAt.image,null);
-    f.actor.verified=true;for(let i=0;i<3;i++)assert.deepEqual(await f.service.post(f.ctx,request({action:'image',prompt:'Blue flowers'})),{assetId:'art_generated',url:'/api/wedding/artwork?id=art_generated'});
-    assert.equal(f.provider.calls.length,3);
-    const exhausted = await f.service.get(f.ctx);
-    assert.equal(exhausted.remaining.images,0);
-    assert.ok(exhausted.nextResetAt.image && exhausted.nextResetAt.image > Date.now());
+    const first=request({action:'image',prompt:'Blue flowers'});
+    for(let i=0;i<3;i++) {
+      const payload=i===0 ? first : request({action:'image',prompt:'Blue flowers'});
+      assert.deepEqual(await f.service.post(f.ctx,payload),{assetId:'art_generated',url:'/api/wedding/artwork?id=art_generated'});
+      assert.equal((await f.service.get(f.ctx)).remaining.images,2-i);
+    }
+    await f.service.post(f.ctx,first);
+    const exhausted=await f.service.get(f.ctx);
+    assert.ok(exhausted.nextResetAt.image && exhausted.nextResetAt.image>Date.now());
     assert.equal(exhausted.nextResetAt.map,null);
-    await rejected(()=>f.service.post(f.ctx,request({action:'image',prompt:'Green flowers'})),'project_quota');
+    const fourth=request({action:'image',prompt:'Green flowers'});
+    await rejected(()=>f.service.post(f.ctx,fourth),'project_quota');
+    f.actor.verified=true;
+    await rejected(()=>f.service.post(f.ctx,fourth),'project_quota');
+    assert.equal(f.provider.calls.length,3);
+    assert.equal(f.stored(),3);
+  });
+  await test('guest artwork respects account override, pilot, paused service and recipient privacy',async()=>{
+    const f=await fixture();
+    f.actor.verified=false;
+    const image=request({action:'image',prompt:'Blue flowers'});
+    await rejected(()=>f.service.post(f.ctx,request({action:'draft',ids:f.ids})),'ai_sign_in_required');
+    await rejected(()=>f.service.post(f.ctx,request({action:'map',headers:['Gift']})),'ai_sign_in_required');
+    try {
+      process.env.WEDDING_AI_VERIFIED_ONLY='map, image';
+      const locked=await f.service.get(f.ctx);
+      assert.equal(locked.features.image,false);
+      assert.equal(locked.imageStepUpRequired,true);
+      await rejected(()=>f.service.post(f.ctx,image),'ai_sign_in_required');
+      delete process.env.WEDDING_AI_VERIFIED_ONLY;
+      process.env.WEDDING_AI_PILOT_ONLY='true';
+      assert.equal((await f.service.get(f.ctx)).features.image,false);
+      await rejected(()=>f.service.post(f.ctx,image),'pilot_required');
+      delete process.env.WEDDING_AI_PILOT_ONLY;
+      process.env.WEDDING_AI_PAUSED='true';
+      await rejected(()=>f.service.post(f.ctx,image),'ai_paused');
+    } finally {
+      delete process.env.WEDDING_AI_VERIFIED_ONLY;
+      delete process.env.WEDDING_AI_PILOT_ONLY;
+      delete process.env.WEDDING_AI_PAUSED;
+    }
+    assert.equal(f.provider.calls.length,0);
+    assert.equal((await f.service.get(f.ctx)).remaining.images,3);
   });
   await test('normalized treatment only reads the job’s selected project artwork',async()=>{
-    const f=await fixture();await rejected(()=>f.service.post(f.ctx,request({action:'image',assetId:'art_foreign',prompt:'Watercolor'})),'asset_not_found');
+    const f=await fixture();f.actor.verified=false;await rejected(()=>f.service.post(f.ctx,request({action:'image',assetId:'art_foreign',prompt:'Watercolor'})),'asset_not_found');
     await f.ref.update({cover:{kind:'upload',id:'art_selected',url:'/api/wedding/artwork?id=art_selected'}});await f.service.post(f.ctx,request({action:'image',assetId:'art_selected',prompt:'Watercolor'}));
     assert.equal((f.provider.calls[0].input as any).referenceBytes,14);assert.equal(f.stored(),1);assert.equal((await f.ref.get()).data()!.cover.id,'art_selected');
   });
@@ -194,10 +231,11 @@ async function main(){
   await test('unverified device activity requires sign-in and aggregate network limit still caps abuse',async()=>{
     const f=await fixture(),digest=(v:string)=>createHash('sha256').update(v).digest('hex');f.ctx.networkSignal='synthetic-network';
     const network=firestoreDb.collection('weddingAiNetworkSignals').doc(digest(f.ctx.networkSignal));await network.set({attempts:Array(20).fill(Date.now()),expiresAt:Date.now()+600000});
-    await f.service.post(f.ctx,request({action:'map',headers:['Gift']}));assert.equal(f.provider.calls.length,1);
-    f.actor.verified=false;await firestoreDb.collection('weddingAiBudgets').doc('device_'+digest(f.ctx.deviceId)).set({events:Array(10).fill({at:Date.now(),draft:0,map:0,image:0,cents:0}),inflight:[]});
-    await rejected(()=>f.service.post(f.ctx,request({action:'map',headers:['Gift']})),'ai_sign_in_required');assert.equal(f.provider.calls.length,1);
-    f.actor.verified=true;await network.set({attempts:Array(200).fill(Date.now()),expiresAt:Date.now()+600000});await rejected(()=>f.service.post(f.ctx,request({action:'map',headers:['Gift']})),'network_request_limit');
+    f.actor.verified=false;
+    await f.service.post(f.ctx,request({action:'image',prompt:'Flowers'}));assert.equal(f.provider.calls.length,1);
+    await firestoreDb.collection('weddingAiBudgets').doc('device_'+digest(f.ctx.deviceId)).set({events:Array(10).fill({at:Date.now(),draft:0,map:0,image:0,cents:0}),inflight:[]});
+    await rejected(()=>f.service.post(f.ctx,request({action:'image',prompt:'Flowers'})),'ai_sign_in_required');assert.equal(f.provider.calls.length,1);
+    f.actor.verified=true;await network.set({attempts:Array(200).fill(Date.now()),expiresAt:Date.now()+600000});await rejected(()=>f.service.post(f.ctx,request({action:'image',prompt:'Flowers'})),'network_request_limit');
   });
   await test('only a verified recent operator can reconcile evidence; explicit retry stays bounded',async()=>{
     const f=await fixture();let calls=0;f.provider.map=async()=>{calls++;throw new WeddingAiProviderError('provider_outcome_unknown','uncertain');};

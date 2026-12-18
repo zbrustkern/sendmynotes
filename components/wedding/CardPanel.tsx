@@ -543,11 +543,9 @@ export function CardPanel({
             />
           </label>
           <p className="wed-meta">
-            {state.actor.verified
-              ? referenceId
-                ? "The AI will use your selected image and description to create a cover."
-                : "The AI will use only your description to create a new cover."
-              : "Write your idea here. After you sign in, you choose when to share it with AI."}
+            {referenceId
+              ? "Generating a cover shares your selected image and description with AI."
+              : "Generating a cover shares only your description with AI."}
           </p>
           <AiAction
             access={ai}
@@ -575,7 +573,7 @@ export function CardPanel({
               }, "generate")
             }
           >
-            {referenceId ? "Share image and description to generate cover" : "Share description to generate cover"}
+            {activity === "generate" ? "Generating…" : "Generate cover"}
           </AiAction>
         </details>
       </section>

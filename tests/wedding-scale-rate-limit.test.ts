@@ -193,7 +193,7 @@ async function main() {
     assert.equal(csvJson.counts.households, 1);
   });
 
-  await check('AI requires verified sign-in step-up and calibrates deployment limits cleanly', async () => {
+  await check('Guest sessions allow artwork while list mapping still requires verified sign-in', async () => {
     const created = await createWeddingProject(`ai_stepup_${randomUUID()}`);
     const actor = await requireWeddingActor(
       new Request('https://wedding.test/api/wedding/project', {
@@ -218,6 +218,7 @@ async function main() {
     );
     assert.equal(provider.calls.length, 0);
 
+    assert.deepEqual((await service.get(ctx)).features, { image: true, draft: false, map: false });
     const verifiedActor = { ...actor, verified: true };
     const verifiedCtx = { ...ctx, actor: verifiedActor, reauthorize: async () => verifiedActor };
     const mapped = await service.post(verifiedCtx, {
