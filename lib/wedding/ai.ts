@@ -384,10 +384,16 @@ export function createWeddingAiService(deps: Dependencies = {}) {
     async get(ctx: WeddingAiContext,id?: string) {
       await fresh(ctx);
       const b=budget((await budgetRefs(ctx.actor.projectId,ctx.deviceId)[0].get()).data(),now());
+      // Requests expire independently. A list import cannot replenish artwork.
+      const nextReset = (feature: WeddingAiFeature) => {
+        const times = b.events.filter(event => event[feature] > 0).map(event => event.at);
+        return times.length ? Math.min(...times) + L.dayMs : null;
+      };
       const metadata={...provider.info,available:provider.info.available&&!isFirestoreMock&&!paused(),paused:paused(),policy:WEDDING_AI_POLICY,networkSignalAvailable:!!ctx.networkSignal,
         features:{draft:ctx.actor.verified&&(!pilotOnly()||ctx.actor.pilot),map:ctx.actor.verified&&(!pilotOnly()||ctx.actor.pilot),image:ctx.actor.verified&&(!pilotOnly()||ctx.actor.pilot)},
         limits:{drafts:100,maps:4,images:3,concurrent:2,chunk:5,excerptChars:L.excerptChars},
         remaining:{drafts:Math.max(0,100-count(b,'draft')),maps:Math.max(0,4-count(b,'map')),images:Math.max(0,3-count(b,'image'))},
+        nextResetAt:{image:nextReset('image'),map:nextReset('map'),draft:nextReset('draft')},
         resetsAt:b.events.length?Math.min(...b.events.map(e=>e.at))+L.dayMs:null,
         imageStepUpRequired:!ctx.actor.verified,
         cost:{kind:'reserved_estimate',reservedCents:count(b,'cents'),ceilingCents:limits().projectCents,observedProviderCost:null},

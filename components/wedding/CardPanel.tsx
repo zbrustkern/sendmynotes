@@ -8,6 +8,7 @@ import {
   type WeddingArtworkPresetOption,
 } from "@/lib/wedding/artwork-policy";
 import type {FoldedOrientation} from "@/lib/handwrytten-text-policy";
+import { AiAction, useAiStatus } from "./AiAction";
 import {CropSurface} from "./CropSurface";
 import {cropGeometry, fitCrop, letteringIssue, readEditorDraft, type EditorDraft} from "@/lib/wedding/cover-editor";
 import {CardFaces,cardFormats} from "./CardFaces";
@@ -27,7 +28,6 @@ import {
   needsJpegCopy,
   noteFor,
   errorMessage,
-  pluralize,
   postWedding,
   safePreview,
   scopedStudioImage,
@@ -50,15 +50,6 @@ const activityLabels = {
 type Activity = keyof typeof activityLabels;
 
 type Asset = { assetId: string; url: string; orientation?: FoldedOrientation; composition?:ArtworkComposition; warning?:string; sourcePresetId?:string };
-type Meta = {
-  provider?: string;
-  model?: string;
-  imageModel?: string;
-  available?: boolean;
-  imageStepUpRequired?: boolean;
-  remaining?: { images: number };
-  resetsAt?: number;
-};
 
 // Focus and mobile sticky actions can move over the front when the current step is reselected.
 export function revealCoveredCard(preview: HTMLElement | null) {
@@ -99,11 +90,9 @@ export function CardPanel({
     [y, setY] = useState(0),
     [dragging, setDragging] = useState(false);
   const [prompt, setPrompt] = useState(""),
-    [consent, setConsent] = useState(false),
     [activity, setActivity] = useState<Activity | null>(null),
     [error, setError] = useState(""),
-    [needsAuth, setNeedsAuth] = useState(false),
-    [meta, setMeta] = useState<Meta>({});
+    [needsAuth, setNeedsAuth] = useState(false);
   const busy = activity !== null;
   const [modified, setModified] = useState(false);
   const [viewportHeight,setViewportHeight]=useState<number|null>(null);
@@ -162,17 +151,12 @@ export function CardPanel({
   const [sourceSize, setSourceSize] = useState({width: 1, height: 1});
   const [aiIntent, setAiIntent] = useState(() => crypto.randomUUID());
 
-  const refreshAI = () =>
-    weddingRequest<Meta>("ai")
-      .then(setMeta)
-      .catch(() => {});
+  const ai = useAiStatus(state.actor.verified);
+  // Only normalized project images can be shared as a reference.
+  const referenceId = asset && !weddingArtworkPreset(asset.assetId) ? asset.assetId : undefined;
   useEffect(() => {
-    void refreshAI();
-  }, [state.actor.verified, state.actor.pilot]);
-  useEffect(() => {
-    setConsent(false);
     setAiIntent(crypto.randomUUID());
-  }, [asset?.assetId]);
+  }, [referenceId, orientation]);
 
   async function work(fn: () => Promise<void>, action: Activity = "save") {
     if (working.current) return;
@@ -184,7 +168,7 @@ export function CardPanel({
       await fn();
       if(action==="upload" || action==="generate") setReplacementFailed(false);
     } catch (e) {
-      if(action==="upload" || action==="generate") setReplacementFailed(true);
+      if(action==="upload") setReplacementFailed(true);
       setError(errorMessage(e));
       setNeedsAuth(
         e instanceof WeddingRequestError &&
@@ -546,88 +530,53 @@ export function CardPanel({
         </div>
         <details>
           <summary>Create a custom cover with AI</summary>
-          <fieldset
-            disabled={!state.actor.verified || busy || meta.available === false}
+          <label>
+            {referenceId ? "Describe how to change your image" : "Describe your cover idea"}
+            <textarea
+              value={prompt}
+              disabled={busy}
+              maxLength={1000}
+              onChange={(e) => {
+                setPrompt(e.target.value);
+                setAiIntent(crypto.randomUUID());
+              }}
+            />
+          </label>
+          <p className="wed-meta">
+            {state.actor.verified
+              ? referenceId
+                ? "The AI will use your selected image and description to create a cover."
+                : "The AI will use only your description to create a new cover."
+              : "Write your idea here. After you sign in, you choose when to share it with AI."}
+          </p>
+          <AiAction
+            access={ai}
+            feature="image"
+            signIn={signIn}
+            busy={busy}
+            disabled={!prompt.trim()}
+            onShare={() =>
+              work(async () => {
+                const a = await postWedding<Asset>("ai", {
+                  action: "image",
+                  orientation,
+                  prompt,
+                  assetId: referenceId,
+                  consent: true,
+                  idempotencyKey: aiIntent,
+                });
+                formats.current = {};
+                setAsset({ ...a, orientation });
+                setOriginal(a);
+                resetControls(a.composition);
+                setModified(true);
+                setTool("Crop");
+                setAiIntent(crypto.randomUUID());
+              }, "generate")
+            }
           >
-            <label>
-              Describe your design or photo treatment
-              <textarea
-                value={prompt}
-                maxLength={1000}
-                onChange={(e) => {
-                  setPrompt(e.target.value);
-                  setConsent(false);
-                  setAiIntent(crypto.randomUUID());
-                }}
-              />
-            </label>
-            {meta.provider && (
-              <p className="wed-meta">
-                AI cover helper.{" "}
-                {asset
-                  ? "Your selected photo and description will be shared to generate a cover."
-                  : "Only your design description will be shared to generate a cover."}
-              </p>
-            )}
-            <label>
-              <input
-                type="checkbox"
-                checked={consent}
-                onChange={(e) => setConsent(e.target.checked)}
-              />
-              Share this description{asset ? " and the selected photo" : ""} to
-              generate a cover.
-            </label>
-          </fieldset>
-          {!state.actor.verified ? (
-            <button type="button" onClick={signIn}>
-              Sign in to use AI helper
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={
-                busy ||
-                !consent ||
-                !prompt.trim() ||
-                meta.available === false ||
-                meta.remaining?.images === 0 ||
-                !meta.provider
-              }
-              onClick={() =>
-                void work(async () => {
-                  const a = await postWedding<Asset>("ai", {
-                    action: "image",
-                    orientation,
-                    prompt,
-                    assetId: asset?.assetId,
-                    consent: true,
-                    idempotencyKey: aiIntent,
-                  });
-                  formats.current={};setAsset({...a,orientation});setOriginal(a);resetControls(a.composition);setModified(true);setTool("Crop");
-                  void refreshAI();
-                  setConsent(false);
-                  setAiIntent(crypto.randomUUID());
-                }, "generate")
-              }
-            >
-              Generate artwork
-            </button>
-          )}
-          {meta.available === false && (
-            <p className="wed-notice">
-              AI artwork is temporarily unavailable. You can still upload a
-              finished front or choose a design.
-            </p>
-          )}
-          {meta.remaining && (
-            <p className="wed-meta">
-              {pluralize(meta.remaining.images, "artwork request")} remaining
-              {meta.resetsAt
-                ? " · resets " + new Date(meta.resetsAt).toLocaleString()
-                : ""}
-            </p>
-          )}
+            {referenceId ? "Share image and description to generate cover" : "Share description to generate cover"}
+          </AiAction>
         </details>
       </section>
 

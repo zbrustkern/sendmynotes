@@ -19,6 +19,7 @@ function harness(input=row,existing:any[]=[]) {
     'react/jsx-runtime':{jsx:(type:any,props:any)=>({type,props}),jsxs:(type:any,props:any)=>({type,props})},
     '@/lib/wedding/import-contract':contract,'@/lib/wedding/recipient-review':review,'@/lib/wedding/import-wording':wording,
     '@/lib/wedding/profiles':profiles,'@/lib/wedding/ai-schema':{prepareWeddingAiExcerpt:()=>''},
+    './AiAction':{useAiStatus:()=>({}),AiAction:'ai-action'},
     './client':{errorMessage:(e:any)=>e.message,pluralize:(n:number,s:string)=>`${n} ${s}${n===1?'':'s'}`},
   };
   const exports:any={};vm.runInNewContext(ts.transpileModule(fs.readFileSync('components/wedding/WeddingListImport.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:(name:string)=>{assert.ok(modules[name],name);return modules[name];},crypto:webcrypto,TextEncoder,console});

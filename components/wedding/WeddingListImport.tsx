@@ -10,6 +10,7 @@ import {
 import {importWording, importNotePreview, incomingDetailsDiffer} from "@/lib/wedding/import-wording";
 import type {WeddingProject} from "@/lib/wedding/domain";
 import { reviewImport, recipientKey, importAddress } from "@/lib/wedding/recipient-review";
+import { AiAction, useAiStatus } from "./AiAction";
 import { prepareWeddingAiExcerpt } from "@/lib/wedding/ai-schema";
 import { errorMessage, pluralize, postWedding, weddingRequest } from "./client";
 
@@ -72,8 +73,8 @@ type Props = {
   onApply: (rows: WeddingImportRow[], importId: string) => Promise<void>;
   onClose?: () => void;
   headers?: () => Promise<Record<string, string>>;
-  verified?: boolean;
-  onSignIn?: () => void;
+  verified: boolean;
+  onSignIn: () => void;
   focusPaste?: boolean;
   onPasteFocused?: () => void;
 };
@@ -113,7 +114,7 @@ export default function WeddingListImport({
   projectId,
   project,
   existingHouseholds = [],
-  verified = false,
+  verified,
   onSignIn,
   focusPaste = false,
   onPasteFocused,
@@ -140,21 +141,9 @@ export default function WeddingListImport({
     [smart, setSmart] = useState<
       { name: string; gift: string; memory: string }[]
     >([]);
-  const [meta, setMeta] = useState<{ provider?: string; model?: string }>({}),
-    [consent, setConsent] = useState(false);
+  const ai = useAiStatus(verified);
   const aiKeys = useRef(new Map<string, string>()),
-    mounted = useRef(true),
     pasteRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    mounted.current = true;
-    void weddingRequest<{ provider?: string; model?: string }>("ai")
-      .then((m) => mounted.current && setMeta(m))
-      .catch(() => {});
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (!focusPaste) return;
@@ -204,7 +193,6 @@ export default function WeddingListImport({
     setSourceIndex(null);
     setExcerpt("");
     setSmart([]);
-    setConsent(false);
     setDeferred([]);
     setAssigned({});
     setIncludeUS(true);
@@ -252,7 +240,6 @@ export default function WeddingListImport({
     setSourceIndex(i);
     setExcerpt("");
     setSmart([]);
-    setConsent(false);
     setRowId("");
   }
 
@@ -290,7 +277,6 @@ export default function WeddingListImport({
   const overCapacity = existingHouseholds.length + additions.length > 250;
   const current = rows.find((r) => r.id === rowId);
   const prepared = prepareWeddingAiExcerpt(excerpt);
-  const permittedSmart = Boolean(meta.provider && meta.model);
 
   async function apply() {
     if (!preview) return;
@@ -498,7 +484,7 @@ export default function WeddingListImport({
                       </label>
                     ))}
                   </div>
-                  {(permittedSmart || !verified) && sheet.headers.length <= 40 && (
+                  {sheet.headers.length <= 40 && (
                     <details>
                       <summary>Suggest column matches</summary>
                       <p>
@@ -506,39 +492,29 @@ export default function WeddingListImport({
                         writing assistant for suggested field names.
                       </p>
                       <p>{sheet.headers.join(" · ")}</p>
-                      {!verified && onSignIn ? (
-                        <button type="button" onClick={onSignIn}>
-                          Sign in to use AI helper
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={!permittedSmart}
-                          onClick={() =>
-                            void work(async () => {
-                              const r = await postWedding<{
-                                mapping: FieldMapping;
-                              }>("ai", {
-                                action: "map",
-                                headers: sheet.headers,
-                                consent: true,
-                                idempotencyKey: aiKey(
-                                  "headers:" + JSON.stringify(sheet.headers),
-                                ),
-                              });
-                              setMaps((m) => ({
-                                ...m,
-                                [sheet.name]: {
-                                  ...m[sheet.name],
-                                  ...r.mapping,
-                                },
-                              }));
-                            })
-                          }
-                        >
-                          Share these headings for suggestions
-                        </button>
-                      )}
+                      <AiAction access={ai} feature="map" signIn={onSignIn} busy={busy}
+                        onShare={() => work(async () => {
+                          const r = await postWedding<{
+                            mapping: FieldMapping;
+                          }>("ai", {
+                            action: "map",
+                            headers: sheet.headers,
+                            consent: true,
+                            idempotencyKey: aiKey(
+                              "headers:" + JSON.stringify(sheet.headers),
+                            ),
+                          });
+                          setMaps((m) => ({
+                            ...m,
+                            [sheet.name]: {
+                              ...m[sheet.name],
+                              ...r.mapping,
+                            },
+                          }));
+                        })}
+                      >
+                        Share these headings for suggestions
+                      </AiAction>
                     </details>
                   )}
                 </section>
@@ -614,107 +590,77 @@ export default function WeddingListImport({
                       Leave this passage for later
                     </button>
                   </div>
-                  {(permittedSmart || !verified) && (
-                    <details>
-                      <summary>Get help with this passage</summary>
-                      <fieldset disabled={!verified || !permittedSmart}>
-                        <label>
-                          Select a short excerpt to share
-                          <textarea
-                            value={excerpt}
-                            maxLength={1600}
-                            onChange={(e) => {
-                              setExcerpt(e.target.value);
-                              setSmart([]);
-                              setConsent(false);
-                            }}
-                          />
-                        </label>
+                  <details>
+                    <summary>Get help with this passage</summary>
+                    <label>
+                      Select a short excerpt to share
+                      <textarea
+                        value={excerpt}
+                        maxLength={1600}
+                        onChange={(e) => {
+                          setExcerpt(e.target.value);
+                          setSmart([]);
+                        }}
+                      />
+                    </label>
+                    <p>
+                      Copy an excerpt from this passage. Review the exact
+                      text going to the AI writing assistant for name and detail suggestions.
+                    </p>
+                    <pre style={{ whiteSpace: "pre-wrap" }}>{prepared}</pre>
+                    <AiAction access={ai} feature="map" signIn={onSignIn} busy={busy}
+                      disabled={!prepared || !preview.excerpts[sourceIndex].includes(excerpt.trim())}
+                      onShare={() => work(async () => {
+                        const result = await postWedding<{
+                          suggestions: {
+                            name: string;
+                            gift: string;
+                            memory: string;
+                          }[];
+                        }>("ai", {
+                          action: "map",
+                          excerpt: prepared,
+                          consent: true,
+                          idempotencyKey: aiKey("excerpt:" + prepared),
+                        });
+                        setSmart(result.suggestions);
+                      })}
+                    >
+                      Share this excerpt for suggestions
+                    </AiAction>
+                    {smart.map((s, i) => (
+                      <div key={i}>
                         <p>
-                          Copy an excerpt from this passage. Review the exact
-                          text going to SendMyNotes&apos; writing assistant for
-                          name and detail suggestions.
+                          {s.name} · {s.gift}
+                          {s.memory && " · " + s.memory}
                         </p>
-                        <pre style={{ whiteSpace: "pre-wrap" }}>{prepared}</pre>
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={consent}
-                            onChange={(e) => setConsent(e.target.checked)}
-                          />
-                          Share this excerpt for suggestions
-                        </label>
-                      </fieldset>
-                      {!verified && onSignIn ? (
-                        <button type="button" onClick={onSignIn}>
-                          Sign in to use AI helper
-                        </button>
-                      ) : (
                         <button
                           type="button"
-                          disabled={
-                            !permittedSmart ||
-                            !consent ||
-                            !prepared ||
-                            !preview.excerpts[sourceIndex].includes(
-                              excerpt.trim(),
-                            )
-                          }
-                          onClick={() =>
-                            void work(async () => {
-                              const result = await postWedding<{
-                                suggestions: {
-                                  name: string;
-                                  gift: string;
-                                  memory: string;
-                                }[];
-                              }>("ai", {
-                                action: "map",
-                                excerpt: prepared,
-                                consent: true,
-                                idempotencyKey: aiKey("excerpt:" + prepared),
-                              });
-                              setSmart(result.suggestions);
-                            })
-                          }
+                          onClick={() => {
+                            const id =
+                              "prose_" +
+                              preview.importId.slice(0, 16) +
+                              "_" +
+                              sourceIndex +
+                              "_" +
+                              i;
+                            const r =
+                              rows.find((x) => x.id === id) ||
+                              proseRow(id, "Passage " + (sourceIndex + 1));
+                            putRow({
+                              ...r,
+                              envelopeName: s.name,
+                              firstName: s.name,
+                              gift: s.gift,
+                              memory: s.memory,
+                            });
+                          }}
                         >
-                          Suggest fields
+                          Use this suggestion
                         </button>
-                      )}
-                      {smart.map((s, i) => (
-                        <div key={i}>
-                          <p>
-                            {s.name} · {s.gift}
-                            {s.memory && " · " + s.memory}
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const id =
-                                "prose_" +
-                                preview.importId.slice(0, 16) +
-                                "_" +
-                                sourceIndex +
-                                "_" +
-                                i;
-                              const r =
-                                rows.find((x) => x.id === id) ||
-                                proseRow(id, "Passage " + (sourceIndex + 1));
-                              putRow({
-                                ...r,
-                                envelopeName: s.name,
-                                firstName: s.name,
-                                gift: s.gift,
-                                memory: s.memory,
-                              });
-                            }}
-                          >
-                            Use this suggestion
-                          </button>
-                        </div>
-                      ))}
-                    </details>
-                  )}
+                      </div>
+                    ))}
+                  </details>
                 </>
               )}
             </section>

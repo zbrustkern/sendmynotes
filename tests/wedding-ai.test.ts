@@ -103,8 +103,16 @@ async function main(){
   await test('AI requires verified sign-in step-up before budget/provider; sign-in allows up to 3 images per project',async()=>{
     const f=await fixture();f.actor.verified=false;
     await rejected(()=>f.service.post(f.ctx,request({action:'image',prompt:'Blue flowers'})),'ai_sign_in_required');assert.equal(f.provider.calls.length,0);
+    const guest = await f.service.get(f.ctx);
+    assert.equal(guest.remaining.images,3);
+    assert.equal(guest.features.image,false);
+    assert.equal(guest.nextResetAt.image,null);
     f.actor.verified=true;for(let i=0;i<3;i++)assert.deepEqual(await f.service.post(f.ctx,request({action:'image',prompt:'Blue flowers'})),{assetId:'art_generated',url:'/api/wedding/artwork?id=art_generated'});
-    assert.equal(f.provider.calls.length,3);assert.equal((await f.service.get(f.ctx)).remaining.images,0);
+    assert.equal(f.provider.calls.length,3);
+    const exhausted = await f.service.get(f.ctx);
+    assert.equal(exhausted.remaining.images,0);
+    assert.ok(exhausted.nextResetAt.image && exhausted.nextResetAt.image > Date.now());
+    assert.equal(exhausted.nextResetAt.map,null);
     await rejected(()=>f.service.post(f.ctx,request({action:'image',prompt:'Green flowers'})),'project_quota');
   });
   await test('normalized treatment only reads the job’s selected project artwork',async()=>{

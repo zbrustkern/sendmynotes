@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { AiAction, useAiStatus } from "./AiAction";
 import { prepareWeddingAiDraftFields } from "@/lib/wedding/ai-schema";
 import {
   errorMessage,
@@ -19,14 +20,6 @@ type Job = {
   status?: string;
   completed?: number;
 };
-type Info = {
-  provider?: string;
-  model?: string;
-  available?: boolean;
-  resetsAt?: number;
-  remaining?: Record<string, number>;
-};
-
 const done = (job: Job) =>
   [
     "complete",
@@ -46,9 +39,8 @@ export function DraftAssistant({
   onSuggestions,
   signIn,
 }: PanelProps & { ids: string[]; onSuggestions: (s: Suggestion[]) => void }) {
+  const ai = useAiStatus(state.actor.verified);
   const [tone, setTone] = useState("warm"),
-    [consent, setConsent] = useState(false),
-    [model, setModel] = useState<Info>({}),
     [job, setJob] = useState<Job | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -71,16 +63,10 @@ export function DraftAssistant({
     requestedIds,
     tone,
     applicable,
-    model.model,
+    ai.status?.model,
   ]);
   useEffect(() => {
-    setConsent(false);
-  }, [signature]);
-  useEffect(() => {
     mounted.current = true;
-    weddingRequest<Info>("ai")
-      .then(setModel)
-      .catch((e) => setError(errorMessage(e)));
     let saved = "";
     try {
       saved = sessionStorage.getItem(key) || "";
@@ -111,7 +97,7 @@ export function DraftAssistant({
   }
 
   async function run(resume: boolean) {
-    if (!consent || runningRef.current) return;
+    if (!state.actor.verified || runningRef.current) return;
     runningRef.current = true;
     setRunning(true);
     setBusy(true);
@@ -135,7 +121,11 @@ export function DraftAssistant({
       while (latest && mounted.current) {
         setJob(latest);
         onSuggestions(latest.suggestions || []);
-        if (done(latest) || !runningRef.current) break;
+        if (done(latest)) {
+          setResuming(false);
+          break;
+        }
+        if (!runningRef.current) break;
         const stepKey = requestKey(
           latest.jobId +
             ":" +
@@ -194,76 +184,36 @@ export function DraftAssistant({
           </li>
         ))}
       </ul>
-      <fieldset
-        disabled={!state.actor.verified || busy || model.available === false}
-      >
-        <label>
-          Tone
-          <select
-            disabled={
-              !state.actor.verified ||
-              resuming ||
-              running ||
-              model.available === false
-            }
-            value={tone}
-            onChange={(e) => setTone(e.target.value)}
-          >
-            <option value="warm">Warm &amp; heartfelt</option>
-            <option value="short">Short &amp; sweet</option>
-            <option value="personal">Playful &amp; personal</option>
-          </select>
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={consent}
-            onChange={(e) => setConsent(e.target.checked)}
-          />
-          Allow SendMyNotes&apos; writing assistant to read these personal details to suggest drafts. Addresses stay out of the request.
-        </label>
-      </fieldset>
-      {model.provider && (
-        <small className="wed-meta">
-          Powered by SendMyNotes writing assistant
-        </small>
-      )}
+      <label>
+        Tone
+        <select
+          disabled={resuming || busy}
+          value={tone}
+          onChange={(e) => setTone(e.target.value)}
+        >
+          <option value="warm">Warm &amp; heartfelt</option>
+          <option value="short">Short &amp; sweet</option>
+          <option value="personal">Playful &amp; personal</option>
+        </select>
+      </label>
+      <p className="wed-meta">
+        The AI writing assistant will use the details shown above. Addresses stay out of the request.
+      </p>
       <div className="wed-actions">
-        {!state.actor.verified ? (
-          <button type="button" onClick={signIn}>
-            Sign in to use AI helper
-          </button>
-        ) : (
-          <button
-            type="button"
-            disabled={
-              busy ||
-              !ids.length ||
-              resuming ||
-              !consent ||
-              !model.model ||
-              model.available === false
-            }
-            onClick={() => void run(false)}
-          >
-            Draft {pluralize(ids.length, "suggestion")}
-          </button>
-        )}
-        {job && !done(job) && !running && (
-          <button
-            disabled={busy || (resuming && (!consent || !jobIds.length))}
-            onClick={() => {
-              if (resuming) {
-                void run(true);
-              } else {
-                setResuming(true);
-                setConsent(false);
-              }
-            }}
-          >
-            {resuming
-              ? "Resume drafting"
-              : "Review the previous batch to resume"}
+        <AiAction
+          access={ai}
+          feature="draft"
+          signIn={signIn}
+          busy={busy}
+          units={resuming ? 0 : ids.length}
+          disabled={!requestedIds.length}
+          onShare={() => run(resuming)}
+        >
+          {resuming ? "Share details and resume drafting" : "Share details to draft " + pluralize(ids.length, "suggestion")}
+        </AiAction>
+        {job && !done(job) && !running && !resuming && (
+          <button type="button" disabled={busy} onClick={() => setResuming(true)}>
+            Review the previous batch to resume
           </button>
         )}
         {running && (
@@ -280,7 +230,6 @@ export function DraftAssistant({
         <button
           onClick={() => {
             setResuming(false);
-            setConsent(false);
           }}
         >
           Return to the current selection
@@ -291,18 +240,6 @@ export function DraftAssistant({
           {pluralize(job.suggestions?.length || 0, "suggestion")} ready across{" "}
           {pluralize(job.total, "selected card")}. Open each recipient to review its
           words.
-        </p>
-      )}
-      {model.available === false && (
-        <p className="wed-notice">
-          AI drafting is currently unavailable. Your shared and personal writing
-          tools are ready to use.
-        </p>
-      )}
-      {model.resetsAt && (
-        <p className="wed-meta">
-          {model.remaining?.drafts ?? 0} recipient drafts remaining. Allowance
-          resets {new Date(model.resetsAt).toLocaleString()}.
         </p>
       )}
       {error && (
