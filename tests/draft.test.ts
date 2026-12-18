@@ -270,6 +270,19 @@ assert(loadedMulti?.multiSend?.recipients.length === 2 && loadedMulti.multiSend.
 const changedDefault = draftReducer(multi, { type: "UPDATE_NOTE", payload: { salutation: "Dear everyone," } });
 assert(changedDefault.multiSend?.note.salutation === "Dear everyone,", "Shared salutation edits propagate to multi-send inheritance");
 assert(changedDefault.multiSend?.recipients[1].greeting.mode === "custom" && changedDefault.multiSend.recipients[1].greeting.text === "", "Default salutation edits leave explicit blank overrides unchanged");
+const addingSecond = draftReducer(multi, { type: "SET_MULTI_SEND", payload: {
+  ...multi.multiSend!, recipients: multi.multiSend!.recipients.slice(0, 1),
+} });
+const canceledSecond = draftReducer(addingSecond, { type: "SET_MULTI_SEND", payload: null });
+assert(!canceledSecond.multiSend && !canceledSecond.multiSendUndo, "Canceling a new second recipient offers no phantom Undo");
+const invalidUndo = { ...canceledSecond, multiSendUndo: addingSecond.multiSend };
+assert(!draftReducer(invalidUndo, { type: "RESTORE_MULTI_SEND_UNDO" }).multiSend, "Undo cannot restore a one-person batch");
+const legacyUndoStorage = new MemoryDraftStorage();
+legacyUndoStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(invalidUndo));
+const migratedUndo = loadDraft(legacyUndoStorage);
+assert(migratedUndo !== null && !migratedUndo.multiSendUndo && migratedUndo.note.text === multi.note.text, "Older invalid Undo backups are dropped without losing the card");
+saveDraft(addingSecond, legacyUndoStorage);
+assert(loadDraft(legacyUndoStorage)?.multiSend?.recipients.length === 1, "An active editor can still recover its first recipient on reload");
 const collapsed = draftReducer(multi, { type: "SET_MULTI_SEND", payload: null });
 assert(collapsed.multiSend === null && collapsed.multiSendUndo?.recipients.length === 2, "Collapsing to one retains prior recipient identities and greeting choices for undo");
 const undoStorage = new MemoryDraftStorage();

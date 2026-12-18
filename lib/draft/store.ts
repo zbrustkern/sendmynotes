@@ -8,7 +8,7 @@ import {
   ALLOWED_DRAFT_ROOT_KEYS,
   FORBIDDEN_STORAGE_KEYS,
 } from "./types";
-import { createInitialDraft } from "./reducer";
+import { canUndoRecipientChange, createInitialDraft } from "./reducer";
 
 /**
  * In-memory fallback storage when sessionStorage is unavailable (e.g. SSR or private browsing blocks).
@@ -174,7 +174,7 @@ export function sanitizeDraftState(raw: unknown): DraftState | null {
   } else sanitized.multiSend = null;
   if (record.multiSendUndo && typeof record.multiSendUndo === "object") {
     const backup = sanitizeDraftState({ ...record, multiSend: record.multiSendUndo, multiSendUndo: null });
-    sanitized.multiSendUndo = backup?.multiSend || null;
+    sanitized.multiSendUndo = canUndoRecipientChange(backup?.multiSend) ? backup.multiSend : null;
   } else sanitized.multiSendUndo = null;
 
   // Ensure customGeneration is well-formed

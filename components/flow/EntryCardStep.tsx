@@ -608,6 +608,7 @@ export function EntryCardStep({
       </Sheet>
       <footer className="mt-6 flex flex-wrap gap-4 text-sm text-stone-600 underline">
         <a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+        <a href="/return-policy">Return policy</a>
         <a href="mailto:support@sendmynotes.com">Contact support</a>
       </footer>
     </div>

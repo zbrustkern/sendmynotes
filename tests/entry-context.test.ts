@@ -92,4 +92,27 @@ check("tagged holiday greeting keeps homepage and scenario work separate", () =>
   assert.equal(loadEntryDraft(new MemoryDraftStorage(),local,occasion).draft?.note.text,"Happy holidays");
 });
 
+check("kindness Start new and Reopen recover the exact last edit over a blank scoped draft", () => {
+  const session = new MemoryDraftStorage(), local = new MemoryDraftStorage();
+  const key = "preset:kindness-and-support";
+  const original = starter("kindness-and-support");
+  persistEntryDraft(original, session, local, key);
+  const marker = "UNIQUE_KINDNESS_MARKER\nThank you for being there.";
+  const current = { ...original, note: { ...original.note, text: marker } };
+  const slot = previousCard(session, key);
+  assert.ok(slot.save(current));
+  clearEntryDraft(session, key);
+  clearEntryDraft(local, key);
+  const blank = createInitialDraft();
+  persistEntryDraft(blank, session, local, key);
+  const previous = slot.read()!;
+  assert.ok(slot.save(blank));
+  assert.ok(saveDraft(previous, session));
+  const reopened = loadEntryDraft(session, local, key).draft!;
+  assert.equal(reopened.currentStep, "note");
+  assert.deepEqual(reopened.note, current.note);
+  persistEntryDraft(reopened, session, local, key);
+  assert.equal(loadEntryDraft(new MemoryDraftStorage(), local, key).draft?.note.text, marker);
+});
+
 console.log(`${checks} entry-context checks passed`);

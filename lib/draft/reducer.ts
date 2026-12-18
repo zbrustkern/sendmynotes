@@ -13,6 +13,12 @@ import {
 } from "./types";
 import type { UploadSelection } from "@/lib/upload/contracts";
 
+// A one-person batch is temporary while the second recipient editor is open.
+// Only a saved group can be the target of "Undo recipient change".
+export function canUndoRecipientChange(batch?: MultiSendDraft | null): batch is MultiSendDraft {
+  return !!batch && batch.recipients.length >= 2;
+}
+
 export type DraftAction =
   | { type: "SET_SECOND_CARD_PREFERENCE"; payload: DraftState["secondCardPreference"] }
   | { type: "SET_ADDRESS_DEFERRED"; payload: boolean }
@@ -243,10 +249,14 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
     case "SET_MULTI_SEND": {
       return { ...state, updatedAt: now, draftRevision: state.draftRevision + 1,
         checkoutSnapshotId: null, appliedOffer: null,
-        ...(action.payload === null && state.multiSend ? { multiSendUndo: state.multiSend } : {}), multiSend: action.payload };
+        multiSendUndo: action.payload === null && canUndoRecipientChange(state.multiSend)
+          ? state.multiSend : state.multiSendUndo,
+        multiSend: action.payload };
     }
-    case "SET_MULTI_SEND_UNDO": return { ...state, multiSendUndo: action.payload, updatedAt: now };
-    case "RESTORE_MULTI_SEND_UNDO": return state.multiSendUndo
+    case "SET_MULTI_SEND_UNDO": return {
+      ...state, multiSendUndo: canUndoRecipientChange(action.payload) ? action.payload : null, updatedAt: now,
+    };
+    case "RESTORE_MULTI_SEND_UNDO": return canUndoRecipientChange(state.multiSendUndo)
       ? { ...state, multiSend: state.multiSendUndo, multiSendUndo: null, note: { ...state.note, ...state.multiSendUndo.note }, updatedAt: now, draftRevision: state.draftRevision + 1, checkoutSnapshotId: null, appliedOffer: null }
       : state;
 
