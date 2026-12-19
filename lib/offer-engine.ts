@@ -740,6 +740,9 @@ export type OfferReleaseAuthority = {
   ownerId?: string; ownerKey?: string; sessionId?: string; checkoutRevision?: string;
   paymentIntent?: OfferIntentEvidence;
   lease?: { token: string; revision: number };
+  // Server-only transaction hook. Fence a transfer and checkpoint its release
+  // in the very same commit that changes the offer, order and counters.
+  checkpointTransfer?: (tx: FirebaseFirestore.Transaction) => Promise<void>;
   nowMs?: number;
 };
 
@@ -766,6 +769,7 @@ export async function releaseOfferReservation(
       if (!intent || intent.status !== "canceled" || !offerIntentMatches({ ...hold, paymentIntentId: bound }, intent, { canBind: Boolean(authority.lease) })) return false;
     }
     const counters = await readOfferCounterDeltas(tx, hold.deltas);
+    await authority.checkpointTransfer?.(tx);
     applyOfferCounterDeltas(tx, hold.deltas, counters, "release");
     tx.update(snap.ref, {
       status: reason === "expired" ? "expired" : "released",

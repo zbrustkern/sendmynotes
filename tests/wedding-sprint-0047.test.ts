@@ -75,6 +75,13 @@ async function main(){
   await batch.update({expiresAt:Date.now()+60000});await project(payer).update({paymentReconciliationRequired:true});assert.equal((await hint()).links.length,0);
   await project(payer).update({paymentReconciliationRequired:false});
   const backup=studioCookieName('wedding')+'_saved_'+payer.projectId+'='+payer.token;
+  const kid=await createWeddingProject(randomUUID(),false,{profile:"kids"});
+  const kidBatch="wb_"+randomUUID();
+  await db.collection("weddingProjects").doc(kid.projectId).update({activeBatchId:kidBatch,checkoutActorId:kid.actorId});
+  await db.collection("weddingBatches").doc(kidBatch).set({projectId:kid.projectId,actorId:kid.actorId,status:"ready",expiresAt:Date.now()+60000});
+  const crowded=[...Array.from({length:12},()=>studioCookieName('corporate')+'_saved_wp_'+randomUUID()+'='+'b'.repeat(64)),
+    studioCookieName('kids')+'_saved_'+kid.projectId+'='+kid.token,backup].join('; ');
+  assert.deepEqual((await hint(crowded)).links.map((l:any)=>l.path),['/thank-you/kids-birthday','/thank-you/wedding']);
   const [link]=(await hint(backup)).links;
   assert.deepEqual(Object.keys(link).sort(),['backup','label','path']);
   const restore=(path:string)=>POST(new Request('http://localhost/api/wedding/project',{method:'POST',

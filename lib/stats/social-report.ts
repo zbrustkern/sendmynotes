@@ -464,7 +464,11 @@ export function socialReport(
     breakdown(row.by_studio, studioFor(project.profile, project.occasion)).project_starts++;
   }
   for (const t of invalidCaptures) {
-    if (inRange(t)) get(base(dayFormat.format(t), "unknown")).unresolved_orders++;
+    if (inRange(t)) {
+      const row=get(base(dayFormat.format(t),"unknown"));
+      row.unresolved_orders++;
+      breakdown(row.by_studio,"unknown").unresolved_orders++;
+    }
   }
   const starts = new Map<string, Parent[]>();
   const byParent = new Map(parents.map((p) => [p.id, p]));
@@ -555,6 +559,8 @@ export function socialReport(
     const exclusion = captureExclusion(p, f, ambiguous.has(id));
     if (exclusion || !p) {
       row[exclusion ?? "unresolved_orders"]++;
+      if ((exclusion ?? "unresolved_orders") === "unresolved_orders")
+        breakdown(row.by_studio, p ? orderStudio(p) : "unknown").unresolved_orders++;
       continue;
     }
     const studio = breakdown(row.by_studio, orderStudio(p));

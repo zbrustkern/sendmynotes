@@ -1,4 +1,5 @@
-import { recordProjectStart, projectStartTransaction } from "./project-start";
+import { checkoutMeasurement } from "../stats/social-checkout";
+import { activeTransferSlots, recordProjectStart, projectStartTransaction } from "./project-start";
 import { checkoutOrderPath } from "../order-tracking-links";
 import { randomUUID } from 'node:crypto';
 import type Stripe from 'stripe';
@@ -14,7 +15,7 @@ import { getActiveOfferReservation, releaseOfferReservation, type OfferIntentEvi
 import type { Order } from '../types';
 import { createWeddingProject, weddingState } from './project';
 import { canonicalWeddingJSON, weddingHash } from './hash';
-import { newWeddingHousehold, type WeddingActor, type WeddingHousehold, type WeddingProject, type WeddingReturnAddress } from './domain';
+import { WEDDING_DAY, newWeddingHousehold, type WeddingActor, type WeddingHousehold, type WeddingProject, type WeddingReturnAddress } from './domain';
 import { WeddingError, isWeddingFounderCohortRequest, WEDDING_DEVICE_COOKIE, assertWeddingActorInTransaction, assertWeddingOrigin, assertWeddingRuntime, newWeddingSecret, newWeddingSession, weddingCookie, weddingId, weddingProjectRef, weddingSessionRef, weddingStorageEnvironment } from './server';
 import { object, text } from './validation';
 import { transferArtworkBoundary, weddingTransferArtworkSource, weddingTransferArtworkIdentity, type TransferArtworkSource } from './transfer-artwork';
@@ -127,10 +128,16 @@ async function sourceClaim(input:TransferInput,ownerKey:string,startKey:string,e
     const quota=(await tx.get(quotaRef)).data(), now=Date.now();
     const reservations={...quota?.reservations};
     const count=quota?.expiresAt>now ? Number(quota?.count||0) : 0;
-    if(!Object.hasOwn(reservations,input.content.checkoutId) && count+Object.keys(reservations).length>=5)
+    const recovering=group?.state==='transferring' && group.weddingTransfer?.externalPending &&
+      group.weddingTransfer.startKey && group.weddingTransfer.projectId;
+    const slot=reservations[input.content.checkoutId];
+    const needsSlot=!recovering && !(slot?.createdAt + WEDDING_DAY > now);
+    if(needsSlot && count+activeTransferSlots(reservations,now)>=5)
       throw new WeddingError('project_rate_limit','You’ve started five projects in 24 hours. Resume a saved project or try again later.',429);
-    if (!Object.hasOwn(reservations,input.content.checkoutId)) reservations[input.content.checkoutId] = {createdAt:now};
-    tx.set(quotaRef,{count,reservations,expiresAt:quota?.expiresAt>now?quota!.expiresAt:now+86400000});
+    if (needsSlot) {
+      reservations[input.content.checkoutId] = {createdAt:now};
+      tx.set(quotaRef,{count,reservations,expiresAt:quota?.expiresAt>now?quota!.expiresAt:now+WEDDING_DAY});
+    }
     const next:CheckoutGroup={...group,ownerKey,state:'transferring',leaseId,updatedAt:Date.now(),weddingTransfer:{...group?.weddingTransfer,startKey:boundKey,priorState:group?.weddingTransfer ? group.weddingTransfer.priorState : group?.state ?? null,inputHash:input.inputHash,leaseUntil:Date.now()+LEASE_MS}};
     tx.set(ref,next);return {group:next,order,replay:false,leaseId};
   });
@@ -197,22 +204,29 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
       // Re-read provider state on every attempt, even when the previous worker
       // recorded success. The reply or the subsequent local write can be lost.
       const paymentIntent = await reconcileWeddingTransferPayment(order);
-      const checkpoint = (progress: {paymentCanceled?: true; offerReleased?: true}) =>
-        firestoreDb.runTransaction(async tx => {
-          const current=(await tx.get(ref)).data() as CheckoutGroup;
-          if(current?.leaseId!==claim.leaseId || current.state!=='transferring') failure('TRANSFER_CHECKOUT_BUSY','Retry this transfer.');
-          tx.update(ref,{weddingTransfer:{...current.weddingTransfer,...progress}});
-        });
-      await checkpoint({paymentCanceled:true});
+      await firestoreDb.runTransaction(async tx => {
+        const current=(await tx.get(ref)).data() as CheckoutGroup;
+        if(current?.leaseId!==claim.leaseId || current.state!=='transferring') failure('TRANSFER_CHECKOUT_BUSY','Retry this transfer.');
+        tx.update(ref,{weddingTransfer:{...current.weddingTransfer,paymentCanceled:true}});
+      });
       if (order.discountCode) {
         const hold = await getActiveOfferReservation(order.id);
         if (hold) {
           releasedOffer = await releaseOfferReservation(order.id, 'removed', {
             ownerKey, ownerId: account?.uid, sessionId: order.sessionId || hold.sessionId,
             checkoutRevision: order.checkoutRevision || hold.checkoutRevision, paymentIntent,
+            checkpointTransfer: async tx => {
+              const current = (await tx.get(ref)).data() as CheckoutGroup | undefined;
+              const progress = current?.weddingTransfer;
+              if (current?.state !== 'transferring' || current.ownerKey !== ownerKey ||
+                  current.currentOrderId !== order.id || current.leaseId !== claim.leaseId ||
+                  !progress?.paymentCanceled || !(progress.leaseUntil > Date.now())) {
+                failure('TRANSFER_CHECKOUT_BUSY','Retry this transfer.');
+              }
+              tx.update(ref,{weddingTransfer:{...progress,offerReleased:true}});
+            },
           });
           if (!releasedOffer) authorizedStatus(order, 'uncertain');
-          await checkpoint({offerReleased:true});
         }
       }
     }
@@ -260,11 +274,14 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
       }
       const greetingReviewIds=households.filter(r=>r.greetingNeedsReview).map(r=>r.id);
       // The verified unpaid multi-send and its first studio reservation are one checkout.
+      const consent = body.attribution as {gpc?:boolean;optOut?:boolean} | undefined;
+      const restricted = Boolean(req.headers.get("sec-gpc")==="1" || consent?.gpc || consent?.optOut ||
+        project.attribution?.optOut || project.attribution?.gpc);
       const pending = process.env.SOCIAL_CAPTURE_ENABLED === "true" && prior?.checkoutLineageId && prior.checkoutStartedAt
-        ? { pendingSocialCheckout: { checkoutLineageId: prior.checkoutLineageId, checkoutStartedAt: prior.checkoutStartedAt,
-          socialAttribution: project.socialAttribution?.state === "unknown" ? project.socialAttribution : prior.socialAttribution ?? { state: "unknown" } } }
+        ? {pendingSocialCheckout: checkoutMeasurement({key:prior.checkoutLineageId,now:Date.now(),
+            raw:body.socialAttribution,restricted,prior})}
         : {};
-      const started = await recordProjectStart(tx, project, {...body,startRestricted:req.headers.get("sec-gpc")==="1",startTest:Boolean(prior && prior.paymentMode!=="live")}, actor, checkoutId);
+      const started = await recordProjectStart(tx, project, {...body,startRestricted:restricted,startTest:Boolean(prior && prior.paymentMode!=="live")}, actor, {checkoutId,externalPending:group.weddingTransfer?.externalPending===true});
       tx.update(weddingProjectRef(projectId),{...started,...settings,...pending,transferPending:false,revision:project.revision+1,householdCount:households.length,updatedAt:Date.now(),paymentReconciliationRequired:false});
       if(artworkSource&&ownedFront&&adopted)tx.create(weddingProjectRef(projectId).collection('transferSources').doc('cover'),{version:1,source:artworkSource,ownerUid:account!.uid,sha256:ownedFront.sha256,assetId:adopted.assetId,createdAt:Date.now()});
       for(const row of households)tx.create(weddingProjectRef(projectId).collection('households').doc(row.id),row);

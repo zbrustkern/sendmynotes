@@ -257,10 +257,15 @@ export function WeddingWorkspace({
       fragment.current = new URLSearchParams(location.hash.slice(1)).get(
         "wedding",
       );
-      if (fragment.current) privateEntry.current = true;
+      if (fragment.current || location.hash === "#resume") privateEntry.current = true;
       history.replaceState({...history.state}, "", location.pathname + location.search);
     }
     const search = new URLSearchParams(location.search);
+    if (search.get("resume")==="1") {
+      privateEntry.current=true;
+      search.delete("resume");
+      history.replaceState({...history.state},"",location.pathname+(search.size?"?"+search.toString():""));
+    }
     if (["token", "discount", "code", "promo", "followupRef"].some(key => search.has(key))) {
       privateEntry.current = true;
     }
@@ -298,11 +303,15 @@ export function WeddingWorkspace({
           }
         } else data = await weddingRequest<Snapshot>("project");
         if(studioProfileId(data.project.profile)!==profile || (token && data.project.occasion!==occasion)) {
-          location.replace(entryProfile(data.project.profile,data.project.occasion).path);
+          location.replace(entryProfile(data.project.profile,data.project.occasion).path+"#resume");
           return;
         }
         apply(data);
-        if(!token && !paymentReturn.current && (data.project.occasion !== occasion || new URLSearchParams(location.search).has("utm_campaign"))) setNewStart(true);
+        // A public visit offers a choice. A refresh, private handoff or open
+        // checkout must still restore the sender's workspace directly.
+        const publicVisit = (profile === "kids" || profile === "wedding") &&
+          !data.project.activeBatchId && history.state?.smnStudioStep == null;
+        if(!privateEntry.current && (data.project.occasion !== occasion || search.has("utm_campaign") || publicVisit)) setNewStart(true);
         let initial = 0;
         try {
           initial =
@@ -334,22 +343,31 @@ export function WeddingWorkspace({
     window.addEventListener("pageshow",restorePage);
     return () => window.removeEventListener("pageshow",restorePage);
   },[]);
-  async function savedProjects(id?: string, confirmed=false) {
-    if (busy) return;
-    if (id && startLimited && !confirmed) {setLeaveSaved(id);return;}
-    if (id && !startLimited && !(await flushAll())) return;
-    setBusy(true);
-    if (id) setError("");
+  const listing = useRef(false);
+  const [listStatus,setListStatus] = useState<"idle"|"loading"|"failed">("idle");
+  async function listSavedProjects() {
+    if (listing.current) return;
+    listing.current=true;
+    setListStatus("loading");
     try {
-      if (!id) {
-        const response = await postWedding<{saved:typeof saved}>("project",{action:"savedProjects"});
-        setSaved(response.saved);
-      } else {
-        const response = await postWedding<Snapshot>("project",{action:"restoreProject",projectId:id});
-        const path=entryProfile(response.project.profile,response.project.occasion).path;
-        // A fresh workspace clears unsaved component state from the previous project.
-        location.replace(path);
-      }
+      const response = await postWedding<{saved:typeof saved}>("project",{action:"savedProjects"});
+      setSaved(response.saved);
+      setListStatus("idle");
+    } catch {
+      setListStatus("failed");
+    } finally {listing.current=false;}
+  }
+  async function savedProjects(id: string, confirmed=false) {
+    if (busy) return;
+    if (startLimited && !confirmed) {setLeaveSaved(id);return;}
+    if (!startLimited && !(await flushAll())) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await postWedding<Snapshot>("project",{action:"restoreProject",projectId:id});
+      const path=entryProfile(response.project.profile,response.project.occasion).path;
+      // A fresh workspace clears unsaved component state from the previous project.
+      location.replace(path+"?resume=1");
     } catch(e) { setError(errorMessage(e)); }
     finally {setBusy(false);}
   }
@@ -576,6 +594,7 @@ export function WeddingWorkspace({
       if(e instanceof WeddingRequestError && e.code==='device_full') {
         setStartLimited(true);
         document.getElementById('wed-saved-projects')?.setAttribute('open','');
+        void listSavedProjects();
       }
     } finally {
       starting.current = false;
@@ -679,7 +698,7 @@ export function WeddingWorkspace({
         <button onClick={()=>{const id=leaveSaved;setLeaveSaved(null);void savedProjects(id,true);}}>Open saved project</button>
       </section>}
       {!loading && <details id="wed-saved-projects" className="wed-project-switch" onToggle={event=>{
-        if (event.currentTarget.open && !saved) void savedProjects();
+        if (event.currentTarget.open && !saved) void listSavedProjects();
       }}>
         <summary>Saved projects on this browser</summary>
         {state && state.actor.role==='owner' && <div>
@@ -689,6 +708,8 @@ export function WeddingWorkspace({
             <label><input type="checkbox" checked={returnLinkSaved} onChange={e => setReturnLinkSaved(e.target.checked)} /> I saved my private return link and can use it to reopen this project.</label>
           </> : <button disabled={busy} onClick={()=>void saveReturnLink()}>Get my private return link</button>}
         </div>}
+        {listStatus==="loading" && <p role="status">Loading saved projects…</p>}
+        {listStatus==="failed" && <button type="button" onClick={()=>void listSavedProjects()}>Try loading saved projects again</button>}
         {saved?.length===0 && <p>No other saved projects in this studio.</p>}
         {saved?.map(item=><button type="button" disabled={busy} key={item.id}
           onClick={()=>void savedProjects(item.id)}>
@@ -708,7 +729,7 @@ export function WeddingWorkspace({
             You have a checkout in progress.{" "}
             <a href={entryProfile(profile,state.project.occasion).path}>Resume checkout</a>
           </div> : state && <div className="wed-notice">You also have a saved {entryProfile(profile,state.project.occasion).label} project.
-            {" "}<button type="button" onClick={()=>location.assign(entryProfile(profile,state.project.occasion).path)}>Continue saved project</button></div>}
+            {" "}<button type="button" onClick={resumeCurrentProject}>Continue saved project</button></div>}
           <section className="wed-landing">
             <div>
               <h1>{studio.heading}</h1>

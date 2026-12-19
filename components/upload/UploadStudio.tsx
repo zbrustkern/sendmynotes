@@ -258,7 +258,7 @@ export function UploadStudio() {
         const asset = await api("/api/wedding/artwork", {method:"POST", body:JSON.stringify({action:"adoptStudio",designId:selection.designId,orientation})});
         sessionStorage.setItem(`smn-${profileId}-studio-proof`,JSON.stringify({...asset,orientation,projectId:current.project.id}));
         sessionStorage.removeItem(handoffKey);
-        router.push(groupPath);
+        router.push(groupPath+"#resume");
       });
       return;
     }
@@ -268,7 +268,7 @@ export function UploadStudio() {
     router.push(`/new?${query.toString()}`);
   };
   const cancelEdit = () => {
-    if (weddingReturn) { sessionStorage.removeItem(handoffKey); router.push(groupPath); return; }
+    if (weddingReturn) { sessionStorage.removeItem(handoffKey); router.push(groupPath+"#resume"); return; }
     if (editMode) {
       const returnToBuilder = () => {
         if (studioCancelDestination(returnToQuery, document.referrer, window.location.origin) === "back") router.back();

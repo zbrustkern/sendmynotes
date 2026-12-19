@@ -73,6 +73,7 @@ type Batch = {
   count?: number;
   quote: Quote;
   checkoutEnabled?: boolean;
+  paymentCheckOnly?: boolean;
   clientSecret?: string;
   publishableKey?: string;
   dispatchStatus?: string | null;
@@ -549,7 +550,8 @@ export function ReviewPanel({
 
   useEffect(() => {
     let returningBatch: string | null = null;
-    if (paymentReturn && !resumedPayment.current) {
+    const checkingReturn = paymentReturn && !resumedPayment.current;
+    if (checkingReturn) {
       resumedPayment.current = true;
       try {
         returningBatch = sessionStorage.getItem("smn_studio_payment_return_" + p.id);
@@ -559,7 +561,7 @@ export function ReviewPanel({
     if (!batchId) return;
     void work(async () => {
       let b = await api("status", { batchId });
-      if (returningBatch === batchId && (b.status === "awaiting_payment" || b.status === "issuing")) {
+      if (b.paymentCheckOnly || (checkingReturn && (b.status === "awaiting_payment" || b.status === "issuing"))) {
         b = await api("confirm", { batchId }).catch(() => b);
       }
       await progress(b);
@@ -773,7 +775,10 @@ export function ReviewPanel({
   return (
     <>
       {frozen && <div id="wed-locked-review" className="wed-notice" role="status">
-        {active && canResumeCheckout === false ? <>
+        {batch?.paymentCheckOnly || (paymentReturn && active && !batch) ? <>
+          We’re checking your payment. Please don’t pay again.{" "}
+          {!batch && !busy && <button type="button" onClick={() => location.reload()}>Check payment status</button>}
+        </> : active && canResumeCheckout === false ? <>
           This checkout can’t be resumed here. Your cards are saved.{" "}
           {actor.role === "owner" && !batch && !p.paymentReconciliationRequired &&
             <button type="button" disabled={busy} onClick={() => void work(async () => {
@@ -1122,7 +1127,7 @@ export function ReviewPanel({
             )}
             {frozen && batch?.batchId && (
               <div className="wed-actions wed-batch-actions" id="wed-batch-actions">
-                {batch.quote.pricingVersion!==WEDDING_PRICE_VERSION && <p>Canceling replaces your earlier price with current pricing.</p>}
+                {!batch.paymentCheckOnly && batch.quote.pricingVersion!==WEDDING_PRICE_VERSION && <p>Canceling replaces your earlier price with current pricing.</p>}
                 {["issuing","reconciliation","canceling","processing"].includes(batch.status||"") && <button
                   disabled={busy}
                   onClick={() =>
@@ -1135,7 +1140,7 @@ export function ReviewPanel({
                 >
                   Check payment status
                 </button>}
-                <button
+                {!batch.paymentCheckOnly && <button
                   disabled={busy}
                   onClick={() =>
                     void work(async () => {
@@ -1156,7 +1161,7 @@ export function ReviewPanel({
                   }
                 >
                   Cancel checkout and keep editing
-                </button>
+                </button>}
               </div>
             )}
           </div>

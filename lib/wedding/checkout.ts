@@ -78,7 +78,7 @@ export function readSelection(value: unknown): Selection[] {
     throw new WeddingCheckoutError("Select each household once.", 400);
   return rows;
 }
-import { eligibleReservation } from "./resume";
+import { eligibleReservation, paymentCheckOnly } from "./resume";
 export type Payer = WeddingActor;
 type Project = WeddingProject & {
   ownerId: string;
@@ -700,9 +700,14 @@ export async function getWeddingBatch(actor: Payer, id: string) {
   return firestoreDb.runTransaction(async (tx) => {
     const { project } = await assertWeddingActorInTransaction(tx, actor, "edit");
     const batch = await fetchBatch(tx, id, actor.projectId);
-    if (["preparing", "ready", "issuing", "awaiting_payment"].includes(batch.status)) {
+    if (["preparing", "ready", "issuing", "awaiting_payment"].includes(batch.status) ||
+        (batch.status === "canceling" && batch.paymentIntentId && batch.actorId === actor.actorId)) {
       await assertWeddingActorInTransaction(tx, actor, "pay");
       assertBatchPayer(batch, actor);
+      if (paymentCheckOnly(project, batch, actor.actorId)) {
+        return { ...publicBatch(batch, project), status: "reconciliation" as const,
+          paymentCheckOnly: true, checkoutEnabled: false, buyerEmail: null };
+      }
       assertReserved(project, batch);
     }
     return publicBatch(batch, project as Project);
@@ -1072,7 +1077,14 @@ export async function confirmWeddingPayment(actor: Payer, id: string) {
   requirePaymentRuntime();
   const b = await firestoreDb.runTransaction(async (tx) => {
     const b = await fetchBatch(tx, id, actor.projectId);
-    await assertWeddingActorInTransaction(tx, actor, "pay");
+    const { project } = await assertWeddingActorInTransaction(tx, actor, "pay");
+    if (b.status !== "held") {
+      assertBatchPayer(b, actor);
+      if (project.activeBatchId !== id || (!eligibleReservation(project, b, actor.actorId) &&
+          !paymentCheckOnly(project, b, actor.actorId))) {
+        throw new WeddingCheckoutError("This payment requires review. Please don’t pay again.");
+      }
+    }
     return b;
   });
   if (b.status !== "held") {

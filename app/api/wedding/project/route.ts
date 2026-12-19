@@ -39,17 +39,18 @@ function withSession(req:Request,token:string){
 export async function GET(req:Request) {
   if(new URL(req.url).searchParams.get('checkoutStatus')==='all') {
     try {
-      const links=[];
-      let backupBudget=12;
-      for(const profile of ['corporate','kids','wedding'] as const) {
+      const studios=await Promise.all((['corporate','kids','wedding'] as const).map(async profile=>{
+        const links:{label:string;path:string;backup?:boolean}[]=[];
         const headers=new Headers(req.headers);headers.set('x-smn-studio',profile);headers.delete('x-smn-project');
         const scoped=new Request(req.url,{headers});
         if(weddingCookie(scoped)) try {
           const hint=await weddingCheckoutHint(await requireWeddingActor(scoped));
           if(hint.active && studioProfileId(hint.project.profile)===profile) {const {label,path}=entryProfile(hint.project.profile,hint.project.occasion);links.push({label,path});}
         } catch(error) {if(!(error instanceof WeddingError) || ![401,403,404,410].includes(error.status)) throw error;}
-        for(const id of backupIds(scoped).slice(0,backupBudget)) {
-          backupBudget--;
+        // Each cookie namespace can have twelve backups. Group and Christmas
+        // share one namespace, but cannot crowd out Kids or Wedding.
+        for(const id of backupIds(scoped).slice(0,12)) {
+          if(links.length>=(profile==="corporate"?2:1)) break;
           const token=weddingCookie(scoped,backupName(scoped,id));
           if(!token)continue;
           try {
@@ -62,8 +63,9 @@ export async function GET(req:Request) {
             }
           }catch(error){if(!(error instanceof WeddingError) || ![401,403,404,410].includes(error.status))throw error;}
         }
-      }
-      return weddingJson({links});
+        return links;
+      }));
+      return weddingJson({links:studios.flat()});
     } catch(error) {return weddingErrorResponse(error);}
   }
   try{const url=new URL(req.url),actor=await requireWeddingActor(req,url.searchParams.has('export')?'export':'edit');

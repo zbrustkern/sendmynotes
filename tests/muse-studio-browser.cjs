@@ -10,7 +10,7 @@ async function run() {
       const page = await browser.newPage({...devices["iPhone 13"], serviceWorkers:"block"});
       page.setDefaultTimeout(20000);
       const errors = [];
-      let locked = false, failSave = 0, statusReads = 0, snapshot;
+      let full = false, late = false, checked = 0, locked = false, failSave = 0, statusReads = 0, snapshot;
       const studio = path.includes("group") ? "corporate" : path.includes("kids") ? "kids" : "wedding";
       page.on("pageerror", e => errors.push(e.message));
       await page.route("**/*", async route => {
@@ -20,7 +20,20 @@ async function run() {
           route.request().postDataJSON()?.action === "saveProject") {
           return route.fulfill({status:failSave,json:{error:"Temporary QA save failure"}});
         }
+        if (full && url.pathname === "/api/wedding/project" && route.request().method()==="POST") {
+          const action=route.request().postDataJSON().action;
+          if(action==="create") return route.fulfill({status:409,json:{code:"device_full",error:"12 saved projects"}});
+          if(action==="savedProjects") return route.fulfill({json:{saved:Array.from({length:12},(_,i)=>({
+            id:"wp_saved_"+i,count:i+1,updatedAt:Date.now(),occasion:snapshot.project.occasion}))}});
+        }
         if (locked && url.pathname === "/api/wedding/checkout") {
+          if(late){
+            const action=route.request().postDataJSON().action;
+            assert.ok(["status","confirm"].includes(action));
+            if(action==="confirm") checked++;
+            return route.fulfill({json:{status:"reconciliation",paymentCheckOnly:true,batchId:"wb_fixture",paymentMode:"stripe_test",
+              quote:{count:5,baseCents:4500,totalCents:4500,mailingCents:0,lines:[],bands:[]}}});
+          }
           if (route.request().postDataJSON().action === "cancel") {
             locked = false;
             return route.fulfill({json:{status:path===paths[3] ? "held" : "canceled",batchId:"wb_fixture",
@@ -75,7 +88,31 @@ async function run() {
         await page.goBack(); await active(1);
       }
       await page.waitForLoadState("networkidle");
+      if(path!==paths[1]) {
+        if(path!==paths[0]){
+          await page.reload({waitUntil:"domcontentloaded"});
+          await active(1);
+          await page.goto(host+"/thank-you",{waitUntil:"domcontentloaded"});
+        }
+        full=true;
+        await page.goto(host+path+(path===paths[0]?"?utm_campaign=qa_s47":""),{waitUntil:"domcontentloaded"});
+        const resumeSaved=page.getByRole("button",{name:"Continue saved project"});
+        await resumeSaved.waitFor();
+        await page.locator(".wed-landing .wed-primary").first().click();
+        if(path===paths[0])await page.getByRole("button",{name:"Yes, start new"}).click();
+        await page.locator("#wed-saved-projects button").filter({hasText:"12 cards"}).waitFor();
+        assert.equal(await page.locator("#wed-saved-projects button").filter({hasText:/cards/}).count(),12);
+        full=false;
+        await resumeSaved.click();
+        await active(1);
+      }
       locked = true;
+      late = true;
+      await page.goto(host+path+"?return=payment",{waitUntil:"domcontentloaded"});
+      await page.locator("#wed-batch-actions").getByRole("button",{name:"Check payment status",exact:true}).waitFor();
+      assert.equal(checked,1);
+      assert.equal(await page.getByRole("button",{name:"Cancel checkout and keep editing"}).count(),0);
+      late = false;
       await page.goto(host+"/thank-you",{waitUntil:"domcontentloaded"});
       const resume=page.locator(".wed-notice a").first();
       await resume.waitFor();

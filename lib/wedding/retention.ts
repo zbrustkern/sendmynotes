@@ -293,6 +293,8 @@ export async function cleanupWeddingTransferHolds(at=Date.now()) {
       let released=0,review=0;
       for(const {id,ref,claim,destination,project} of changes) {
         if(claim.externalPending || project?.householdCount || project?.activeBatchId || project?.purchasedCount) {
+          // Retire only the daily slot. Never reopen a possibly canceled payment.
+          if(reservations[id].createdAt + WEDDING_DAY <= at) delete reservations[id];
           tx.update(ref,{weddingTransfer:{...claim,recoveryRequired:true}});review++;continue;
         }
         delete reservations[id];
@@ -301,7 +303,7 @@ export async function cleanupWeddingTransferHolds(at=Date.now()) {
         if(destination && project)tx.update(destination,{transferPending:false,deletedAt:at});
         released++;
       }
-      if(released)tx.update(doc.ref,{reservations});
+      if(released || review)tx.update(doc.ref,{reservations});
       return {released,review};
     });
     released+=result.released;review+=result.review;

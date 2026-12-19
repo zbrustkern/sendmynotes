@@ -98,7 +98,7 @@ export function TransferToWedding({
         throw new Error(data.error || "Your batch could not be transferred.");
       }
       if (data.transferred && data.projectPath === "/thank-you/wedding")
-        location.assign(data.projectPath);
+        location.assign(data.projectPath+"#resume");
       else throw Error("The transfer did not return a wedding project.");
     } catch (e) {
       setError(errorMessage(e));

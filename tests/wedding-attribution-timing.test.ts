@@ -89,6 +89,19 @@ async function main() {
   browser.advance(500);browser.attach();browser.advance(500);assert.equal(browser.calls.length,3);
   await context.progress({...batch,status:'failed'});assert.equal(browser.calls.length,3,'Failed status never queues a purchase');
   await context.progress({...batch,status:'held',capturedCents:1800});assert.equal(browser.calls.length,3,'Duplicate settlement remains deduplicated');
+  context.sessionStorage.getItem=()=>null;
+  context.resumedPayment.current=false;
+  context.api=async(action:string)=>{
+    calls.push(action);
+    if(action==="confirm")throw new Error("status pending");
+    return {...batch,status:"reconciliation",paymentCheckOnly:true};
+  };
+  let pending:any;
+  context.setBatch=(b:any)=>{pending=b;};
+  vm.runInContext(compile(`(${recovery})();`),context);await settledPromise;
+  assert.deepEqual(calls,['status','confirm','status','confirm']);
+  assert.equal(pending.paymentCheckOnly,true);
+  assert.equal(browser.calls.length,3);
   // Public directory links preserve each Google ID without carrying capability parameters.
   const linkSource=compile(fs.readFileSync('components/wedding/WeddingLink.tsx','utf8'));
   for(const id of ['gclid','wbraid','gbraid']) {

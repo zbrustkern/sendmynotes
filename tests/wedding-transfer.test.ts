@@ -6,6 +6,8 @@ import { POST as checkoutPost } from '../app/api/checkout/create-intent/route';
 import { firestoreDb } from '../lib/firebase-admin';
 import { setStripeClientFactoryForTests } from '../lib/stripe';
 import { claimMultiSendCheckout, claimMultiSendRetry, recoverMultiSendCheckout, multiSendCheckoutOwnerKey, multiSendCheckoutRef, verifyMultiSendTransferProof } from '../lib/multi-send/checkout';
+import { getOfferReservationsCollection } from '../lib/offer-engine';
+import { cleanupWeddingTransferHolds } from '../lib/wedding/retention';
 import { weddingHash } from '../lib/wedding/hash';
 import { parseWeddingTransfer } from '../lib/wedding/transfer';
 import { resolveWeddingNote, weddingWordingIssues } from '../lib/wedding/domain';
@@ -30,7 +32,7 @@ async function seed(options:{status?:string;pi?:string|null;state?:string;uid?:s
 }
 function fake(order:any,options:{status?:string;cancelStatus?:string;cancelThrows?:boolean;afterError?:string;retrieveThrows?:boolean;mismatch?:boolean}={}) {
   let reads=0,cancels=0;
-  const pi=(status:string)=>({id:order.stripePaymentId,livemode:false,amount:options.mismatch?1:order.amountInCents,currency:'usd',status,metadata:{orderId:order.id,contentRevision:order.multiSend.contentRevision,itemCount:String(order.multiSend.recipients.length)}});
+  const pi=(status:string)=>({id:order.stripePaymentId,livemode:false,amount:options.mismatch?1:order.amountInCents,currency:'usd',status,metadata:{discountCode:order.discountCode,quoteId:order.quoteId,orderId:order.id,contentRevision:order.multiSend.contentRevision,itemCount:String(order.multiSend.recipients.length)}});
   setStripeClientFactoryForTests(()=>({paymentIntents:{retrieve:async()=>{reads++;if(options.retrieveThrows)throw new Error('adapter unavailable');return pi(cancels&&options.afterError?options.afterError:options.status||'requires_confirmation');},cancel:async()=>{cancels++;if(options.cancelThrows)throw new Error('adapter timeout');return pi(options.cancelStatus||'canceled');},create:async()=>{throw new Error('Transfer must not create a Stripe intent');}}}) as any);
   return {reads:()=>reads,cancels:()=>cancels};
 }
@@ -154,6 +156,80 @@ async function run() {
     assert.deepEqual((await limit.get()).data()?.reservations,{});
     assert.equal((await result(interrupted.b,interrupted.cookie)).json.projectId,destination);
   } finally {Date.now=now;finishCancel();}
+  // Rotate the lease immediately after the provider checkpoint, while the
+  // original worker still has an active offer to release.
+  {
+    const offer=await seed(),{order,b,cookie,ownerKey}=offer;
+    const group=multiSendCheckoutRef(b.draft.multiSend.checkoutId);
+    Object.assign(order,{discountCode:"WINTER",quoteId:"quote_fixture",checkoutRevision:"revision"});
+    const orderRef=firestoreDb.collection('orders').doc(order.id);
+    await orderRef.set(order);
+    const hold=getOfferReservationsCollection().doc("res_"+order.id+"_WINTER");
+    await hold.set({orderId:order.id,ownerKey,quoteId:order.quoteId,code:"WINTER",paymentMode:"stripe_test",
+      status:"active",expectedTotalCents:2700,checkoutRevision:"revision",paymentIntentId:order.stripePaymentId,deltas:[]});
+    fake(order,{status:"canceled"});
+    const runTx=firestoreDb.runTransaction.bind(firestoreDb);
+    let rotated=false;
+    (firestoreDb as any).runTransaction=async (work:any,options:any)=>{
+      const output=await runTx(work,options);
+      if(!rotated && (await group.get()).data()?.weddingTransfer?.paymentCanceled){
+        rotated=true;
+        await group.update({leaseId:"second_worker"});
+      }
+      return output;
+    };
+    try {assert.equal((await result(b,cookie)).json.code,"TRANSFER_CHECKOUT_BUSY");}
+    finally {(firestoreDb as any).runTransaction=runTx;}
+    assert.equal(rotated,true);
+    assert.equal((await hold.get()).data()?.status,"active");
+    assert.equal((await orderRef.get()).data()?.status,"PENDING_PAYMENT");
+    const claim=(await group.get()).data()!.weddingTransfer;
+    assert.equal(claim.offerReleased,undefined);
+    await group.update({weddingTransfer:{...claim,leaseUntil:0}});
+    assert.equal((await result(b,cookie)).response.status,200);
+    assert.equal((await hold.get()).data()?.status,"released");
+    assert.equal((await hold.get()).data()?.revision,1);
+  }
+  // Uncertain payment recovery survives both cleanup and a new full day.
+  {
+    const entry=await seed({uid:"aged"}),auth="Bearer mock_token_aged";
+    const id=entry.b.draft.multiSend.checkoutId,ref=multiSendCheckoutRef(id);
+    fake(entry.order,{retrieveThrows:true});
+    assert.equal((await result(entry.b,"",auth)).json.paymentState,"uncertain");
+    const claim=(await ref.get()).data()!.weddingTransfer;
+    const quota=dbLimit(claim.startKey);
+    await quota.update({expiresAt:1,reservations:{[id]:{createdAt:Date.now()-86400001}}});
+    await cleanupWeddingTransferHolds();
+    assert.deepEqual((await quota.get()).data()?.reservations,{});
+    assert.equal((await ref.get()).data()?.weddingTransfer.recoveryRequired,true);
+    assert.equal((await ref.get()).data()?.state,"transferring");
+    for(let i=0;i<5;i++) {
+      const next=await seed({uid:"aged"});fake(next.order);
+      assert.equal((await result(next.b,"",auth)).response.status,200);
+    }
+    fake(entry.order,{status:"canceled"});
+    const recovered=await result(entry.b,"",auth);
+    assert.equal(recovered.json.projectId,claim.projectId);
+    assert.equal((await result(entry.b,"",auth)).json.projectId,claim.projectId);
+    assert.equal((await quota.get()).data()?.count,5);
+  }
+  env.SOCIAL_CAPTURE_ENABLED="true";
+  const touch={utmSource:"instagram",utmMedium:"organic_social",utmCampaign:"winter_thanks",utmContent:"g04_reel",landingPath:"/send/group",observedAt:Date.now()-1000};
+  for (const current of [{state:"other",last:{...touch,utmSource:"other",utmMedium:"other"}},
+    {state:"no_utm",landingPath:"/send/group"},{state:"tagged",last:{...touch,utmCampaign:"second",observedAt:Date.now()}},
+    {state:"unknown"}]) {
+    const entry=await seed(),start=Date.now()-500;
+    await firestoreDb.collection('orders').doc(entry.order.id).update({checkoutStartedAt:start,checkoutLineageId:"original",
+      socialAttribution:{state:"tagged",last:touch}});
+    fake(entry.order);
+    const answer=await result({...entry.b,socialAttribution:current},entry.cookie);
+    assert.equal(answer.response.status,200);
+    const measurement=(await firestoreDb.collection("weddingProjects").doc(answer.json.projectId).get()).data()?.pendingSocialCheckout;
+    assert.equal(measurement.checkoutStartedAt,start);
+    assert.equal(measurement.checkoutLineageId,"original");
+    assert.equal(measurement.socialAttribution.state,current.state);
+    if(current.state==="tagged")assert.equal(measurement.socialAttribution.last.utmCampaign,"second");
+  }
   // Stable account admission counts six distinct checkout IDs in one pool.
   let firstAccount:any;
   for(let i=0;i<6;i++){

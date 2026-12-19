@@ -546,6 +546,18 @@ async function verify() {
     assert.equal(mixed.excluded_test_checkout_starts,1);
     assert.equal(mixed.checkout_starts,0);
   }
+  const mismatch=run({parents:[{...sale,capturedCents:4501}],facts:[cap(sale)],landings:[]}).rows[0];
+  assert.equal(Reflect.get(mismatch,"unresolved_orders"),1);
+  assert.equal(mismatch.by_studio[0].unresolved_orders,1);
+  assert.equal(mismatch.by_studio[0].paid_orders,0);
+  const retries=[0,1,2].map(i=>({...sale,id:"wb_resume_"+i,paymentMode:"stripe_test" as const,
+    createdAt:t+i*60000,socialAttribution:{state:"tagged" as const,last:{...winter,observedAt:t+i*60000,
+      utmCampaign:i?"qa_s47_muse":"qa_winter_thanks"}}}));
+  const resumed=run({parents:retries.reverse(),landings:[],facts:[]}).rows;
+  assert.equal(resumed.length,1);
+  assert.equal(resumed[0].utm_campaign,"qa_winter_thanks");
+  assert.equal(resumed[0].excluded_test_checkout_starts,1);
+  assert.equal(resumed[0].checkout_starts,0);
   const noCost={...sale,internationalCount:0,allocationStatus:"missing" as const};
   const dozen={...other,studioProfile:"corporate",allocationStatus:"missing" as const,
     quote:{count:12,mailingCents:0,totalCents:9400}};

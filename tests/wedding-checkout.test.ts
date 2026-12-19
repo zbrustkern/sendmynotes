@@ -801,6 +801,28 @@ async function main() {
       await ref.update({pricePlan: {...project.pricePlan, expiresAt: Date.now()-1}});
       assert.equal((await quoteAfterReview(actor,sel.slice(0,1))).quote.totalCents,900);
     }
+    {
+      const {actor,sel,ref}=await setup(1);
+      const {batchId,pi}=await reserve(actor,sel);
+      await C.weddingBatchRef(batchId).update({expiresAt:Date.now()-1});
+      const late=await C.getWeddingBatch(actor,batchId);
+      assert.ok("paymentCheckOnly" in late && late.paymentCheckOnly);
+      assert.equal(late.checkoutEnabled,false);
+      assert.equal("clientSecret" in late,false);
+      await assert.rejects(C.issueWeddingIntent(actor,batchId));
+      await ref.update({checkoutRevocationRequestedFor:actor.actorId});
+      await assert.rejects(C.getWeddingBatch(actor,batchId));
+      await assert.rejects(C.confirmWeddingPayment(actor,batchId));
+      await ref.update({checkoutRevocationRequestedFor:null});
+      // A simultaneous expiry sweep can already be checking for cancellation.
+      await C.weddingBatchRef(batchId).update({status:"canceling"});
+      assert.equal((await C.getWeddingBatch(actor,batchId)).status,"reconciliation");
+      await C.weddingBatchRef(batchId).update({status:"awaiting_payment"});
+      pi.status="succeeded";pi.amount_received=pi.amount;
+      assert.equal((await C.confirmWeddingPayment(actor,batchId)).status,"held");
+      assert.equal((await C.confirmWeddingPayment(actor,batchId)).status,"held");
+      assert.equal((await ref.get()).data()?.purchasedCount,1);
+    }
     console.log(
       "Verified frozen Stripe/Firestore fixture batches, exact refund, consented tax examples, replay, closed-browser settlement and payment revocation.",
       JSON.stringify(receipts),
