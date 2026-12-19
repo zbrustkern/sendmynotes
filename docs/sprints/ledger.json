@@ -561,8 +561,9 @@
       "status": "in_progress",
       "updated_at": "2026-12-19",
       "planning_base": "169f0d4",
-      "release_target": "staging",
-      "acceptance_status": "staging_candidate_independent_and_device_checks_pending",
+      "release_target": "production",
+      "implementation_commit": "6565a9b",
+      "acceptance_status": "production_authorized_physical_device_unconfirmed",
       "evidence": "docs/sprints/evidence/SPRINT-0047/REVIEW.md"
     }
   ]

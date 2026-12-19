@@ -224,6 +224,9 @@ env:
   - variable: WEDDING_SCHEDULER_AUDIENCE
     value: https://sendmynotes.com/api/cron/wedding-reconcile
     availability: [RUNTIME]
+  - variable: FEE_SCHEDULER_AUDIENCE
+    value: https://sendmynotes.com/api/cron/stripe-fees
+    availability: [RUNTIME]
   # Automated fenced batch dispatch default once live; set to "manual_release" as an optional operational brake (can also pause/release in /admin).
   - variable: WEDDING_DISPATCH_MODE
     value: auto

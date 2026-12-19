@@ -1,5 +1,17 @@
 # Sprint 0047 · Staging acceptance record
 
+## December 19 release decision
+
+Zeke authorized production from staging build `build-2026-12-19-006` at `6565a9b`. Only the production fee scheduler audience and release documentation differ from that candidate. The rollback baseline is `9e390c5` (December 18 build 003). Reconcile in-flight transfers before a rollback. Preserve existing coverage dates, selectors and financial facts.
+
+- The cancellation access test failed before the fix and passed afterward. Non-payers and revoked payers cannot use the in-progress cancellation status to obtain receipt details.
+- TypeScript, isolated CI and Chrome and WebKit checks passed. Hosted WebKit verified all four studios. Two simulated 503 responses on the deployed Christmas return screen retained the original checkout and offered retry without a reload.
+- A fresh fictional two-card $18 staging reservation was canceled unpaid. The report showed one project start, one excluded test checkout, zero live checkout starts and zero purchases.
+- Physical iPhone testing, live wallet completion and ad provider receipt remain unconfirmed. Deferred cleanup of empty transfer drafts remains an engineering follow-up. No campaign launch or paid placements were authorized.
+
+## Earlier staging record
+
+
 December 19, 2026 · [Plan](../../SPRINT-0047.md) · [Muse guide](../../../MUSE_STUDIO_MEASUREMENT.md)
 
 Use staging base `169f0d4` for sprint changes and main `9e390c5` for the cumulative review. Confirm the candidate SHA, hosting traffic and `/api/revision` agree before replay. Production, ads, boosts and campaign routing remain on hold. The [worker notes](../../drafts/SPRINT-0047-BLOCKERS.md) describe an intermediate checkpoint. This record covers integration.

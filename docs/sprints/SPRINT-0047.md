@@ -2,7 +2,7 @@
 
 **December 19, 2026 · Revision 2 · Approved for implementation and staging only**
 
-**Execution** — See the [acceptance record](evidence/SPRINT-0047/REVIEW.md). Production, Christmas campaign routing and paid traffic remain on hold.
+**Execution** — See the [acceptance record](evidence/SPRINT-0047/REVIEW.md). Zeke authorized production after build 006. Physical iPhone checks remain unconfirmed. Campaign routing and paid traffic are unchanged.
 
 **Revision 2** — Gemini’s first review concluded “revise first.” This revision incorporates the twelve requested amendments and records where the implementation should differ.
 
@@ -166,7 +166,7 @@ Paths are relative to the repository. Baseline line references are for review. R
 
 - [x] **Plan review** — Gemini requested revision. Zeke authorized Revision 2 through staging.
 - [x] **Local candidate** — See the acceptance matrix for tested and remaining cases. Astra records the diff, failing cases and passing reruns for T01–T14 and the commercial examples. Run typecheck, `npm run test:ci`, the fee suite and WebKit/Chrome browser tests against isolated mocks. Confirm the candidate preserves frozen quotes, older checkouts, recipient selection, payment holds, refunds and access controls.
-- [ ] **Staging candidate** — After authorization, verify commit, serving revision at `/api/revision`, staging-only credentials, test payments, ad suppression and manual dispatch controls. Use the same revision for all reviews. No real payments, outbound email, ads, fulfillment scripts or releases of test orders.
+- [x] **Staging candidate** — After authorization, verify commit, serving revision at `/api/revision`, staging-only credentials, test payments, ad suppression and manual dispatch controls. Use the same revision for all reviews. No real payments, outbound email, ads, fulfillment scripts or releases of test orders.
 - [ ] **Muse** — Run fresh and returning profiles across all four studios. Compare before/after deltas for a fresh QA campaign. Verify studio, start, excluded test checkout and recovery. Confirm 401 for absent credentials and 405 for unsupported methods. Use secure access for authorized checks. Share only aggregate, redacted evidence.
 - [ ] **Zeke** — On a physical iPhone, use private Safari, then Instagram and Facebook in-app browsers. Open the tagged Christmas link, tour twice, Back, start, add two fictional recipients, reach $18, swipe back, resume, refresh and cancel. Check a returning visit and the chooser. Record device, browser, build, expected and actual results. Record wallet visibility separately from completed payment.
 - [ ] **Gemini** — Review the full diff against main and rerun high-risk cases. No unresolved save, transfer, privacy, attribution or payment blockers. Each open lower-priority finding has an owner and disposition.
@@ -182,4 +182,4 @@ Repeat with a distinct test campaign per browser or record deltas. Confirm redir
 
 - Use the [project brief](../CANONICAL_PROJECT_BRIEF.md), [product specifications](../CANONICAL_PRODUCT_SPECS.md), [Sprint 0041 privacy and measurement rules](SPRINT-0041.md), [operations notes](evidence/SPRINT-0041/OPERATIONS.md) and [Sprint 0046 evidence](evidence/SPRINT-0046/REVIEW.md). Keep the 31-day maximum, existing cutovers and protected reader. Plan any new index, retention or worker dependency before enabling it.
 - A save failure, invalidated checkout, incorrect recipient or price, unauthorized resume, mixed test revenue or privacy regression stops rollout. Disable the affected optional reader or worker where possible. Restore the last known good application and matching reader/writer together, preserving the current environment’s secret pin. Verify serving traffic, draft recovery and reporting. Before rolling back, stop new transfer claims and reconcile in-flight cancellations and retries with compatible code. Never strand a canceled source or discard fee work. Keep financial facts intact. Record any coverage gap without backdating.
-- Green staging tests do not establish live ad receipt, Apple Pay or Link completion. Keep paid campaigns and boosted posts off. No supplier subscription, survey, new pricing, production rollout or campaign launch is part of this sprint.
+- Green staging tests do not establish live ad receipt, Apple Pay or Link completion. Keep paid campaigns and boosted posts off. The production rollout was authorized separately. No supplier subscription, survey, new pricing or campaign launch is included.
