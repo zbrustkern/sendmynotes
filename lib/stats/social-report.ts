@@ -1,3 +1,5 @@
+import { breakdown, countSale, orderStudio, studioFor, type StudioCounts } from "./social-economics";
+import { classifyAttributionProperties } from "../attribution-classifier";
 import {
   safeSocialPath,
   safeSocialSlug,
@@ -47,7 +49,7 @@ export function parseRange(params: URLSearchParams, {
   };
 }
 export type Range = NonNullable<ReturnType<typeof parseRange>>;
-export type Metric = "sessions" | "checkout_starts" | "orders";
+export type Metric = "project_starts" | "sessions" | "checkout_starts" | "orders";
 export type Cutovers = Partial<Record<Metric, number>>;
 export interface Parent {
   id: string;
@@ -79,7 +81,15 @@ export interface Parent {
   paymentIntentId?: string;
   capturedCents?: number;
   commercialKind?: string;
-  purchaseMeasurement?: { reason?: string; refundStatus?: string };
+  studioProfile?: unknown;
+  studioOccasion?: unknown;
+  internationalCount?: number;
+  projectId?: string;
+  quote?: { count?: number; mailingCents?: number; internationalSurchargeCents?: number; totalCents?: number };
+  multiSend?: { version?: number; kind?: string };
+  allocatedCostCents?: number;
+  reviewedFeeCents?: number;
+  purchaseMeasurement?: { itemCount?: number; reason?: string; refundStatus?: string };
   refundedAmountInCents?: number;
   refundedCents?: number;
   refundStatus?: string;
@@ -90,6 +100,7 @@ export interface Parent {
   legacy?: string;
 }
 export interface Fact {
+  stripeFeeCents?: number | null;
   factType: string;
   provider: string;
   providerObjectId: string;
@@ -106,7 +117,14 @@ export interface Fact {
   providerRelationshipStatus?: string;
 }
 export type Landing = SocialTouch & { receivedAt: number };
+export interface ProjectStart {
+  startedAt: number;
+  profile: unknown;
+  occasion: unknown;
+  socialAttribution: unknown;
+}
 export interface Evidence {
+  projects?: ProjectStart[];
   parents: Parent[];
   landings: Landing[];
   facts: Fact[];
@@ -165,6 +183,7 @@ function dimension(p: Parent) {
     old.utmMedium !== "organic_social"
   )
     return { state: "other" as const };
+  if (classifyAttributionProperties(old).group === "paid") return { state: "other" as const };
   return { state: "unknown" as const };
 }
 export function testParent(p: Parent) {
@@ -222,6 +241,7 @@ export function captureExclusion(p: Parent | undefined, f: Fact, ambiguous: bool
     !Number.isSafeInteger(f.amountCents) ||
     f.amountCents <= 0 ||
     expected !== f.amountCents ||
+    (batch && p.quote?.totalCents != null && p.quote.totalCents !== f.amountCents) ||
     (batch ? p.paymentIntentId : p.stripePaymentId) !== f.providerObjectId ||
     (batch && p.founderTest !== false && p.legacy !== "independent_customer")
   ) {
@@ -298,6 +318,8 @@ function base(
     utm_content: touch ? safeSocialSlug(touch.utmContent) : null,
     landing_page: safeSocialPath(touch?.landingPath ?? path),
     sessions: 0,
+    project_starts: 0,
+    by_studio: [] as StudioCounts[],
     checkout_starts: 0,
     paid_orders: 0,
     gross_revenue_usd: 0,
@@ -331,7 +353,7 @@ function compare(a: Row, b: Row) {
 }
 export function socialReport(
   range: Range,
-  { parents, landings, facts, cutovers }: Evidence,
+  { parents, landings, facts, cutovers, projects = [] }: Evidence,
 ) {
   const rows = new Map<string, Row>();
   const inRange = (ms: number) => ms >= range.start && ms < range.end;
@@ -362,6 +384,15 @@ export function socialReport(
     )
       continue;
     get(base(dayFormat.format(l.receivedAt), "campaign", l)).sessions++;
+  }
+  const paidAttribution: StudioCounts[] = [];
+  for (const project of projects) {
+    if (!inRange(project.startedAt)) continue;
+    const touch = sanitizeSocialAttribution(project.socialAttribution, project.startedAt);
+    if (touch.state !== "tagged" || !touch.last) continue;
+    const row = get(base(dayFormat.format(project.startedAt), "campaign", touch.last));
+    row.project_starts++;
+    breakdown(row.by_studio, studioFor(project.profile, project.occasion)).project_starts++;
   }
   const starts = new Set<string>();
   const byParent = new Map(parents.map((p) => [p.id, p]));
@@ -400,7 +431,9 @@ export function socialReport(
       const a = dimension(p);
       if (a.state === "tagged" && a.last) {
         starts.add(p.checkoutLineageId);
-        get(base(dayFormat.format(t), "campaign", a.last)).checkout_starts++;
+        const row = get(base(dayFormat.format(t), "campaign", a.last));
+        row.checkout_starts++;
+        breakdown(row.by_studio, orderStudio(p)).checkout_starts++;
       }
     }
     const completed = p.completedAt ?? p.createdAt;
@@ -431,7 +464,16 @@ export function socialReport(
     const row = p
       ? rowFor(p, eventTime(f))
       : get(base(dayFormat.format(eventTime(f)), "unknown"));
-    if (!row) continue;
+    if (!row) {
+      // An explicit paid touch superseded organic credit. Never infer payment from fbclid.
+      if (p && !p.attribution?.gpc && !p.attribution?.optOut &&
+          classifyAttributionProperties(p.attribution).group === "paid" &&
+          !captureExclusion(p, f, ambiguous.has(id))) {
+        const adjusted = reconcileAdjustments(p, f, corrections.get(f.providerObjectId)?.values() ?? []);
+        if (adjusted) countSale(breakdown(paidAttribution, orderStudio(p)), p, f, adjusted.refunds, adjusted.disputes);
+      }
+      continue;
+    }
     const exclusion = captureExclusion(p, f, ambiguous.has(id));
     if (exclusion || !p) {
       row[exclusion ?? "unresolved_orders"]++;
@@ -443,6 +485,7 @@ export function socialReport(
       continue;
     }
     const { refunds, disputes } = totals;
+    countSale(breakdown(row.by_studio, orderStudio(p)), p, f, refunds, disputes);
     if (refunds) row.refunds++;
     if (refunds < f.amountCents) row.paid_orders++;
     row.gross_revenue_usd += f.amountCents;
@@ -457,7 +500,10 @@ export function socialReport(
     timezone,
     medium: "organic_social",
     attribution_model: "last_tagged_touch_30d",
+    paid_attributed_orders: paidAttribution.map(({studio, paid_orders, order_distribution}) =>
+      ({studio, paid_orders, order_distribution})),
     coverage: {
+      project_starts: coverage(range, cutovers.project_starts),
       sessions: coverage(range, cutovers.sessions),
       checkout_starts: coverage(range, cutovers.checkout_starts),
       orders: coverage(range, cutovers.orders),
@@ -478,6 +524,7 @@ export function socialReport(
         landing_page,
         sessions,
         checkout_starts,
+        project_starts, by_studio,
         ...counts
       } = r;
       return {
@@ -487,6 +534,17 @@ export function socialReport(
         utm_campaign,
         utm_content,
         landing_page,
+        utm_medium: bucket === "campaign" ? "organic_social" : null,
+        project_starts: bucket === "campaign" ? publicCount(project_starts, "project_starts") : null,
+        by_studio: by_studio.sort((a,b) => a.studio.localeCompare(b.studio)).map(s => ({
+          ...s,
+          project_starts: bucket === "campaign" && s.studio !== "single_personal" ? publicCount(s.project_starts, "project_starts") : null,
+          checkout_starts: bucket === "campaign" ? publicCount(s.checkout_starts, "checkout_starts") : null,
+          paid_orders: publicCount(s.paid_orders, "orders"),
+          batch_2plus: publicCount(s.batch_2plus, "orders"),
+          batch_5plus: publicCount(s.batch_5plus, "orders"),
+          batch_10plus: publicCount(s.batch_10plus, "orders"),
+        })),
         sessions:
           bucket === "campaign" ? publicCount(sessions, "sessions") : null,
         checkout_starts:

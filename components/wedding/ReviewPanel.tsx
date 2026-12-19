@@ -677,11 +677,6 @@ export function ReviewPanel({
     });
     if (reserved.reservationCreated) {
       notifyTabs();
-      // One Back step returns to the locked list, without canceling or reserving again.
-      if (!history.state?.smnStudioPayment) {
-        try { history.pushState({...history.state, smnStudioPayment:true}, "", location.href); }
-        catch { /* Payment stays usable when history writes are unavailable. */ }
-      }
     }
     if (reserved.reservationCreated && reserved.batchId && reserved.studioProfile && reserved.currency) {
       trackWeddingReservation({
@@ -719,6 +714,11 @@ export function ReviewPanel({
     );
   useEffect(() => {
     if (!frozen) return;
+    // Also cover checkouts reopened after a redirect or from a saved project.
+    if (typeof history !== "undefined" && !history.state?.smnStudioPayment) {
+      try { history.pushState({ smnStudioStep: 3, smnStudioPayment: true }, "", location.href); }
+      catch { /* Resume remains available on the chooser. */ }
+    }
     const showPosition = (event: PopStateEvent) => {
       const target = event.state?.smnStudioPayment ? "wed-batch-actions" : "wed-locked-review";
       requestAnimationFrame(() => document.getElementById(target)?.scrollIntoView({block:"start"}));

@@ -121,6 +121,8 @@ type Batch = SocialCheckoutFields & {
   confirmationEmailSentAt?: number | null;
   metaCapiSentAt?: number | null;
   studioProfile?: MeasuredStudio;
+  studioOccasion?: WeddingProject["occasion"] | null;
+  internationalCount?: number;
   founderTest?: boolean;
   sampleBatch?: boolean;
   asterBlancheReferral?: boolean;
@@ -581,6 +583,8 @@ export async function quoteWeddingSelection(
       paymentMode: runtime!.paymentMode,
       storageEnv: runtime!.storageEnv,
       studioProfile: resolveWeddingBatchStudio({}, project),
+      studioOccasion: project.occasion ?? null,
+      internationalCount: quote.lines.filter(line => line.country !== "US").length,
       sampleBatch: hasWeddingSampleLines(quote),
       founderTest: Boolean(project.founderTest || actor.founderCohort || actor.pilot || options?.founderDevice),
       asterBlancheReferral: !attribution?.optOut && !attribution?.gpc &&

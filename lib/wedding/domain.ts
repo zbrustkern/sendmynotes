@@ -25,6 +25,7 @@ export interface WeddingProject {
   paymentReconciliationRequired?: boolean; paidHouseholds?: Record<string,string>;
   attribution?: Record<string, unknown>;
   /** Private server snapshots. Excluded from weddingState. */
+  pendingStartKey?: string | null;
   socialAttribution?: import("../stats/social-touch").SocialAttribution;
   pendingSocialCheckout?: import("../stats/social-checkout").SocialCheckoutFields | null;
   sampleProject?: boolean;

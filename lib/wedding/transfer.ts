@@ -1,3 +1,4 @@
+import { recordProjectStart } from "./project-start";
 import { checkoutOrderPath } from "../order-tracking-links";
 import { randomUUID } from 'node:crypto';
 import type Stripe from 'stripe';
@@ -14,7 +15,7 @@ import type { Order } from '../types';
 import { createWeddingProject, weddingState } from './project';
 import { canonicalWeddingJSON, weddingHash } from './hash';
 import { newWeddingHousehold, type WeddingActor, type WeddingHousehold, type WeddingProject, type WeddingReturnAddress } from './domain';
-import { WeddingError, WEDDING_DEVICE_COOKIE, assertWeddingActorInTransaction, assertWeddingOrigin, assertWeddingRuntime, newWeddingSecret, newWeddingSession, weddingCookie, weddingId, weddingProjectRef, weddingSessionRef, weddingStorageEnvironment } from './server';
+import { WeddingError, isWeddingFounderCohortRequest, WEDDING_DEVICE_COOKIE, assertWeddingActorInTransaction, assertWeddingOrigin, assertWeddingRuntime, newWeddingSecret, newWeddingSession, weddingCookie, weddingId, weddingProjectRef, weddingSessionRef, weddingStorageEnvironment } from './server';
 import { object, text } from './validation';
 import { transferArtworkBoundary, weddingTransferArtworkSource, weddingTransferArtworkIdentity, type TransferArtworkSource } from './transfer-artwork';
 import { ARTWORK_POLICY } from './artwork-policy';
@@ -181,6 +182,7 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
     const fresh=claim.replay?null:await createWeddingProject(account?ownerKey:deviceToken, false, {
       attribution: req.headers.get("sec-gpc") === "1" ? { gpc: true } : body.attribution,
       socialAttribution: body.socialAttribution,
+      founderTest: isWeddingFounderCohortRequest(req) || req.cookies.get("smn_founder_device")?.value === "1",
     });
     const session=claim.replay?newWeddingSecret():{token:fresh!.token,id:fresh!.sessionId};
     let adopted:{assetId:string;url:string}|undefined;
@@ -231,7 +233,8 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
         ? { pendingSocialCheckout: { checkoutLineageId: prior.checkoutLineageId, checkoutStartedAt: prior.checkoutStartedAt,
           socialAttribution: project.socialAttribution?.state === "unknown" ? project.socialAttribution : prior.socialAttribution ?? { state: "unknown" } } }
         : {};
-      tx.update(weddingProjectRef(projectId),{...settings,...pending,revision:project.revision+1,householdCount:households.length,updatedAt:Date.now(),paymentReconciliationRequired:false});
+      const started = await recordProjectStart(tx, project, {});
+      tx.update(weddingProjectRef(projectId),{...started,...settings,...pending,revision:project.revision+1,householdCount:households.length,updatedAt:Date.now(),paymentReconciliationRequired:false});
       if(artworkSource&&ownedFront&&adopted)tx.create(weddingProjectRef(projectId).collection('transferSources').doc('cover'),{version:1,source:artworkSource,ownerUid:account!.uid,sha256:ownedFront.sha256,assetId:adopted.assetId,createdAt:Date.now()});
       for(const row of households)tx.create(weddingProjectRef(projectId).collection('households').doc(row.id),row);
       if(prior)tx.update(firestoreDb.collection('orders').doc(prior.id),{status:'FAILED',fulfillmentStatus:'WEDDING_TRANSFERRED',fulfillmentError:'Prior unpaid payment was canceled before transfer.',updatedAt:Date.now()});

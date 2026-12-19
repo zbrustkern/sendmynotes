@@ -104,10 +104,10 @@ async function run(){
   assert.equal(real.households.length,0);
   assert.equal(real.project.occasion,occasion);
   assert.doesNotMatch(real.project.sharedBody,/scarf|picnic/);
-  const blocked=await call("kids",create,429);
-  assert.equal(blocked.code,"project_rate_limit");
+  const limitRef = firestoreDb.collection("weddingStartLimits").doc("active_"+weddingHash(jar.get(WEDDING_DEVICE_COOKIE)!));
+  assert.equal((await limitRef.get()).exists,false, "samples and empty drafts are free");
   assert.equal((await call("kids")).project.id,kids.project.id);
-  // Exhausted device allowance must still permit an in-place conversion.
+  // A saved custom note qualifies when the sample is converted.
   const keep = "Thank you for the wonderful afternoon.";
   const saved = await call("kids",{action:"saveProject",revision:kids.project.revision,patch:{sharedBody:keep}});
   const transition = {action:"finishSample",projectId:kids.project.id,revision:saved.project.revision,confirmed:true};
@@ -133,7 +133,7 @@ async function run(){
   await call("corporate",{action:"saveProject",revision:real.project.revision,patch:{occasion:"other"}},400);
   const invite=await call("corporate",{action:"invite",kind:"device"});
   assert.ok(invite.link.startsWith("/send/group#wedding="));
-  const deviceId=jar.get(WEDDING_DEVICE_COOKIE)!;
+  assert.equal((await limitRef.get()).data()?.count,1, "conversion and import count once");
   const original=new Map(jar);
   jar.clear();
   const resumed=await call("corporate",{action:"redeem",token:invite.link.split("=")[1]});
@@ -141,7 +141,7 @@ async function run(){
   assert.equal(resumed.project.id,real.project.id);
   jar.clear();
   for(const [key,value] of original)jar.set(key,value);
-  await firestoreDb.collection("weddingStartLimits").doc(weddingHash(deviceId)).update({expiresAt:Date.now()-WEDDING_DAY});
+  await limitRef.update({expiresAt:Date.now()-WEDDING_DAY});
   const group=await call("corporate",create,201);
   assert.equal(group.project.occasion,undefined);
   assert.equal(group.project.cover.id,"preset-thinking-misty-pines");

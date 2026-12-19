@@ -1,3 +1,4 @@
+import { ResumeCheckout } from "@/components/wedding/ResumeCheckout";
 import { PRODUCT_TIMING } from "@/lib/product-facts";
 import type { Metadata } from "next";
 import { Suspense } from "react";
@@ -55,6 +56,7 @@ export default function ThankYouPage() {
         </Link>
         <span>Thank-you notes</span>
       </header>
+      <ResumeCheckout />
       <section className="wed-hub-hero">
         <h1>Who are your cards for?</h1>
         <p>

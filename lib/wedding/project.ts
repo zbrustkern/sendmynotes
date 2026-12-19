@@ -1,3 +1,4 @@
+import { hasPersonalNote, recordProjectStart } from "./project-start";
 import { weddingPricingDetails } from "./receipt";
 import { greetingName, suggestGreetingName, usCandidate, recipientKey } from "./recipient-review";
 import { socialCheckoutSnapshot } from "../stats/social-checkout";
@@ -86,19 +87,17 @@ export async function createWeddingProject(deviceId:string,sample=false,options:
   }
   const member:WeddingMember={id:actorId,role:'owner',uid:null,canPay:true,canExport:true,revoked:false,createdAt:at,updatedAt:at};
   const limits=firestoreDb.collection('weddingStartLimits');
-  const rateRef=limits.doc(weddingHash(deviceId));
+  project.pendingStartKey=weddingHash(deviceId);
   const hour=Math.floor(at/3_600_000);
   const shard=options.shard===undefined?randomInt(START_LIMIT_SHARDS):((options.shard%START_LIMIT_SHARDS)+START_LIMIT_SHARDS)%START_LIMIT_SHARDS;
   const globalRef=limits.doc(`deployment_${hour}_s${shard}`);
   const weight=sample?5:1;
   await firestoreDb.runTransaction(async tx=>{
-    const [deviceLimit,deploymentLimit]=await Promise.all([tx.get(rateRef),tx.get(globalRef)]);
+    const deploymentLimit=await tx.get(globalRef);
     const total=Number(deploymentLimit.data()?.used||0);
     if (total+weight>START_SHARD_WEIGHT_LIMIT) throw new WeddingError('project_intake_busy','Project starts are busy. Your saved project is still available. Try again in an hour.',429);
-    const rate=deviceLimit.data();const fresh=!rate||Number(rate.expiresAt)<=at,used=fresh?0:Number(rate.count||0);
-    if(used>=5)throw new WeddingError('project_rate_limit','You have started several projects today. Resume one or try tomorrow.',429);
     tx.set(globalRef,{used:total+weight,expiresAt:(hour+1)*3_600_000});
-    tx.set(rateRef,{count:used+1,expiresAt:fresh?at+WEDDING_DAY:rate!.expiresAt});tx.create(weddingProjectRef(id),project);tx.create(weddingProjectRef(id).collection('members').doc(actorId),member);tx.create(weddingSessionRef(session.id),newWeddingSession(id,actorId));
+    tx.create(weddingProjectRef(id),project);tx.create(weddingProjectRef(id).collection('members').doc(actorId),member);tx.create(weddingSessionRef(session.id),newWeddingSession(id,actorId));
     if (sample) {
       const examples = studioExamples(profile, !!occasion);
       const gifts = profile==='corporate' ? ['An afternoon by the lake','A family update','A conversation worth continuing'] : profile==='kids' ? ['The watercolor paints','The puzzle','The birthday book'] : ['The linen napkins', 'The blue serving bowl', 'The picnic blanket', 'The recipe book', 'A wedding check', 'The tea set', 'The garden trowel', 'The cake stand'];
@@ -154,6 +153,7 @@ export async function finishWeddingSample(actor: WeddingActor, input: Record<str
       if (next.sharedBody === studio.sampleBody) next.sharedBody = studio.defaultBody;
       if (next.signOff === studio.sampleSignOff) next.signOff = studio.defaultSignOff;
     }
+    if (realCount || hasPersonalNote(next)) Object.assign(next, await recordProjectStart(tx, next, input));
     for (const row of examples) tx.delete(ref.collection("households").doc(row.id));
     tx.set(ref, next);
     return {removedExamples:examples.length};
@@ -191,7 +191,7 @@ export async function weddingState(actor:WeddingActor,options:{limit?:number;cur
     }
     // Private object keys belong to trusted server consumers only; UI uses the authorized artwork endpoint.
     const {masterKey: _privateKey,...cover}=project.cover;
-    const {attribution: _attribution, pendingSocialCheckout: _pending, socialAttribution: _social, ...publicProject} = project;
+    const {pendingStartKey: _privateStart, attribution: _attribution, pendingSocialCheckout: _pending, socialAttribution: _social, ...publicProject} = project;
     return {reviewSelectionVersion:member.reviewSelectionVersion ?? 0,reviewSelection:member.reviewSelectionVersion ? member.reviewSelection ?? [] : null,project:{...publicProject,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
   });
 }
@@ -222,6 +222,7 @@ export async function saveWeddingProject(actor:WeddingActor,input:Record<string,
     if(object(input.patch).cover)await validateCover(tx,next);
     const overflow=weddingOverflow(next,rows);
     if(preview)return {overflow,affected:rows.filter(r=>!r.paidBatchId&&!project.paidHouseholds?.[r.id]&&weddingApprovalFingerprint(project,r)!==weddingApprovalFingerprint(next,r)).map(r=>r.id)};
+    if (!next.sampleProject && hasPersonalNote(next)) Object.assign(next, await recordProjectStart(tx, next, input));
     for(const row of rows){if(row.paidBatchId||project.paidHouseholds?.[row.id])continue;if(weddingApprovalFingerprint(project,row)!==weddingApprovalFingerprint(next,row)){tx.set(weddingProjectRef(project.id).collection('households').doc(row.id),{...row,revision:row.revision+1,contentRevision:row.contentRevision+1,approvedFingerprint:null});}}
     const frontSaved = Boolean(requestedCover) && !project.measuredProgress?.frontSaved;
     if (frontSaved) next.measuredProgress = { ...project.measuredProgress, frontSaved: true };
@@ -248,6 +249,7 @@ export async function saveWeddingHousehold(actor:WeddingActor,input:Record<strin
       !isWeddingSampleHousehold(id) && !next.excluded && next.identityConfirmed && weddingAddressReady(next)
       ? next.provenance?.length ? "import" : "manual"
       : null;
+    if (!isWeddingSampleHousehold(id)) Object.assign(project, await recordProjectStart(tx, project, input));
     tx.set(ref,next);tx.set(weddingProjectRef(project.id),{
       ...bump(project),
       householdCount:project.householdCount+(snap.exists?0:1),
@@ -352,6 +354,7 @@ export async function importWeddingHouseholds(actor:WeddingActor,input:Record<st
     });
     if(project.householdCount+fresh.length>250)throw new WeddingError('household_limit','Split this list: a project can contain up to 250 households.',409);
     const at=Date.now();
+    if (fresh.length) Object.assign(project, await recordProjectStart(tx, project, input));
     const receipts = rows.map((row,i) => {
       if (!docs[i].exists) tx.create(ref.collection('households').doc(row.id),row);
       return {source:row.provenance[0],householdId:row.id,

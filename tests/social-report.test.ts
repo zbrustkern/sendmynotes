@@ -347,6 +347,7 @@ async function verify() {
   assert.equal((await handler(req())).status, 401);
   // Read-only source fixture has no write methods. Late corrections must be fetched by intent.
   const store: Record<string, Record<string, any>> = {
+    social_project_starts: {}, supplier_cost_allocations: {},
     system_config: { social_reporting: cutovers },
     social_landing_sessions: { visit: evidence.landings[0] },
     orders: { one: { ...one, checkoutStartedAt: window.start - 1 } },
@@ -441,6 +442,45 @@ async function verify() {
     assert.deepEqual(totals(reduced.rows), [1, 0, 1, 9, 1, 1, 8, 0]);
   }
   assert.equal(quoteReads, 2);
+  const winter = { ...touch("instagram","g04_reel","/send/group/christmas-thank-you"), utmCampaign:"winter_thanks" };
+  const sale = { ...parent("wb_winter",winter,4500), studioProfile:"corporate", sampleBatch:false,
+    projectId:"wp_winter", quote:{count:5,mailingCents:0,totalCents:4500} };
+  store.weddingProjects = {wp_winter:{profile:"corporate",occasion:"christmas-thank-you"}};
+  store.social_project_starts = {wp_winter:{startedAt:t,profile:"corporate",occasion:"christmas-thank-you",
+    socialAttribution:sale.socialAttribution}};
+  store.weddingBatches = {wb_winter:sale};
+  store.financial_facts = {fact_cap_pi_wb_winter:{...cap(sale),stripeFeeCents:180}};
+  store.supplier_cost_allocations = {invoice:{orderId:sale.id,invoiceId:"private_invoice",
+    totalSupplierCostCents:2500,currency:"usd",isEstimate:false,importedAt:1,allocatedAt:1}};
+  const readWinter = async () => socialReport(window,await readEvidence(window,db as never,async()=>new Map()));
+  const testWindow = await readWinter();
+  const campaign = testWindow.rows.find(r=>r.utm_campaign==="winter_thanks" && r.utm_content==="g04_reel")!;
+  assert.equal(campaign.utm_medium,"organic_social");
+  assert.equal(campaign.landing_page,winter.landingPath);
+  const [x] = campaign.by_studio;
+  assert.deepEqual([x.studio,x.project_starts,x.checkout_starts,x.paid_orders,x.batch_2plus,x.batch_5plus,x.batch_10plus],
+    ["christmas_thank_you",1,1,1,1,1,0]);
+  assert.equal(x.order_distribution[0].contribution_cents,1820);
+  assert.equal(x.order_distribution[0].international_count,0);
+  assert.doesNotMatch(JSON.stringify(testWindow),/wp_winter|wb_winter|private_invoice/);
+  store.financial_facts.re_late=adjust(cap(sale),"re_late",4500);
+  const refunded = (await readWinter()).rows.find(r=>r.utm_campaign==="winter_thanks")!.by_studio[0];
+  assert.deepEqual([refunded.paid_orders,refunded.batch_2plus,refunded.order_distribution[0].fully_refunded],[0,0,true]);
+  const other = { ...parent("wb_kids",winter,9400),studioProfile:"kids", quote:{count:12,mailingCents:0} };
+  const paid = { ...parent("paid",winter),attribution:{utmSource:"google",utmMedium:"cpc"},
+    socialAttribution:{state:"other",last:{...winter,utmSource:"other",utmMedium:"other"}} };
+  const mixed = run({parents:[other,paid],landings:[],facts:[cap(other),cap(paid)]});
+  assert.equal(mixed.paid_attributed_orders[0].paid_orders,1);
+  assert.equal(mixed.rows.length,1);
+  const kidsSale=mixed.rows[0].by_studio[0];
+  assert.deepEqual([kidsSale.studio,kidsSale.batch_10plus,kidsSale.order_distribution[0].cards_per_paid_order,
+    kidsSale.order_distribution[0].contribution_cents],["kids_birthday",1,12,null]);
+  assert.equal(mixed.rows[0].project_starts,null);
+  assert.equal(mixed.coverage.project_starts.status,"unavailable");
+  const foreign = {...other,quote:{count:12,mailingCents:1000},studioProfile:"wedding"};
+  const result = run({parents:[foreign], facts:[cap(foreign),adjust(cap(foreign),"partial",500)],landings:[]});
+  const line=result.rows[0].by_studio[0].order_distribution[0];
+  assert.deepEqual([line.international_count,line.revenue_cents,line.fully_refunded],[2,8900,false]);
   console.log(
     "Social report, Chicago boundaries, corrections, evidence reads, endpoint and privacy passed",
   );

@@ -36,6 +36,12 @@ function withSession(req:Request,token:string){
 }
 export async function GET(req:Request) {
   try{const url=new URL(req.url),actor=await requireWeddingActor(req,url.searchParams.has('export')?'export':'edit');
+    if (url.searchParams.get("checkoutStatus") === "1") {
+      const {project} = await firestoreDb.runTransaction(tx => assertWeddingActorInTransaction(tx, actor));
+      const active = Boolean(project.activeBatchId && studioProfileId(project.profile) === requestStudio(req) &&
+        (project as {checkoutActorId?: string}).checkoutActorId === actor.actorId);
+      return weddingJson({active, christmas: active && project.occasion === "christmas-thank-you"});
+    }
     if(url.searchParams.has('export'))return csvResponse(await exportWeddingTracker(actor,url.searchParams.get('includeGift')==='1'));
     const limit=url.searchParams.get('limit');if(limit&&!/^\d{1,3}$/.test(limit))throw new WeddingError('invalid_page','Choose a page size between 1 and 100.');
     return weddingJson(await weddingState(actor,{cursor:url.searchParams.get('cursor')||undefined,limit:limit?Number(limit):undefined}));
@@ -100,14 +106,16 @@ export async function POST(req:Request) {
       const redeemed=await redeemWeddingInvite(body.token,current),actor=await requireWeddingActor(redeemed.token?withSession(req,redeemed.token):req),state=await weddingState(actor),response=weddingJson(state);if(redeemed.token)setWeddingCookie(response,redeemed.token,studioCookieName(studioProfileId(state.project.profile)));return response;
     }
     const actor=await requireWeddingActor(req,body.action==='export'?'export':'edit');
+    const startInput = { ...body, startRestricted: req.headers.get('sec-gpc')==='1',
+      startTest: Boolean(actor.founderCohort || actor.pilot || isFounderDevice(req)) };
     switch(body.action){
-      case 'finishSample':extra=await finishWeddingSample(actor,body);break;
+      case 'finishSample':extra=await finishWeddingSample(actor,startInput);break;
       case 'rememberSelection': return weddingJson(await rememberWeddingSelection(actor,body));
-      case 'saveProject':extra=await saveWeddingProject(actor,body);break;
+      case 'saveProject':extra=await saveWeddingProject(actor,startInput);break;
       case 'previewProject':return weddingJson(await saveWeddingProject(actor,body,true));
-      case 'saveHousehold':extra=await saveWeddingHousehold(actor,body);break;
+      case 'saveHousehold':extra=await saveWeddingHousehold(actor,startInput);break;
       case 'confirmSuggestions':extra=await confirmSuggestions(actor,body);break;
-      case 'importHouseholds':extra=await importWeddingHouseholds(actor,body);break;
+      case 'importHouseholds':extra=await importWeddingHouseholds(actor,startInput);break;
       case 'assignTemplate':case 'undoApproval':case 'applySelectedWording':extra=await editWeddingSelection(actor,body);break;
       case 'approve':extra=await approveWeddingHouseholds(actor,body);break;
       case 'invite':

@@ -140,7 +140,7 @@ function add(row: ReturnType<typeof money>, gross: number, refund: number, dispu
   if (Object.values(row).some(n => typeof n === "number" && !Number.isSafeInteger(n))) throw Error("cap");
 }
 
-function allocated(rows: Allocation[], at: number): number | "duplicate_cost" | "missing_cost" {
+export function allocated(rows: Allocation[], at: number): number | "duplicate_cost" | "missing_cost" {
   if (!rows.length) return "missing_cost";
   const first = rows[0];
   if (rows.some(c => c.invoiceId !== first.invoiceId || c.totalSupplierCostCents !== first.totalSupplierCostCents ||

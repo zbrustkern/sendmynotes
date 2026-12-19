@@ -118,6 +118,7 @@ export function WeddingWorkspace({
     }
     return true;
   }, []);
+  const [startLimited, setStartLimited] = useState(false);
   const [projectSwitched, setProjectSwitched] = useState(false);
   const refreshSequence = useRef(0);
   const apply = useCallback((data: APIResult) => {
@@ -143,6 +144,8 @@ export function WeddingWorkspace({
         const data = await postWedding<APIResult>("project", {
           action,
           ...payload,
+          ...(["saveProject","saveHousehold","importHouseholds","finishSample"].includes(action)
+            ? { socialAttribution: readSocialAttribution() } : {}),
         });
         apply(data);
         const project = data.project;
@@ -175,6 +178,12 @@ export function WeddingWorkspace({
         }
         return data;
       } catch (e) {
+        if (e instanceof WeddingRequestError && e.code === "project_rate_limit") {
+          setStartLimited(true);
+          setError(e.message);
+          document.getElementById("wed-saved-projects")?.setAttribute("open", "");
+          requestAnimationFrame(() => document.getElementById("wed-saved-projects")?.scrollIntoView({block:"center"}));
+        }
         if (e instanceof WeddingRequestError && e.status === 409) {
           if (e.code === "project_switched") setProjectSwitched(true);
           await refresh().catch(() => {});
@@ -185,7 +194,7 @@ export function WeddingWorkspace({
     [apply, profile, refresh, stagingReviewOnly],
   );
   const navigate = useCallback(
-    async (n: number, alreadySaved = false) => {
+    async (n: number, alreadySaved = false, fromHistory = false) => {
       if (!alreadySaved && !(await flushAll())) return;
       if(state?.project.activeBatchId && n!==3) {
         setError("Resume payment or cancel checkout before editing.");
@@ -199,6 +208,10 @@ export function WeddingWorkspace({
       }
       setError("");
       if (n !== 2) setReviewNoteId(null);
+      if (!fromHistory && history.state?.smnStudioStep !== n) {
+        try { history.pushState({ smnStudioStep: n }, "", location.href); }
+        catch { /* Storage-restricted browsers can still navigate in the studio. */ }
+      }
       setStep(n);
       try {
         if (state)
@@ -213,6 +226,21 @@ export function WeddingWorkspace({
     },
     [flushAll, state],
   );
+  useEffect(() => {
+    if (!state || loading || newStart || tourId) return;
+    // Seed the initial step once. Never store project IDs, addresses or payment data.
+    if (!Number.isInteger(history.state?.smnStudioStep)) {
+      try { history.replaceState({ ...history.state, smnStudioStep: step }, "", location.href); } catch {}
+    }
+    const onBack = (event: PopStateEvent) => {
+      const target = event.state?.smnStudioStep;
+      if (!Number.isInteger(target) || target < 0 || target > 3 || target === step) return;
+      if (state.project.activeBatchId || document.getElementById("wed-locked-review")) return;
+      void navigate(target, false, true);
+    };
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, [state, loading, newStart, tourId, step, navigate]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -301,9 +329,11 @@ export function WeddingWorkspace({
     return () => window.removeEventListener("pageshow",restorePage);
   },[]);
   async function savedProjects(id?: string) {
-    if (busy || !(await flushAll())) return;
+    if (busy) return;
+    if (id && startLimited && !window.confirm("This project has unsaved changes. Leave it to open your saved cards?")) return;
+    if (id && !startLimited && !(await flushAll())) return;
     setBusy(true);
-    setError("");
+    if (id) setError("");
     try {
       if (!id) {
         const response = await postWedding<{saved:typeof saved}>("project",{action:"savedProjects"});
@@ -482,6 +512,7 @@ export function WeddingWorkspace({
         attribution: readWeddingAttributionPayload(),
         socialAttribution: readSocialAttribution(),
       });
+      setStartLimited(false);
       setTourId(null);
       setConfirmExamples(false);
       receiptEmail.current = "";
@@ -606,10 +637,15 @@ export function WeddingWorkspace({
       </div>}
       {error && <p role="alert" ref={errorRef} tabIndex={-1} className="wed-notice">
         {error}{" "}
+        {startLimited && <button type="button" onClick={() => {
+          const savedList = document.getElementById("wed-saved-projects");
+          savedList?.setAttribute("open", "");
+          savedList?.querySelector("summary")?.focus();
+        }}>View saved projects</button>}{" "}
         <button onClick={()=>setError("")}>Dismiss</button>
         {state && <button onClick={()=>{setTourId(null);setNewStart(false);setError("");}}>Resume current project</button>}
       </p>}
-      {!loading && <details className="wed-project-switch" onToggle={event=>{
+      {!loading && <details id="wed-saved-projects" className="wed-project-switch" onToggle={event=>{
         if (event.currentTarget.open && !saved) void savedProjects();
       }}>
         <summary>Saved projects on this browser</summary>
@@ -628,7 +664,10 @@ export function WeddingWorkspace({
           start={()=>void start(false)} explore={()=>void start(true)}/>
       ) : !state || newStart ? (
         <>
-          {state && <div className="wed-notice">You also have a saved {entryProfile(profile,state.project.occasion).label} project.
+          {state?.project.activeBatchId ? <div className="wed-notice" role="status">
+            You have a checkout in progress.{" "}
+            <a href={entryProfile(profile,state.project.occasion).path}>Resume checkout</a>
+          </div> : state && <div className="wed-notice">You also have a saved {entryProfile(profile,state.project.occasion).label} project.
             {" "}<button type="button" onClick={()=>location.assign(entryProfile(profile,state.project.occasion).path)}>Continue saved project</button></div>}
           <section className="wed-landing">
             <div>
