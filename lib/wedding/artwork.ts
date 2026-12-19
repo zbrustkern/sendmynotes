@@ -12,7 +12,7 @@ const DAY=86400000;
 type Project = {id?:string;expiresAt?:number|string;deletedAt?:unknown;status?:string};
 type Asset = {sourcePresetId?:string;orientation?:ArtworkOrientation;deletedAt?:number;expiresAt?:number;id:string;projectId:string;sha256:string;storageKey:string;sourceKey:string;sourceSha256:string;byteLength:number;sourceBytes:number;createdAt:number;policy:string;verdict:'accepted_for_import';generation:string;sourceGeneration:string;composition:ReturnType<typeof artworkComposition>};
 type Budget = {attempts?:number[];leases?:Record<string,number>;sources?:Record<string,boolean>;assets?:number;bytes?:number;reservedBytes?:number};
-type Context = {orientation?:ArtworkOrientation;signal?:AbortSignal;authorize?:()=>Promise<void>};
+type Context = {proofJobId?:string;orientation?:ArtworkOrientation;signal?:AbortSignal;authorize?:()=>Promise<void>};
 export type WeddingArtworkSelection = {sourcePresetId?:string;assetId:string;url:string;orientation?:ArtworkOrientation;warning?:string;composition?:ReturnType<typeof artworkComposition>};
 type Dependencies = {db:Firestore;objects:ArtworkObjectStore;assertRuntime:()=>void;process?:typeof processWeddingArtwork;now?:()=>number;storageEnv?:'staging'|'production'};
 function availableProject(project:Project|undefined, now:number) {
@@ -111,12 +111,12 @@ export function createWeddingArtworkService(deps:Dependencies) {
         tx.set(budgetRef(projectId),{...budget,sources:{...sources,[sourceSha256]:true},assets:(budget.assets||0)+1,bytes:(budget.bytes||0)+added,reservedBytes:Math.max(0,(budget.reservedBytes||0)-reservation)});
       }
       if(existing.exists&&reservation)tx.set(budgetRef(projectId),{...budget,reservedBytes:Math.max(0,(budget.reservedBytes||0)-reservation)});
-      tx.set(jobRef(jobId),{verdict:'accepted_for_import',assetId:id,completedAt:now(),reservedBytes:0},{merge:true});
+      tx.set(jobRef(jobId),{verdict:'accepted_for_import',assetId:id,completedAt:now(),reservedBytes:0,...(result.warning ? {warning:result.warning} : {})},{merge:true});
     });
     return {...selection(id,composition,result.warning),...(sourcePresetId ? {sourcePresetId} : {})};
   }
   async function run(projectId:string,load:()=>Promise<{bytes:Buffer;mime:string}>,settings:unknown={},ctx:Context={},normalized=false,sourcePresetId?:string):Promise<WeddingArtworkSelection> {
-    await check(projectId,ctx);const composition=artworkComposition(settings),jobId=randomUUID();
+    await check(projectId,ctx);const composition=artworkComposition(settings),jobId=ctx.proofJobId ?? randomUUID();
     await claim(projectId,jobId);
     const pendingKey=key('pending',projectId,jobId,'bin');
     try {
@@ -136,10 +136,25 @@ export function createWeddingArtworkService(deps:Dependencies) {
       // Cleanup failure leaves a durable seven-day cleanup record; never turn a
       // completed attach into a new operation or erase another job's objects.
       try {await objects.remove(pendingKey);await jobRef(jobId).set({pendingDeletedAt:now()},{merge:true});}catch{}
-      await release(projectId,jobId);
+      // The lease also expires on its own. A cleanup error cannot undo an attached proof.
+      await release(projectId,jobId).catch(() => console.warn("Artwork lease cleanup deferred"));
     }
   }
   return {
+    // Read the job only. Never launch another render, accept a cover or consume another edit.
+    async proofStatus(projectId:string, jobId:string, settings:unknown, ctx:Context={}) {
+      await check(projectId,ctx);
+      const job=(await jobRef(jobId).get()).data();
+      if (!job) return null;
+      if (job.projectId!==projectId || job.jobId!==jobId || job.policy!==ARTWORK_POLICY ||
+          job.pendingExpiresAt<=now() || !['pending','accepted_for_import'].includes(job.verdict)) {
+        throw new WeddingArtworkError('proof_unavailable','We couldn’t load your proof. Your edits are here. Choose Review card proof again.',409);
+      }
+      if (job.verdict==='pending') return null;
+      const asset=await getAsset(projectId,job.assetId);
+      return {...selection(asset.id,artworkComposition(settings),job.warning),
+        ...(asset.sourcePresetId ? {sourcePresetId:asset.sourcePresetId} : {})};
+    },
     intake(projectId:string, load:()=>Promise<{bytes:Buffer;mime:string}>, settings:unknown={}, ctx:Context={}) {
       return run(projectId,load,settings,ctx);
     },
@@ -240,6 +255,7 @@ export function createWeddingArtworkService(deps:Dependencies) {
 const service=createWeddingArtworkService({db:firestoreDb,objects:weddingArtworkObjects,assertRuntime:assertWeddingArtworkRuntime});
 export const intakeWeddingArtwork=service.intake;
 export const composeWeddingArtwork=service.compose;
+export const weddingProofStatus=service.proofStatus;
 /** Trusted server callers must authorize the project and current pilot before invoking. */
 export const storeWeddingGeneratedArtwork=service.generated;
 export const adoptNormalizedWeddingArtwork=service.adoptNormalized;

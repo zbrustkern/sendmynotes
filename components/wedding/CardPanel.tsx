@@ -23,6 +23,7 @@ import {
   weddingFontCssFamily,
   weddingFontDisplayName,
 } from "@/lib/wedding/fonts";
+import { requestCardProof } from "./proof-request";
 import { ReturnAddress, useReturnAddress } from "./ReturnAddress";
 import {
   needsJpegCopy,
@@ -144,6 +145,8 @@ export function CardPanel({
   useEffect(() => {
     if (error) problem.current?.scrollIntoView({block:"center"});
   }, [error]);
+  const proofRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => proofRequest.current?.abort(), [p.id]);
   const prepared = useRef<{key: string; proof: Asset} | null>(null);
   const [letteringReady, setLetteringReady] = useState(false);
   useEffect(()=>{ void loadCoverLettering().then(()=>setLetteringReady(true)).catch(()=>setError("Lettering preview is unavailable. Your final front can still be prepared.")); },[]);
@@ -318,15 +321,14 @@ export function CardPanel({
     if(prepared.current?.key!==key){
       const sourceField=weddingArtworkPreset(source.assetId) ? {presetId:source.assetId} : {assetId:source.assetId};
       const controller = new AbortController();
-      const timeout = setTimeout(()=>controller.abort(), 45000);
-      const proof=await weddingRequest<Asset>("artwork", {
-        method:"POST", signal:controller.signal, headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({action:"compose",...sourceField,...crop}),
-      }).catch(error=>{
-        if (controller.signal.aborted) throw new Error("Your proof took too long. Your edits are here. Choose Review card proof to retry.");
-        throw error;
-      }).finally(()=>clearTimeout(timeout));
-      prepared.current={key,proof};
+      proofRequest.current = controller;
+      try {
+        const proof = await requestCardProof({...sourceField,...crop}, controller.signal);
+        if (controller.signal.aborted) return;
+        prepared.current={key,proof};
+      } finally {
+        if (proofRequest.current === controller) proofRequest.current = null;
+      }
     }
     setProofView(prepared.current);setShowTrim(false);setTool('Preview card');
   }

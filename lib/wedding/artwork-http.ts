@@ -1,5 +1,6 @@
 import {ARTWORK_LIMITS, WeddingArtworkError, artworkId, artworkComposition, weddingArtworkPreset} from './artwork-policy';
-import {composeWeddingArtwork, intakeWeddingArtwork, readWeddingArtwork, WeddingArtworkSelection} from './artwork';
+import {artworkSha} from './artwork-storage';
+import {weddingProofStatus,composeWeddingArtwork, intakeWeddingArtwork, readWeddingArtwork, WeddingArtworkSelection} from './artwork';
 import {adoptWeddingStudioArtwork} from './artwork-studio';
 import type {NextRequest} from 'next/server';
 import {isSameOrigin} from '../upload/http';
@@ -62,7 +63,8 @@ export function parseArtworkMultipart(bytes:Buffer,contentType:string):{bytes:Bu
   if(file.length===0||file.length>ARTWORK_LIMITS.inputBytes)throw new WeddingArtworkError('file_too_large','Image must be 15 MB or smaller.',413);
   return {bytes:file,mime};
 }
-export function createWeddingArtworkHandlers(authorize:Authorize, api={intake:intakeWeddingArtwork,compose:composeWeddingArtwork,read:readWeddingArtwork,adopt:adoptWeddingStudioArtwork}) {
+const artworkApi={intake:intakeWeddingArtwork,compose:composeWeddingArtwork,read:readWeddingArtwork,adopt:adoptWeddingStudioArtwork};
+export function createWeddingArtworkHandlers(authorize:Authorize, api:typeof artworkApi & {proofStatus?:typeof weddingProofStatus}=artworkApi) {
   return {
     async POST(req:Request) {
       try {
@@ -83,12 +85,25 @@ export function createWeddingArtworkHandlers(authorize:Authorize, api={intake:in
           let body:Record<string,unknown>;
           try {body=JSON.parse((await readArtworkRequest(req,8192)).toString('utf8'));}catch(error){if(error instanceof WeddingArtworkError)throw error;throw new WeddingArtworkError('invalid_json','The artwork request is invalid.');}
           if(!body||typeof body!=='object'||Array.isArray(body))throw new WeddingArtworkError('invalid_request','The artwork request is invalid.');
-          if(body.action==='compose'){
+          if(body.action==='compose'||body.action==='proofStatus'){
             if ((body.assetId === undefined) === (body.presetId === undefined)) throw new WeddingArtworkError('invalid_source','Choose one card front.');
             const source = body.presetId ?? body.assetId;
             artworkId(source);
             if ((body.presetId !== undefined) !== Boolean(weddingArtworkPreset(source))) throw new WeddingArtworkError('not_found','Card front not found.',404);
-            result=await api.compose(actor.projectId,source,body,ctx);
+            // The nonce alone grants no access. Bind it to the session actor, project,
+            // exact source and canonical crop, including orientation and lettering.
+            let proofJobId:string|undefined;
+            if (body.requestId!==undefined || body.action==='proofStatus') {
+              if (typeof body.requestId!=='string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(body.requestId))
+                throw new WeddingArtworkError('invalid_proof','Choose Review card proof again.');
+              proofJobId=artworkSha(JSON.stringify(['proof-v1',actor.projectId,actor.actorId,body.requestId,source,artworkComposition(body)]));
+            }
+            if (body.action==='proofStatus' && proofJobId) {
+              const proof=await (api.proofStatus ?? weddingProofStatus)(actor.projectId,proofJobId,body,ctx);
+              await ctx.authorize();
+              return Response.json(proof ?? {pending:true},{status:proof ? 200 : 202,headers});
+            }
+            result=await api.compose(actor.projectId,source,body,{...ctx,proofJobId});
           }
           else if(body.action==='adoptStudio'){if(!actor.verified)throw new WeddingArtworkError('sign_in_required','Sign in with your verified account to use Studio artwork.',401);artworkId(body.designId);result=await api.adopt(req,actor.projectId,body.designId,{...ctx,orientation:artworkComposition({orientation:body.orientation}).orientation});}
           else throw new WeddingArtworkError('invalid_action','Choose upload, crop or an accepted Studio front.');

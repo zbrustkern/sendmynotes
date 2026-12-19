@@ -151,6 +151,42 @@ async function main(){
       assert.equal((await compose({presetId:'unlisted-preset'})).status,404);
       assert.equal((await compose({assetId:saved.assetId,orientation:'diagonal'})).status,400);
     });
+    await test('a lost compose response can be read again only by its actor for the same project and edits', async()=>{
+      const sheet='synthetic-lost-proof';
+      await seed(sheet);
+      let actor={projectId:sheet,actorId:'owner',pilot:true,verified:true},renders=0;
+      const handlers=createWeddingArtworkHandlers(async()=>actor,{
+        intake:service.intake,compose:async(...args)=>{renders++;return service.compose(...args);},
+        proofStatus:service.proofStatus,read:service.read,adopt:async()=>{throw Error('unexpected adoption');}});
+      const input={requestId:'86040198-c75b-46c6-b518-c9a24052693e',presetId:'preset-holiday-tree',orientation:'portrait',fit:'contain'};
+      const send=(action:string,patch:object={})=>handlers.POST(new Request('https://cards.example/api/wedding/artwork',{
+        method:'POST',headers:{Origin:'https://cards.example',Host:'cards.example','Content-Type':'application/json'},
+        body:JSON.stringify({...input,action,...patch})}));
+      const pending=async(patch:object={})=>{
+        const res=await send('proofStatus',patch);
+        assert.equal(res.status,202);assert.deepEqual(await res.json(),{pending:true});
+      };
+      await pending();
+      const composed=await send('compose');assert.equal(composed.status,201);
+      const expected=await composed.json();
+      const before=await service.read(sheet,expected.assetId);
+      assert.equal(assertNormalizedWeddingFront(before),'portrait');
+      for (let i=0;i<2;i++){
+        const recovered=await send('proofStatus');
+        assert.equal(recovered.status,200);
+        assert.match(recovered.headers.get('cache-control')!,/no-store/);
+        assert.deepEqual(await recovered.json(),expected);
+      }
+      await pending({fit:'cover'});await pending({lettering:'Different'});await pending({presetId:'preset-love-roses'});
+      actor.actorId='editor';await pending();
+      actor.actorId='owner';actor.projectId=foreign;await pending();
+      actor.projectId=sheet;
+      assert.equal((await send('proofStatus',{requestId:'bad'})).status,400);
+      assert.equal(renders,1);
+      assert.equal((await projectRef(sheet).get()).data()?.revision,1);
+      assert.equal((await projectRef(sheet).collection('artworkControl').doc('budget').get()).data()?.attempts.length,1);
+      assert.deepEqual(await service.read(sheet,expected.assetId),before);
+    });
     await test('four native landscape masters compose from the allowlist, with no provenance on equivalent uploads', async () => {
       const ids = ['preset-thankyou-laurel','preset-thinking-misty-pines','preset-bday-balloons-arch','preset-thankyou-botanical'];
       for (const id of ids) {
