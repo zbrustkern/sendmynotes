@@ -7,6 +7,7 @@ import {
   type Fact,
   type Evidence,
 } from "../lib/stats/social-report";
+import { checkoutMeasurement } from "../lib/stats/social-checkout";
 import { socialHandler } from "../lib/stats/social-handler";
 import { readEvidence } from "../lib/stats/social-source";
 import type { SocialTouch } from "../lib/stats/social-touch";
@@ -90,6 +91,7 @@ const one = parent("one", bio),
   a = cap(one),
   b = cap(batch);
 const evidence: Evidence = {
+  asOf: window.end + 2 * 86400000,
   cutovers,
   landings: [bio, bio, studio, open, kids].map((l) => ({
     ...l,
@@ -234,7 +236,9 @@ for (const field of [
   "unresolved_orders",
 ])
   assert.equal(Reflect.get(excluded, field), 1);
-assert.equal(excluded.checkout_starts, 3);
+// The free replacement shares the test lineage and cannot also be a live start.
+assert.equal(excluded.checkout_starts, 2);
+assert.equal(excluded.excluded_test_checkout_starts, 1);
 const direct = {
   ...one,
   socialAttribution: { state: "no_utm", landingPath: "/account/private" },
@@ -358,10 +362,22 @@ async function verify() {
       re_late: adjust(a, "re_late", 100),
     },
   };
-  const doc = (c: string, id: string) => ({
+  function projected(source: any, mask?: string[]) {
+    if (!source || !mask) return source;
+    const result: Record<string, any> = {};
+    for (const path of mask) {
+      const parts = path.split(".");
+      const value = parts.reduce((obj, field) => obj?.[field], source);
+      if (value === undefined) continue;
+      const key = parts.pop()!;
+      parts.reduce((obj, field) => obj[field] ??= {}, result)[key] = value;
+    }
+    return result;
+  }
+  const doc = (c: string, id: string, fields?: string[]) => ({
     id,
     exists: !!store[c][id],
-    data: () => store[c][id],
+    data: () => projected(store[c][id], fields),
   });
   let quoteReads = 0;
   const db = {
@@ -372,9 +388,10 @@ async function verify() {
         assert(refs.every((r) => r.c === "weddingBatches"));
         quoteReads += refs.length;
       }
-      return refs.map((r) => doc(r.c, r.id));
+      return refs.map((r) => doc(r.c, r.id, mask));
     },
     collection: (c: string) => {
+      let fields: string[] | undefined;
       const checks: ((v: any) => boolean)[] = [];
       return {
         doc: (id: string) => ({ id, c, get: async () => doc(c, id) }),
@@ -384,7 +401,8 @@ async function verify() {
           );
           return this;
         },
-        select() {
+        select(...selected: string[]) {
+          fields = selected;
           return this;
         },
         limit() {
@@ -393,13 +411,13 @@ async function verify() {
         get: async () => {
           const docs = Object.keys(store[c])
             .filter((id) => checks.every((fn) => fn(store[c][id])))
-            .map((id) => doc(c, id));
+            .map((id) => doc(c, id, fields));
           return { docs, size: docs.length };
         },
       };
     },
   };
-  const data = await readEvidence(window, db as never, async () => new Map());
+  const data = await readEvidence(window, db as never, async () => new Map(), evidence.asOf);
   assert.deepEqual(
     totals(socialReport(window, data).rows),
     [1, 1, 2, 36, 1, 1, 35, 0],
@@ -424,7 +442,7 @@ async function verify() {
     const legacy = await readEvidence(
       window,
       legacyDb as never,
-      async () => new Map(),
+      async () => new Map(), evidence.asOf,
     );
     const reduced = socialReport(window, legacy);
     assert.equal(
@@ -452,7 +470,7 @@ async function verify() {
   store.financial_facts = {fact_cap_pi_wb_winter:{...cap(sale),stripeFeeCents:180}};
   store.supplier_cost_allocations = {invoice:{orderId:sale.id,invoiceId:"private_invoice",
     totalSupplierCostCents:2500,currency:"usd",isEstimate:false,importedAt:1,allocatedAt:1}};
-  const readWinter = async () => socialReport(window,await readEvidence(window,db as never,async()=>new Map()));
+  const readWinter = async () => socialReport(window,await readEvidence(window,db as never,async()=>new Map(),evidence.asOf));
   const testWindow = await readWinter();
   const campaign = testWindow.rows.find(r=>r.utm_campaign==="winter_thanks" && r.utm_content==="g04_reel")!;
   assert.equal(campaign.utm_medium,"organic_social");
@@ -477,6 +495,71 @@ async function verify() {
     kidsSale.order_distribution[0].contribution_cents],["kids_birthday",1,12,null]);
   assert.equal(mixed.rows[0].project_starts,null);
   assert.equal(mixed.coverage.project_starts.status,"unavailable");
+  delete store.financial_facts.re_late;
+  // Both the period query and the out-of-period capture-parent lookup enforce the mask.
+  for (const start of [t, window.start - 1]) {
+    const other = { state: "other", last: { ...winter, utmSource: "other", utmMedium: "other" } };
+    for (const [attribution, paid] of [
+      [{gclid:"example"},true], [{wbraid:"example"},true], [{gbraid:"example"},true],
+      [{gclid:"example",fbclid:"example"},false],
+      [{fbclid:"example",utmSource:"meta",utmMedium:"cpc",attributionV2:{schemaVersion:2,
+        currentSessionTouch:{source:"meta",provenance:"click_id"}}},false],
+      [{utmMedium:"cpc",attributionV2:{schemaVersion:2,currentSessionMissingReason:"consent_denied"}},false],
+    ] as const) {
+      store.weddingBatches.wb_winter={...sale,checkoutStartedAt:start,attribution,socialAttribution:other};
+      assert.equal((await readWinter()).paid_attributed_orders.length,paid?1:0,JSON.stringify(attribution));
+    }
+    store.weddingBatches.wb_winter={...sale,checkoutStartedAt:start,isRedacted:true};
+    assert.equal((await readWinter()).rows.some(r=>Reflect.get(r,"paid_orders") && r.bucket==="campaign"),false);
+  }
+  store.weddingBatches.wb_winter=sale;
+  store.financial_facts.bad_capture={...cap(sale),providerCaptureEventAt:t,providerObjectId:"bad"};
+  store.supplier_cost_allocations.other={...store.supplier_cost_allocations.invoice,invoiceId:"other"};
+  const collision=await readWinter();
+  assert.equal(Reflect.get(collision.rows.find(r=>r.bucket==="unknown")!,"unresolved_orders"),1);
+  const item=collision.rows.find(r=>r.utm_campaign==="winter_thanks")!.by_studio[0].order_distribution[0];
+  assert.equal(item.fulfillment_cost_cents,null);
+  assert.equal(item.estimated_fulfillment_cost_cents,null);
+  assert.equal(item.estimated_contribution_cents,null);
+  process.env.SOCIAL_CAPTURE_ENABLED="true";
+  const original = checkoutMeasurement({key:"qa",raw:sale.socialAttribution,now:t,restricted:false});
+  const later = t+86400000;
+  assert.equal(checkoutMeasurement({key:"handoff",raw:{state:"no_utm"},now:later,prior:original,restricted:false}).socialAttribution?.state,"no_utm");
+  const secondTouch = {state:"tagged",last:{...winter,utmContent:"second",observedAt:later}};
+  for (const next of [secondTouch,{state:"other",last:{...secondTouch.last,utmSource:"other",utmMedium:"other"}}]) {
+    const measurement=checkoutMeasurement({key:"repeat",raw:next,now:later,prior:original,restricted:false});
+    assert.equal(measurement.socialAttribution?.state,next.state);
+    assert.equal(measurement.checkoutStartedAt,t);
+    assert.equal(measurement.checkoutLineageId,"qa");
+    const first={...sale,...original,id:"wb_original"};
+    const second={...sale,...measurement,createdAt:later};
+    const report=(parents:Parent[])=>run({parents,landings:[],facts:[{...cap(sale),occurredAt:later}]});
+    const forward=report([first,second]);
+    assert.deepEqual(forward,report([second,first]));
+    assert.equal(forward.rows[0].checkout_starts,1);
+    assert.equal(forward.rows[0].utm_content,"g04_reel");
+    if(next.state==="tagged"){
+      assert.equal(forward.rows[1].utm_content,"second");
+      assert.equal(forward.rows[1].by_studio[0].paid_orders,1);
+    } else assert.equal(forward.rows.length,1);
+    const mixed=report([{...second,paymentMode:"stripe_test"},first]).rows[0];
+    assert.equal(mixed.excluded_test_checkout_starts,1);
+    assert.equal(mixed.checkout_starts,0);
+  }
+  const noCost={...sale,internationalCount:0,allocationStatus:"missing" as const};
+  const dozen={...other,studioProfile:"corporate",allocationStatus:"missing" as const,
+    quote:{count:12,mailingCents:0,totalCents:9400}};
+  const group=run({parents:[noCost,dozen],landings:[],facts:[{...cap(noCost),stripeFeeCents:161},
+    {...cap(dozen),stripeFeeCents:303}]}).rows[0].by_studio[0];
+  assert.deepEqual([group.paid_orders,group.batch_2plus,group.batch_5plus,group.batch_10plus,
+    group.estimated_only_contribution_orders],[2,2,2,1,2]);
+  assert.deepEqual(group.order_distribution.map(d=>d.estimated_contribution_cents).sort(),[1899,3241]);
+  const masked=run({parents:[noCost],landings:[],facts:[],cutovers:{}}).rows[0].by_studio[0];
+  assert.deepEqual([masked.unknown_card_count,masked.excluded_test_checkout_starts,masked.verified_contribution_orders],[null,null,null]);
+  const invoice={...noCost,allocatedCostCents:2500,allocationStatus:"verified" as const};
+  const verified=run({parents:[invoice],landings:[],facts:[{...cap(invoice),stripeFeeCents:161}]}).rows[0].by_studio[0];
+  assert.equal(verified.order_distribution[0].contribution_cents,1839);
+  assert.equal(verified.order_distribution[0].estimated_contribution_cents,null);
   const foreign = {...other,quote:{count:12,mailingCents:1000},studioProfile:"wedding"};
   const result = run({parents:[foreign], facts:[cap(foreign),adjust(cap(foreign),"partial",500)],landings:[]});
   const line=result.rows[0].by_studio[0].order_distribution[0];

@@ -1,6 +1,6 @@
-# SendMyNotes studio measurement · December 18, 2026
+# SendMyNotes studio measurement · December 19, 2026
 
-**Status** — Local implementation and synthetic checks. No deployment, production payment, external conversion event, ad campaign or mail order was made. This is a handoff for Muse and engineering.
+**Sprint 0047 · Staging review** — Use the [acceptance record](sprints/evidence/SPRINT-0047/REVIEW.md) and confirm the build at `/api/revision` before each run. Production and paid placements remain on hold.
 
 ## Reading the campaign
 
@@ -15,13 +15,26 @@ Use the existing authenticated GET endpoint. For the Christmas campaign the requ
 6. Re-fetch the original purchase range after adjustments. Full refunds remain in the distribution with their flag and costs, and drop out of paid and batch counts. Partial refunds reduce revenue. Exclusion and unresolved counters remain at row level. Missing values are null. Check `coverage` before calling any day complete.
 7. Organic credit follows the last eligible tagged touch within 30 days. A later outside campaign supersedes it. The separate `paid_attributed_orders` list covers verified purchases with identifiable paid attribution outside the organic rows. It is a limited comparison by studio across the requested range. It does not measure spend or every ad conversion. Never add it to organic results.
 
+### Why checkout can be zero
+
+Checkout starts when the server reserves the selection, before payment submission. Read `excluded_test_checkout_starts` for staging. One two-card $18 review reservation, reopened twice, should yield one test start and zero live starts, purchases and revenue. A lineage containing any test reservation counts only as test. The first reservation anchors its day and campaign. A later reservation after a new eligible campaign may earn different purchase credit. Do not sum parent rows and studio rows.
+
 A project starts once, on the first persisted real recipient (manual, imported or transferred) or custom note. A sample-only edit qualifies only when converted into a real project with retained personal wording. Views, previews, blank drafts, unchanged starter text and retries do not qualify. Historical drafts created before this change have no reliable start event. Project starts are independent of later order classification. Keep earlier admin funnel metrics for project creation separate.
+
+Project-start receipts are optional writes after a successful save. A crash or write failure can undercount. A collaborator can start a project without assigning their own campaign. A private continuation link does not carry campaign credit between devices. A mobile start followed by a laptop checkout can therefore have unknown purchase attribution. Blocked storage can also shorten the observable journey. Do not infer abandonment from that difference alone. Consent withdrawal and GPC suppress attribution.
 
 ## Economics
 
 Contribution equals net revenue after refunds and disputes less verified processing fees and actual supplier allocation. Costs require independent evidence. A missing or conflicting fee, missing invoice or estimate-only allocation means contribution is unknown. Report how many orders have complete costs. A paid order does not establish a unique or first-time customer. Per-customer contribution requires a separate verified buyer cohort.
 
-The verified $4.88 supplier cost and $0.56 Stripe fee apply to one undiscounted domestic single. No verified marginal supplier price is available for card six or later. $7 is the incremental customer price. Reconcile the first real batch invoices against authorized order totals and quantities before using any volume cost assumption. The existing supplier allocation ledger expects the financial parent order or batch ID. A total invoice alone cannot establish a separate marginal tier.
+The founder confirmed the same $4.88 domestic fulfillment cost through card six and beyond. Only unadjusted, explicitly domestic orders with a known quantity and missing supplier allocation qualify for `estimated_fulfillment_cost_cents`. The optional 10% plan is excluded. The $7 rate is the customer price beyond card five. A verified allocation replaces the estimate. Conflicts and unknown destinations block estimates. A verified processing fee is required for `estimated_contribution_cents`. The historical $0.56 fee for one $9 card does not determine a batch fee.
+
+| Synthetic domestic purchase | Fixture fee | Estimated fulfillment | Estimated contribution |
+| --- | ---: | ---: | ---: |
+| 5 cards at $45 | $1.61 | $24.40 | $18.99 |
+| 12 cards at $94 | $3.03 | $58.56 | $32.41 |
+
+For retained purchases, `verified_contribution_orders`, `estimated_only_contribution_orders` and `unknown_contribution_orders` sum to `paid_orders`. If there is no purchase, the distribution is empty. Fully refunded or fully disputed orders remain visible in financial detail and drop out of paid and batch counts when net reaches zero. A resolved win restores revenue on the original date. Re-fetch that date after a refund, dispute resolution, fee or invoice arrives.
 
 ## Payment checks
 
@@ -36,11 +49,11 @@ The studios use Stripe Payment Element with automatic payment methods and a shar
 
 ## Navigation and release
 
-The five-start allowance is shared by the originating browser's studio device across a 24-hour window starting with the first qualifying save. Network throttling, deployment capacity, backup cookie capacity and AI limits are separate. The saved-project list is scoped to the current studio. The chooser checks authorized sessions before displaying a resume link. Browser Back from an open checkout returns to the locked review without canceling payment.
+The five-start allowance is shared by the originating browser's studio device across a 24-hour window starting with the first qualifying save. Network throttling, deployment capacity, backup cookie capacity and AI limits are separate. The list has 12 browser backup slots per studio cookie. Group and Christmas share slots. Signed-in transfers use a separate account allowance. The chooser checks authorized sessions before displaying a resume link. Browser Back from an open checkout returns to the locked review without canceling payment.
 
 Mobile WebKit and Chrome emulation passed for Christmas, Group, Kids and Wedding on localhost with mock projects and a simulated checkout lock. Check a fresh physical iPhone and both social in-app browsers after deployment. Keep Christmas traffic on its own five-card example once that check passes. Group remains unchanged.
 
-For release, confirm the new code serves the environment and verify tagged start receipts, then add `project_starts` in epoch milliseconds to `system_config/social_reporting` at the verified capture boundary without changing existing cutovers. Earlier days remain unmeasured. Verify the Stripe webhook receives `charge.updated` for delayed fee evidence. [Stripe's fee lookup guide](https://docs.stripe.com/expand/use-cases) explains when the balance transaction is available. Confirm invoice imports separately. Roll back the reader and writer together if necessary and preserve historical evidence.
+Staging already has start coverage. For a future production release verify tagged receipts before setting `project_starts` in epoch milliseconds to `system_config/social_reporting` at the verified capture boundary without changing existing cutovers. Earlier days remain unmeasured. Verify the Stripe webhook receives `charge.updated` for delayed fee evidence. [Stripe's fee lookup guide](https://docs.stripe.com/expand/use-cases) explains when the balance transaction is available. Confirm invoice imports separately. Roll back the reader and writer together if necessary and preserve historical evidence.
 
 The optional first-heard survey was proposed. No implementation, active ticket or release evidence was found. It remains unscheduled. Its future aggregate responses and coverage should stay separate from observed attribution in both reports.
 

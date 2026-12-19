@@ -8,7 +8,7 @@ export interface SocialCheckoutFields {
 }
 
 export function socialCheckoutSnapshot(raw: unknown, restricted: boolean, now: number): SocialAttribution {
-  if (restricted) return { state: "unknown" };
+  if (restricted || (raw as {restricted?: unknown} | null)?.restricted === true) return { state: "unknown" };
   try {
     return sanitizeSocialAttribution(raw, now);
   } catch {
@@ -34,11 +34,15 @@ export function checkoutMeasurement(input: {
   const current = socialCheckoutSnapshot(input.raw, input.restricted, input.now);
   const prior = input.prior;
   if (prior?.checkoutLineageId && prior.checkoutStartedAt && prior.checkoutStartedAt <= input.now) {
+    // The original parent owns the start. A later reservation can earn different purchase credit.
+    const previous = socialCheckoutSnapshot(prior.socialAttribution, input.restricted, input.now);
+    const newer = current.last && (!previous.last || current.last.observedAt > previous.last.observedAt);
     return {
       checkoutLineageId: prior.checkoutLineageId,
       checkoutStartedAt: prior.checkoutStartedAt,
       // Never restore a cached campaign on withdrawal, unavailable storage or a private entry.
-      socialAttribution: current.state === "unknown" ? current : prior.socialAttribution ?? current,
+      socialAttribution: current.state !== "tagged" || newer || !previous.last
+        ? current : previous,
     };
   }
   return { checkoutLineageId: input.key, checkoutStartedAt: input.now, socialAttribution: current };

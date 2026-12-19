@@ -1,3 +1,4 @@
+import { multiSendCheckoutRef } from "../multi-send/checkout";
 import {firestoreDb} from '../firebase-admin';
 import {blankWeddingAddress, WEDDING_DAY, WEDDING_MAX_HOUSEHOLDS} from './domain';
 import {weddingHash} from './hash';
@@ -15,7 +16,7 @@ type Ref = FirebaseFirestore.DocumentReference;
 
 function expiredAndUnlocked(project: Stored | undefined, at: number) {
   return !!project && Number.isFinite(project.expiresAt) && project.expiresAt <= at - GRACE_MS &&
-    !project.activeBatchId && !project.paymentReconciliationRequired && !project.checkoutRevocationRequestedFor &&
+    !project.transferPending && !project.activeBatchId && !project.paymentReconciliationRequired && !project.checkoutRevocationRequestedFor &&
     !project.checkoutActorId && !project.activeHouseholdIds?.length;
 }
 
@@ -272,6 +273,42 @@ async function cleanupRetiredAi(projectRef: FirebaseFirestore.DocumentReference,
   });
 }
 
+/** Bounded recovery of expired pre-action claims. External work is never
+ * inferred to have failed from a lease deadline; it remains reserved for retry. */
+export async function cleanupWeddingTransferHolds(at=Date.now()) {
+  const page=await firestoreDb.collection('weddingStartLimits').where('expiresAt','<=',at).limit(10).get();
+  let released=0,review=0;
+  for(const doc of page.docs) {
+    const result=await firestoreDb.runTransaction(async tx=>{
+      const quota=(await tx.get(doc.ref)).data();
+      const reservations={...quota?.reservations};
+      const changes=[];
+      for(const id of Object.keys(reservations).slice(0,5)) {
+        const ref=multiSendCheckoutRef(id),group=(await tx.get(ref)).data(),claim=group?.weddingTransfer;
+        if(group?.state!=='transferring' || !claim || claim.leaseUntil>at || 'active_'+claim.startKey!==doc.id)continue;
+        const destination=claim.projectId?firestoreDb.collection('weddingProjects').doc(claim.projectId):null;
+        const project=destination?(await tx.get(destination)).data():null;
+        changes.push({id,ref,claim,destination,project});
+      }
+      let released=0,review=0;
+      for(const {id,ref,claim,destination,project} of changes) {
+        if(claim.externalPending || project?.householdCount || project?.activeBatchId || project?.purchasedCount) {
+          tx.update(ref,{weddingTransfer:{...claim,recoveryRequired:true}});review++;continue;
+        }
+        delete reservations[id];
+        if(claim.priorState===null)tx.delete(ref);
+        else tx.update(ref,{state:claim.priorState ?? 'active',leaseId:null,weddingTransfer:null});
+        if(destination && project)tx.update(destination,{transferPending:false,deletedAt:at});
+        released++;
+      }
+      if(released)tx.update(doc.ref,{reservations});
+      return {released,review};
+    });
+    released+=result.released;review+=result.review;
+  }
+  return {released,review};
+}
+
 /** Retire editable materials only after proving any paid history independently
  * from the project ledger. All payment and order namespaces stay read-only. */
 export async function cleanupWeddingDrafts(at=Date.now(),limit=10) {
@@ -325,7 +362,7 @@ export async function cleanupWeddingDrafts(at=Date.now(),limit=10) {
       }
       tx.set(progress, {projectId: ref.id, createdAt: at, expiresAt: project.expiresAt, importsPending: true,
         artworkPolicy: paid ? 'detached_draft_artwork' : 'expire_draft_artwork', state: 'pending'});
-      tx.update(ref, {sharedBody: '', signOff: '', templates: [], returnAddress: {...blankWeddingAddress(), firstName: '', lastName: ''},
+      tx.update(ref, {attribution: null, socialAttribution: null, pendingSocialCheckout: null, pendingStartKey: null, sharedBody: '', signOff: '', templates: [], returnAddress: {...blankWeddingAddress(), firstName: '', lastName: ''},
         cover: {kind: 'preset', id: 'preset-thankyou-botanical', url: '/presets/thank-you-botanical.jpg'},
         householdCount: project.purchasedCount, revision: project.revision + 1, updatedAt: at, draftsPurgedAt: at,
         retentionCheckedFor: project.expiresAt, draftRetentionVersion: 2, ...(paid ? {} : {deletedAt: at})});
@@ -342,16 +379,17 @@ export async function cleanupWeddingDrafts(at=Date.now(),limit=10) {
   await cursorRef.set({id:page.size===bound?page.docs[page.docs.length-1].id:null});
   // Expired credentials contain only scoped identifiers. Revocation/expiry is
   // checked before every read even when cleanup is delayed.
+  const transfers=await cleanupWeddingTransferHolds(at);
   let credentials=0;
   for(const name of ['weddingSessions','weddingAddressSessions','weddingInvites','weddingBatchReceiptAccess','weddingStartLimits','weddingPilotIssueLimits','weddingAccountSessionLimits']){
-    credentials+=await firestoreDb.runTransaction(async tx=>{const expired=await tx.get(firestoreDb.collection(name).where('expiresAt','<=',at).limit(100));expired.docs.forEach(row=>tx.delete(row.ref));return expired.size;});
+    credentials+=await firestoreDb.runTransaction(async tx=>{const expired=await tx.get(firestoreDb.collection(name).where('expiresAt','<=',at).limit(100));const removable=expired.docs.filter(row=>!Object.keys(row.data().reservations ?? {}).length);removable.forEach(row=>tx.delete(row.ref));return removable.length;});
   }
   ai.networkSignalsDeleted = await firestoreDb.runTransaction(async tx => {
     const expired = await tx.get(firestoreDb.collection('weddingAiNetworkSignals').where('expiresAt', '<=', at).limit(100));
     expired.docs.forEach(doc => tx.delete(doc.ref));
     return expired.size;
   });
-  return {scanned:page.size,purged,held,credentials,ai};
+  return {scanned:page.size,purged,held,credentials,ai,transfers};
 }
 /** Each invocation advances source-record deletion for a single queued project.
  * Artwork is deliberately handed to its owning service through the durable queue. */

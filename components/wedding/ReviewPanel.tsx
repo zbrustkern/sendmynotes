@@ -1,5 +1,5 @@
 "use client";
-import { STUDIO_RATE_COPY } from "@/lib/wedding/profiles";
+import { entryProfile, STUDIO_RATE_COPY } from "@/lib/wedding/profiles";
 import { EnvelopeProof } from "./CardFaces";
 import { OrderPolicyNotice } from "@/components/OrderPolicyNotice";
 import { readSocialAttribution } from "@/lib/stats/social-client";
@@ -113,6 +113,7 @@ export function Rates({
 function PayForm({
   batch,
   projectId,
+  projectPath,
   recipients,
   busy,
   stagingReviewOnly,
@@ -121,6 +122,7 @@ function PayForm({
 }: {
   batch: Batch;
   projectId: string;
+  projectPath: string;
   recipients: Person[];
   busy: boolean;
   stagingReviewOnly: boolean;
@@ -151,7 +153,7 @@ function PayForm({
           const { error } = await stripe.confirmPayment({
             elements,
             confirmParams: {
-              return_url: location.origin + location.pathname + "?return=payment",
+              return_url: location.origin + projectPath + "?return=payment",
             },
             redirect: "if_required",
           });
@@ -226,7 +228,7 @@ function envelopeBadge(
 }
 
 export function ReviewPanel({
-  state: { project: p, households, actor, reviewSelection, reviewSelectionVersion },
+  state: { project: p, households, actor, reviewSelection, reviewSelectionVersion, canResumeCheckout },
   receiptEmail,
   refresh,
   notify,
@@ -501,6 +503,8 @@ export function ReviewPanel({
   async function progress(b: Batch): Promise<Batch> {
     if (!mounted.current) return b;
     if(b.status==="canceled") {
+      setCanceledHere(true);
+      setReviewRequired(true);
       clearPaymentReturn(b.batchId);
       setBatch(null);
       await refresh();
@@ -713,10 +717,13 @@ export function ReviewPanel({
       batch?.status || "",
     );
   useEffect(() => {
-    if (!frozen) return;
+    if (!frozen) {
+      if(typeof history!=="undefined" && history.state?.smnStudioPayment) history.back();
+      return;
+    }
     // Also cover checkouts reopened after a redirect or from a saved project.
     if (typeof history !== "undefined" && !history.state?.smnStudioPayment) {
-      try { history.pushState({ smnStudioStep: 3, smnStudioPayment: true }, "", location.href); }
+      try { history.pushState({ ...history.state, smnStudioStep: 3, smnStudioPayment: true }, "", location.href); }
       catch { /* Resume remains available on the chooser. */ }
     }
     const showPosition = (event: PopStateEvent) => {
@@ -766,8 +773,15 @@ export function ReviewPanel({
   return (
     <>
       {frozen && <div id="wed-locked-review" className="wed-notice" role="status">
-        This checkout keeps your chosen cards together.{" "}
-        <a href="#wed-batch-actions">Resume payment or cancel to edit</a>
+        {active && canResumeCheckout === false ? <>
+          This checkout can’t be resumed here. Your cards are saved.{" "}
+          {actor.role === "owner" && !batch && !p.paymentReconciliationRequired &&
+            <button type="button" disabled={busy} onClick={() => void work(async () => {
+              await progress(await api("cancel", { batchId: active }));
+            })}>Cancel checkout and keep editing</button>}
+        </> : <>This checkout keeps your chosen cards together.{" "}
+          <button type="button" onClick={() => document.getElementById("wed-batch-actions")?.scrollIntoView({block:"start"})}>Resume payment or cancel to edit</button>
+        </>}
       </div>}
       {selectionChanged && <div className="wed-notice" role="alert">
         Some previously selected cards changed or are no longer ready. Review your selection.
@@ -1085,6 +1099,7 @@ export function ReviewPanel({
                 <PayForm
                   batch={batch}
                   projectId={p.id}
+                  projectPath={entryProfile(p.profile,p.occasion).path}
                   recipients={households}
                   busy={busy}
                   stagingReviewOnly={stagingReviewOnly}

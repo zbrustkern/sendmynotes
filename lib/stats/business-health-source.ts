@@ -89,17 +89,23 @@ export async function readBusinessPeriod(db: Firestore, since: string, until: st
       data.checkoutSince = cutover;
       if (cutover > start) { data.checkoutFailure = "pre_cutover"; return; }
       const lineages = new Set<string>();
+      const testLineages = new Set<string>();
       const fields = ["checkoutLineageId","isTest","sampleBatch","isFounderTest","founderTest","paymentMode",
         "commercialKind","purchaseMeasurement.reason","origin","isComp"];
       for (const name of ["orders","weddingBatches"]) {
         const docs = await bounded(within(name,"checkoutStartedAt").select(...fields), purchaseLimit);
         for (const d of docs) {
           const p = d.data() as SalesParent;
-          if (testParent(p) || p.isComp || p.origin?.startsWith?.("ADMIN")) continue;
+          if (testParent(p)) {
+            if (p.checkoutLineageId) testLineages.add(p.checkoutLineageId);
+            continue;
+          }
+          if (p.isComp || p.origin?.startsWith?.("ADMIN")) continue;
           if (typeof p.checkoutLineageId !== "string" || !p.checkoutLineageId) throw Error("read_failed");
           lineages.add(p.checkoutLineageId);
         }
       }
+      for (const id of testLineages) lineages.delete(id);
       data.checkoutStarts = lineages.size;
     } catch (e) { data.checkoutFailure = failureReason(e); }
   }

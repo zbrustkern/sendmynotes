@@ -56,5 +56,6 @@ export function MailedPrices({profile,quantity}: {profile: StudioProfileId;quant
       <span key={n}>{n} {profile === "kids" ? "guests" : "cards"} <strong className="wed-price">{dollars(quoteWeddingBatch(n).subtotalCents)}</strong></span>
     )}</div>
     <span className="wed-meta">Up to 250 cards per order · Addressing and tax included</span>
+    <span className="wed-meta">Allow 1–2 business days for preparation. Domestic USPS delivery typically takes another 2–7 business days.</span>
   </div>;
 }

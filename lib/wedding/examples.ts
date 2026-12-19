@@ -79,3 +79,10 @@ export function untouchedSample(project: WeddingProject, rows: WeddingHousehold[
     rows.length > 0 && rows.length === project.householdCount &&
     rows.every(row => /^sample_\d{3}$/.test(row.id) && row.revision === 1);
 }
+
+// Revision one excludes edits and imports. Callers also prove owner and occasion.
+export function untouchedEmptyProject(project: WeddingProject, rows: WeddingHousehold[]) {
+  return !project.sampleProject && project.revision===1 && project.cover.kind==='preset' &&
+    !project.activeBatchId && !project.paymentReconciliationRequired && !project.purchasedCount &&
+    project.householdCount===0 && rows.length===0 && project.templates.length===0;
+}

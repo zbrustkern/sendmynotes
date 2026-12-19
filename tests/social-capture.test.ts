@@ -75,7 +75,10 @@ async function main() {
     removeItem(k: string) { if (blocked) throw Error(); data.delete(k); },
   };
   let type = "navigate";
-  const browser = { location: tagged(), localStorage: storage, performance: { getEntriesByType: () => [{ type }] } };
+  const session = new Map<string,string>();
+  const sessionStorage = {getItem: (k:string)=>session.get(k)??null,
+    setItem:(k:string,v:string)=>session.set(k,v), removeItem:(k:string)=>session.delete(k)};
+  const browser = { location: tagged(), localStorage: storage, sessionStorage, performance: { getEntriesByType: () => [{ type }] } };
   Object.assign(globalThis, { window: browser, document: { referrer: "" },
     fetch: async (_path: string, init: RequestInit) => { requests.push(JSON.parse(String(init.body))); } });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Test Browser" } });
@@ -94,6 +97,7 @@ async function main() {
   visit();
   assert.notEqual(requests[1].sessionId, requests[0].sessionId);
   data.set("smn_privacy_consent", "denied");
+  assert.equal(readSocialAttribution()?.restricted, true);
   assert.equal(readSocialAttribution()?.state, "unknown");
   blocked = true;
   assert.equal(readSocialAttribution()?.state, "unknown");
@@ -105,7 +109,9 @@ async function main() {
   visit();
   assert.equal(readSocialAttribution()?.last?.landingPath, "/send/group");
   blocked = false;
+  assert.equal(JSON.parse(session.get("smn_social_attribution_v1")!).last.landingPath, "/send/group");
   clearSocialAttribution(false);
+  assert.equal(session.has("smn_social_attribution_v1"), false);
   assert.equal(readSocialAttribution()?.state, "unknown");
   Reflect.deleteProperty(globalThis, "window");
 

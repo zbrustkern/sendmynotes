@@ -1,4 +1,4 @@
-import { recordCaptureFee } from "@/lib/stripe-capture-fee";
+import { observeChargeFee } from "@/lib/stripe-capture-fee";
 import { trySyncPostPurchaseOrder } from "@/lib/post-purchase/integration";
 import { normalizeCountryCode } from "@/lib/mailing-destinations";
 import { effectiveOrderEmail } from "@/lib/checkout-contact";
@@ -113,8 +113,8 @@ export async function POST(req: NextRequest) {
     if (event.type === "charge.updated") {
       const charge = event.data.object;
       const pi = resolvePaymentIntentReference(charge.payment_intent);
-      if (pi && charge.balance_transaction && charge.livemode === event.livemode) {
-        await recordCaptureFee(pi, charge.id, event.livemode);
+      if (pi && charge.livemode === event.livemode && charge.paid && charge.captured) {
+        await observeChargeFee(pi, charge.id, event.livemode);
       }
       await markWebhookInboxProcessed(event.id);
       return NextResponse.json({ received: true });
@@ -132,9 +132,7 @@ export async function POST(req: NextRequest) {
       if (event.type === "payment_intent.succeeded") {
         const intent = event.data.object as Stripe.PaymentIntent;
         await settleWeddingIntent(intent);
-        const charge = intent.latest_charge;
-        if (charge) await recordCaptureFee(intent.id, typeof charge === "string" ? charge : charge.id, event.livemode)
-          .catch(() => console.warn("Studio fee evidence unavailable at settlement."));
+        // The shared capture ledger schedules fee verification independently.
       } else if (event.type.startsWith("refund.") && weddingMetadata.weddingRefundId) {
         const { applyWeddingRefund } = await import("@/lib/wedding/refunds");
         await applyWeddingRefund(event.data.object as Stripe.Refund);

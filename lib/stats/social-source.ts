@@ -65,10 +65,16 @@ export const factFields = [
   "providerRefundStatus",
   "providerRelationshipStatus",
 ];
-const socialParentFields = [...parentFields, "studioProfile", "studioOccasion", "projectId", "internationalCount",
+const socialParentFields = [...parentFields,
+  "isRedacted", "attribution.gclid", "attribution.gbraid", "attribution.wbraid", "attribution.fbclid",
+  "attribution.emailClickId", "attribution.attributionV2.schemaVersion", "attribution.attributionV2.consentState",
+  "attribution.attributionV2.firstObservedMissingReason", "attribution.attributionV2.currentSessionMissingReason",
+  ...["source", "medium", "campaign", "provenance", "reason", "referrerHost"]
+    .map(field => "attribution.attributionV2.currentSessionTouch." + field),
+  "studioProfile", "studioOccasion", "projectId", "internationalCount",
   "quote.count", "quote.mailingCents", "quote.internationalSurchargeCents", "quote.totalCents",
   "multiSend.kind", "multiSend.version", "purchaseMeasurement.itemCount"];
-const socialFactFields = [...factFields, "stripeFeeCents"];
+const socialFactFields = [...factFields, "stripeFeeCents", "recordedAt", "providerStatusObservedAt"];
 const SOURCE_CAP = 4000;
 const PARENT_CAP = 1200;
 const CORRECTION_CAP = 2400;
@@ -84,6 +90,7 @@ export function applyFamilyEvidence(parents: Map<string, Parent>, family: Awaite
     p.legacy = e?.legacy?.classification;
     if (e?.legacy) {
       const rev = e.legacy;
+      p.review = rev;
       if (rev.paymentIntentId && rev.paymentIntentId === (p.stripePaymentId ?? p.paymentIntentId))
         p.reviewedFeeCents = rev.repeatBuyer?.processorFeeCents;
       p.reviewedRefundStatus = rev.refundStatus;
@@ -117,11 +124,28 @@ export async function readEvidence(
   range: Range,
   db: Firestore,
   decisions: typeof readFamilyEvidence,
+  asOf = Date.now(),
 ): Promise<Evidence> {
+  const invalid = new Map<string, number>();
   const deadline = Date.now() + 12000;
   const check = () => {
     if (Date.now() > deadline) throw Error("deadline");
   };
+  // Four shared workers cap outstanding RPCs. Re-check the remaining budget on
+  // completion too, since siblings can have been dispatched against the same cap.
+  async function chunks<T>(items: T[], size: number, read: (part: T[]) => Promise<void>) {
+    let offset = 0;
+    async function worker() {
+      while (offset < items.length) {
+        check();
+        const part = items.slice(offset, offset + size);
+        offset += size;
+        await read(part);
+        check();
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, Math.ceil(items.length / size)) }, worker));
+  }
   const period = (collection: string, field: string) =>
     db
       .collection(collection)
@@ -188,8 +212,13 @@ export async function readEvidence(
       eventTime(f) >= range.end
     )
       continue;
-    if (!f.providerObjectId || d.id !== "fact_cap_" + f.providerObjectId)
-      throw Error("invalid capture");
+    if (typeof f.providerObjectId !== "string" || !f.providerObjectId ||
+        d.id !== "fact_cap_" + f.providerObjectId || !Number.isSafeInteger(eventTime(f)) ||
+        (f.orderId != null && typeof f.orderId !== "string") ||
+        (f.operationId != null && typeof f.operationId !== "string")) {
+      invalid.set(d.id, Number.isSafeInteger(eventTime(f)) ? eventTime(f) : f.occurredAt);
+      continue;
+    }
     facts.set(d.id, f);
     intents.add(f.providerObjectId);
     const id = parentId(f);
@@ -204,10 +233,9 @@ export async function readEvidence(
     throw Error("parent cap");
   // Capture may be days after checkout. Fetch exact parents outside the start window.
   const ids = [...missing];
-  for (let i = 0; i < ids.length; i += 100) {
+  await chunks(ids, 100, async part => {
     check();
-    const refs = ids
-      .slice(i, i + 100)
+    const refs = part
       .map((id) =>
         db
           .collection(id.startsWith("wb_") ? "weddingBatches" : "orders")
@@ -221,16 +249,15 @@ export async function readEvidence(
           kind: d.id.startsWith("wb_") ? "batch" : "order",
         } as Parent);
     }
-  }
+  });
   // Materialize only the sample flag for old studio records, including those
   // fetched by capture outside the checkout window. Never retain quote data.
   const legacyBatches = [...parents.values()].filter(
     (p) => p.kind === "batch" && typeof p.sampleBatch !== "boolean",
   );
-  for (let i = 0; i < legacyBatches.length; i += 30) {
+  await chunks(legacyBatches, 30, async part => {
     check();
-    const refs = legacyBatches
-      .slice(i, i + 30)
+    const refs = part
       .map((p) => db.collection("weddingBatches").doc(p.id));
     for (const doc of await db.getAll(...refs, {
       fieldMask: ["quote.lines"],
@@ -246,20 +273,20 @@ export async function readEvidence(
         );
       }
     }
-  }
+  });
   // Older corporate batches used one profile for Group and Christmas.
   const lookup = [...parents.values()].filter(p => p.kind === "batch" &&
     (p.studioProfile == null || (p.studioProfile === "corporate" && p.studioOccasion === undefined)) &&
     typeof p.projectId === "string" && /^wp_[a-zA-Z0-9_-]{1,160}$/.test(p.projectId));
   const projectIds = [...new Set(lookup.map(p => p.projectId!))];
   const profiles = new Map<string, {profile?: unknown; occasion?: unknown}>();
-  for (let i = 0; i < projectIds.length; i += 100) {
+  await chunks(projectIds, 100, async part => {
     check();
-    const refs = projectIds.slice(i,i+100).map(id => db.collection("weddingProjects").doc(id));
+    const refs = part.map(id => db.collection("weddingProjects").doc(id));
     for (const doc of await db.getAll(...refs, {fieldMask:["profile","occasion"]})) {
       if (doc.exists) profiles.set(doc.id, doc.data()!);
     }
-  }
+  });
   for (const p of lookup) {
     const project = profiles.get(p.projectId!);
     if (!project) continue;
@@ -268,41 +295,47 @@ export async function readEvidence(
   }
   const keys = [...intents];
   let remaining = CORRECTION_CAP;
-  for (let i = 0; i < keys.length; i += 30) {
+  await chunks(keys, 30, async part => {
     check();
     // No date predicate here. Refunds and disputes restate the earlier capture.
     const changes = await bounded(
       db
         .collection("financial_facts")
-        .where("paymentIntentId", "in", keys.slice(i, i + 30))
+        .where("paymentIntentId", "in", part)
         .select(...socialFactFields),
       remaining,
     );
     remaining -= changes.length;
+    if (remaining < 0) throw Error("source cap");
     for (const d of changes) facts.set(d.id, d.data() as Fact);
-  }
+  });
   // Only invoice-backed allocations with unambiguous totals qualify.
   const sales = [...new Set([...facts.values()].filter(f => f.factType === "capture")
     .map(parentId).filter((id): id is string => !!id && parents.has(id)))];
   let budget = CORRECTION_CAP;
-  for (let i = 0; i < sales.length; i += 30) {
+  await chunks(sales, 30, async part => {
     check();
     const docs = await bounded(db.collection("supplier_cost_allocations")
-      .where("orderId", "in", sales.slice(i, i+30))
+      .where("orderId", "in", part)
       .select("orderId","invoiceId","totalSupplierCostCents","currency","isEstimate","importedAt","allocatedAt"), budget);
     budget -= docs.length;
+    if (budget < 0) throw Error("source cap");
     const costs = docs.map(d => d.data() as Allocation);
-    for (const id of sales.slice(i, i+30)) {
-      const cents = allocated(costs.filter(c => c.orderId === id), Date.now());
-      if (typeof cents === "number") parents.get(id)!.allocatedCostCents = cents;
+    for (const id of part) {
+      const matching = costs.filter(c => c.orderId === id);
+      const cents = allocated(matching, asOf);
+      const parent = parents.get(id)!;
+      parent.allocationStatus = typeof cents === "number" ? "verified" : matching.length ? "conflict" : "missing";
+      if (typeof cents === "number") parent.allocatedCostCents = cents;
     }
-  }
+  });
   check();
   const family = await decisions(
     [...parents.values()].map(({ kind, id }) => ({ kind, id })), undefined, true,
   );
   applyFamilyEvidence(parents, family);
   return {
+    invalidCaptures: [...invalid.values()], asOf,
     parents: [...parents.values()],
     facts: [...facts.values()],
     projects: projects.map(d => d.data() as ProjectStart),

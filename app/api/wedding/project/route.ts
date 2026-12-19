@@ -1,8 +1,10 @@
+import { untouchedSample, untouchedEmptyProject } from "@/lib/wedding/examples";
+import { weddingCheckoutHint } from "@/lib/wedding/resume";
 import { NextResponse } from 'next/server';
 import { firestoreDb } from '@/lib/firebase-admin';
 import { WEDDING_DAY } from '@/lib/wedding/domain';
 import { normalizeWeddingRecoveryEmail, sendWeddingDeviceRecoveryEmail } from '@/lib/wedding/email';
-import {studioProfile, studioProfileId} from '@/lib/wedding/profiles';
+import {entryProfile, studioProfile, studioProfileId} from '@/lib/wedding/profiles';
 import { studioCookieName, requestStudio, studioSessionCookie, WEDDING_DEVICE_COOKIE, WEDDING_PRIVATE_HEADERS, isWeddingFounderCohortRequest, assertWeddingActorInTransaction, assertWeddingOrigin, assertWeddingRuntime, newWeddingSecret, readWeddingBody, requireWeddingActor, setWeddingCookie, weddingCookie, weddingErrorResponse, weddingIdentity, weddingJson, weddingProjectRef, WeddingError } from '@/lib/wedding/server';
 import { finishWeddingSample, rememberWeddingSelection, confirmSuggestions, acceptWeddingAddress, approveWeddingHouseholds, changeWeddingGrant, claimWeddingMembership, createWeddingProject, exportWeddingTracker, extendWeddingProject, importWeddingHouseholds, inviteWeddingMember, redeemWeddingInvite, revokeWeddingInvite, revokeWeddingSession, saveWeddingHousehold, saveWeddingProject, weddingState } from '@/lib/wedding/project';
 import { issueWeddingPilot } from '@/lib/wedding/pilot';
@@ -35,11 +37,39 @@ function withSession(req:Request,token:string){
   headers.set('cookie',[...existing,name+'='+token].join('; '));return new Request(req.url,{headers,method:'GET'});
 }
 export async function GET(req:Request) {
+  if(new URL(req.url).searchParams.get('checkoutStatus')==='all') {
+    try {
+      const links=[];
+      let backupBudget=12;
+      for(const profile of ['corporate','kids','wedding'] as const) {
+        const headers=new Headers(req.headers);headers.set('x-smn-studio',profile);headers.delete('x-smn-project');
+        const scoped=new Request(req.url,{headers});
+        if(weddingCookie(scoped)) try {
+          const hint=await weddingCheckoutHint(await requireWeddingActor(scoped));
+          if(hint.active && studioProfileId(hint.project.profile)===profile) {const {label,path}=entryProfile(hint.project.profile,hint.project.occasion);links.push({label,path});}
+        } catch(error) {if(!(error instanceof WeddingError) || ![401,403,404,410].includes(error.status)) throw error;}
+        for(const id of backupIds(scoped).slice(0,backupBudget)) {
+          backupBudget--;
+          const token=weddingCookie(scoped,backupName(scoped,id));
+          if(!token)continue;
+          try {
+            const actor=await requireWeddingActor(withSession(scoped,token));
+            if(actor.projectId!==id || actor.role!=='owner')continue;
+            const hint=await weddingCheckoutHint(actor);
+            if(hint.active && studioProfileId(hint.project.profile)===profile && !links.some(link=>link.path===entryProfile(hint.project.profile,hint.project.occasion).path)) {
+              const {label,path}=entryProfile(hint.project.profile,hint.project.occasion);
+              links.push({label,path,backup:true});
+            }
+          }catch(error){if(!(error instanceof WeddingError) || ![401,403,404,410].includes(error.status))throw error;}
+        }
+      }
+      return weddingJson({links});
+    } catch(error) {return weddingErrorResponse(error);}
+  }
   try{const url=new URL(req.url),actor=await requireWeddingActor(req,url.searchParams.has('export')?'export':'edit');
     if (url.searchParams.get("checkoutStatus") === "1") {
-      const {project} = await firestoreDb.runTransaction(tx => assertWeddingActorInTransaction(tx, actor));
-      const active = Boolean(project.activeBatchId && studioProfileId(project.profile) === requestStudio(req) &&
-        (project as {checkoutActorId?: string}).checkoutActorId === actor.actorId);
+      const {project,active:eligible}=await weddingCheckoutHint(actor);
+      const active=eligible && studioProfileId(project.profile)===requestStudio(req);
       return weddingJson({active, christmas: active && project.occasion === "christmas-thank-you"});
     }
     if(url.searchParams.has('export'))return csvResponse(await exportWeddingTracker(actor,url.searchParams.get('includeGift')==='1'));
@@ -48,11 +78,14 @@ export async function GET(req:Request) {
   }catch(error){return weddingErrorResponse(error);}
 }
 export async function POST(req:Request) {
+  const stale: string[]=[];
+  const clean=(response:NextResponse)=>{for(const name of stale)response.cookies.set(name,'',{path:projectPath,maxAge:0});return response;};
   try {
     assertWeddingRuntime(req);assertWeddingOrigin(req);const body=await readWeddingBody(req);let extra:Record<string,unknown>={};
-    if (body.action === 'savedProjects' || body.action === 'restoreProject') {
+    if (body.action === 'savedProjects' || body.action === 'restoreProject' || body.action === 'restoreCheckout') {
       const ids = backupIds(req).slice(0,12);
       const requested = body.action === 'restoreProject' ? String(body.projectId) : '';
+      const checkout = body.action === 'restoreCheckout';
       const saved = [];
       for (const id of ids) {
         if(requested && requested !== id) continue;
@@ -62,9 +95,15 @@ export async function POST(req:Request) {
           const actor = await requireWeddingActor(withSession(req,token));
           if (actor.projectId !== id || actor.role !== 'owner') continue;
           const project = (await weddingProjectRef(id).get()).data();
-          if (!project || studioProfileId(project.profile)!==requestStudio(req)) continue;
-          if (requested) {
-            const res = weddingJson(await weddingState(actor));
+          if (!project || project.deletedAt || studioProfileId(project.profile)!==requestStudio(req)) continue;
+          if (checkout) {
+            const hint = await weddingCheckoutHint(actor);
+            if (!hint.active || entryProfile(hint.project.profile, hint.project.occasion).path !== body.path) continue;
+          }
+          if (requested || checkout) {
+            const state = await weddingState(actor);
+            if (checkout && !state.canResumeCheckout) continue;
+            const res = weddingJson(checkout ? {restored:true} : state);
             const old = weddingCookie(req);
             if (old && old!==token) {
               const active = await requireWeddingActor(req).catch((e:unknown) => {
@@ -79,27 +118,47 @@ export async function POST(req:Request) {
           }
           saved.push({id, occasion:project.occasion || null, count:project.householdCount, updatedAt:project.updatedAt});
         } catch(e) {
-          if(requested || !(e instanceof WeddingError)) throw e;
+          if(requested || !(e instanceof WeddingError) || ![401,403,404,410].includes(e.status)) throw e;
         }
       }
-      if(requested)throw new WeddingError('not_found','Reopen this project with its private link.',404);
+      if(requested || checkout)throw new WeddingError('not_found','Reopen this project with its private link.',404);
       return weddingJson({saved});
     }
     if(body.action==='create'){
-      await enforceWeddingNetworkRateLimit(req,'start');
+      await enforceWeddingNetworkRateLimit(req,body.sample===true?'sample':'start');
       // Retrying the initial request with its cookie resumes the existing project.
       if(weddingCookie(req)&&body.new!==true){try{return weddingJson(await weddingState(await requireWeddingActor(req)));}catch(error){if(!(error instanceof WeddingError)||!['unauthorized','session_expired','not_found'].includes(error.code))throw error;}}
+      if(body.new===true && body.keepCurrent!==true && body.previousProjectId && weddingCookie(req)) {
+        const actor=await requireWeddingActor(req,'owner'),current=await weddingState(actor);
+        if(current.project.id===body.previousProjectId && current.project.occasion===body.occasion &&
+          studioProfileId(current.project.profile)===requestStudio(req) &&
+          (body.sample===true ? untouchedSample(current.project,current.households) : untouchedEmptyProject(current.project,current.households)))
+          return weddingJson(current);
+      }
       let previous: {id:string; token:string}|null=null;
       const old=weddingCookie(req);
       if(old && body.new===true && body.keepCurrent===true) {
         const active=await requireWeddingActor(req,'owner');
         if (active.projectId!==body.previousProjectId) throw new WeddingError('project_switched','Reload to check your current project.',409);
-        if (backupIds(req).length>=12) throw new WeddingError('device_full','This browser has several saved projects. Use a private return link before switching.',409);
+        const retained=[];
+        for(const id of backupIds(req).slice(0,12)) {
+          try {
+            const token=weddingCookie(req,backupName(req,id));
+            if(!token) {stale.push(backupName(req,id));continue;}
+            const saved=await requireWeddingActor(withSession(req,token));
+            if(saved.projectId!==id) {retained.push(id);continue;}
+            retained.push(id);
+          } catch(error) {
+            if(error instanceof WeddingError && ([401,404,410].includes(error.status)||error.code==='access_revoked')) stale.push(backupName(req,id));
+            else retained.push(id);
+          }
+        }
+        if (retained.length>=12) throw new WeddingError('device_full','This browser has 12 saved projects in this studio. Open a saved project below, or save a private return link to your current project before starting another.',409);
         previous={id:active.projectId,token:old};
       }
       const device=weddingCookie(req,WEDDING_DEVICE_COOKIE)||newWeddingSecret().token;
       const created=await createWeddingProject(device,body.sample===true,{occasion:body.occasion,socialAttribution:body.socialAttribution,attribution:req.headers.get("sec-gpc")==="1"?{gpc:true}:body.attribution,founderTest:isWeddingFounderCohortRequest(req)||isFounderDevice(req),profile:requestStudio(req)}),actor=await requireWeddingActor(withSession(req,created.token));
-      const response=weddingJson({...await weddingState(actor),projectCreated:true,testActivity:Boolean(actor.founderCohort||actor.pilot||isFounderDevice(req))},201);if(previous)remember(response,req,previous.id,previous.token);setWeddingCookie(response,created.token,studioSessionCookie(req));setWeddingCookie(response,device,WEDDING_DEVICE_COOKIE);return response;
+      const response=weddingJson({...await weddingState(actor),projectCreated:true,testActivity:Boolean(actor.founderCohort||actor.pilot||isFounderDevice(req))},201);if(previous)remember(response,req,previous.id,previous.token);setWeddingCookie(response,created.token,studioSessionCookie(req));setWeddingCookie(response,device,WEDDING_DEVICE_COOKIE);return clean(response);
     }
     if(body.action==='redeem'){
       let current;try{current=await requireWeddingActor(req);}catch(error){if(!(error instanceof WeddingError)||error.status!==401)throw error;}
@@ -171,5 +230,5 @@ export async function POST(req:Request) {
       default:throw new WeddingError('invalid_action','Choose a supported project action.');
     }
     return weddingJson({...await weddingState(await requireWeddingActor(req)),...extra,testActivity:Boolean(actor.founderCohort||actor.pilot||isFounderDevice(req))});
-  }catch(error){return weddingErrorResponse(error);}
+  }catch(error){return clean(weddingErrorResponse(error));}
 }

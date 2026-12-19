@@ -26,7 +26,7 @@ async function main() {
   const [first,second,third,denied,old,blocked]=projects;
   const snapshot=await weddingState(first);
   assert.ok(!("pendingStartKey" in snapshot.project));
-  const note={revision:1,patch:{sharedBody:"My own words"}};
+  const note={socialAttribution:{state:"tagged",last},revision:1,patch:{sharedBody:"My own words"}};
   await saveWeddingProject(first,note,true);
   assert.equal((await ref.get()).exists,false);
   await saveWeddingProject(first,note);
@@ -34,7 +34,7 @@ async function main() {
   await saveWeddingHousehold(first,row);
   assert.equal((await ref.get()).data()?.count,1);
   await saveWeddingHousehold(second,{...row,socialAttribution:{state:"tagged",last:{...last,utmContent:"later_post"}}});
-  const upload={importId:"import_test",rows:[{envelopeName:"Fixture One"},{envelopeName:"Fixture Two"}]};
+  const upload={socialAttribution:{state:"tagged",last},importId:"import_test",rows:[{envelopeName:"Fixture One"},{envelopeName:"Fixture Two"}]};
   await importWeddingHouseholds(third,upload);
   await importWeddingHouseholds(third,upload);
   await saveWeddingProject(denied,{...note,socialAttribution:{state:"unknown"}});
@@ -55,6 +55,7 @@ async function main() {
   const status=async()=> (await GET(new Request("http://localhost/api/wedding/project?checkoutStatus=1",{headers}))).json();
   assert.deepEqual(await status(),{active:false,christmas:false});
   const project = firestoreDb.collection("weddingProjects").doc(first.projectId);
+  await firestoreDb.collection("weddingBatches").doc("wb_fixture").set({projectId:first.projectId,actorId:first.actorId,status:"ready",expiresAt:Date.now()+60000});
   await project.update({activeBatchId:"wb_fixture",checkoutActorId:first.actorId});
   assert.deepEqual(await status(),{active:true,christmas:true});
   await project.update({checkoutActorId:"another"});

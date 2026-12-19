@@ -3,7 +3,7 @@ import { STUDIO_RATE_COPY, STUDIO_TIMING } from "@/lib/wedding/profiles";
 import { readSocialAttribution } from "@/lib/stats/social-client";
 import Link from "next/link";
 import {entryProfile, studioProfileId, studioProfile, type GroupOccasion, type StudioProfileId} from '@/lib/wedding/profiles';
-import { untouchedSample } from "@/lib/wedding/examples";
+import { untouchedSample, untouchedEmptyProject } from "@/lib/wedding/examples";
 import { StudioExample, MailedPrices } from "./StudioExample";
 import { SampleTour, samplePreview } from "./SampleTour";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
@@ -59,6 +59,7 @@ export function WeddingWorkspace({
 }) {
   const landing = entryProfile(profile, occasion);
   const [confirmExamples, setConfirmExamples] = useState(false);
+  const [leaveSaved,setLeaveSaved] = useState<string | null>(null);
   const [tourId,setTourId] = useState<string | null>(null);
   const starting = useRef(false);
   const [startChoice,setStartChoice] = useState<{sample:boolean; projectId:string} | null>(null);
@@ -148,6 +149,7 @@ export function WeddingWorkspace({
             ? { socialAttribution: readSocialAttribution() } : {}),
         });
         apply(data);
+        if (["saveProject","saveHousehold","importHouseholds","finishSample"].includes(action)) setStartLimited(false);
         const project = data.project;
         if (project && action !== "create") {
           const demo = project.sampleProject === true ||
@@ -178,7 +180,7 @@ export function WeddingWorkspace({
         }
         return data;
       } catch (e) {
-        if (e instanceof WeddingRequestError && e.code === "project_rate_limit") {
+        if (e instanceof WeddingRequestError && ["project_rate_limit","device_full"].includes(e.code ?? "")) {
           setStartLimited(true);
           setError(e.message);
           document.getElementById("wed-saved-projects")?.setAttribute("open", "");
@@ -195,7 +197,10 @@ export function WeddingWorkspace({
   );
   const navigate = useCallback(
     async (n: number, alreadySaved = false, fromHistory = false) => {
-      if (!alreadySaved && !(await flushAll())) return;
+      if (!alreadySaved && !(await flushAll())) {
+        if(fromHistory) history.pushState({...history.state,smnStudioStep:step},"",location.href);
+        return;
+      }
       if(state?.project.activeBatchId && n!==3) {
         setError("Resume payment or cancel checkout before editing.");
         document.getElementById("wed-batch-actions")?.scrollIntoView({block:"center"});
@@ -209,7 +214,7 @@ export function WeddingWorkspace({
       setError("");
       if (n !== 2) setReviewNoteId(null);
       if (!fromHistory && history.state?.smnStudioStep !== n) {
-        try { history.pushState({ smnStudioStep: n }, "", location.href); }
+        try { history.pushState({ ...history.state, smnStudioStep: n }, "", location.href); }
         catch { /* Storage-restricted browsers can still navigate in the studio. */ }
       }
       setStep(n);
@@ -224,7 +229,7 @@ export function WeddingWorkspace({
         }
       });
     },
-    [flushAll, state],
+    [flushAll, state, step],
   );
   useEffect(() => {
     if (!state || loading || newStart || tourId) return;
@@ -253,7 +258,7 @@ export function WeddingWorkspace({
         "wedding",
       );
       if (fragment.current) privateEntry.current = true;
-      history.replaceState(null, "", location.pathname + location.search);
+      history.replaceState({...history.state}, "", location.pathname + location.search);
     }
     const search = new URLSearchParams(location.search);
     if (["token", "discount", "code", "promo", "followupRef"].some(key => search.has(key))) {
@@ -262,7 +267,8 @@ export function WeddingWorkspace({
     if (search.get("return") === "payment") {
       paymentReturn.current = true;
       privateEntry.current = true;
-      history.replaceState(null, "", location.pathname);
+      for(const key of ['return','payment_intent','payment_intent_client_secret','redirect_status']) search.delete(key);
+      history.replaceState({...history.state}, "", location.pathname+(search.size?'?'+search.toString():''));
     }
     if (initialized.current || authLoading) return;
     scopeProject("");
@@ -291,12 +297,12 @@ export function WeddingWorkspace({
             throw e;
           }
         } else data = await weddingRequest<Snapshot>("project");
-        if(studioProfileId(data.project.profile)!==profile) {
-          location.replace(studioProfile(data.project.profile).path);
+        if(studioProfileId(data.project.profile)!==profile || (token && data.project.occasion!==occasion)) {
+          location.replace(entryProfile(data.project.profile,data.project.occasion).path);
           return;
         }
         apply(data);
-        if(!token && !paymentReturn.current && data.project.occasion !== occasion) setNewStart(true);
+        if(!token && !paymentReturn.current && (data.project.occasion !== occasion || new URLSearchParams(location.search).has("utm_campaign"))) setNewStart(true);
         let initial = 0;
         try {
           initial =
@@ -328,9 +334,9 @@ export function WeddingWorkspace({
     window.addEventListener("pageshow",restorePage);
     return () => window.removeEventListener("pageshow",restorePage);
   },[]);
-  async function savedProjects(id?: string) {
+  async function savedProjects(id?: string, confirmed=false) {
     if (busy) return;
-    if (id && startLimited && !window.confirm("This project has unsaved changes. Leave it to open your saved cards?")) return;
+    if (id && startLimited && !confirmed) {setLeaveSaved(id);return;}
     if (id && !startLimited && !(await flushAll())) return;
     setBusy(true);
     if (id) setError("");
@@ -341,18 +347,33 @@ export function WeddingWorkspace({
       } else {
         const response = await postWedding<Snapshot>("project",{action:"restoreProject",projectId:id});
         const path=entryProfile(response.project.profile,response.project.occasion).path;
+        // A fresh workspace clears unsaved component state from the previous project.
         location.replace(path);
-        if(location.pathname===path) location.reload();
       }
     } catch(e) { setError(errorMessage(e)); }
     finally {setBusy(false);}
   }
+  useEffect(()=>{
+    const back=(event:PopStateEvent)=>{setTourId(event.state?.smnStudioTour ? "preview" : null);};
+    window.addEventListener('popstate',back);
+    return ()=>window.removeEventListener('popstate',back);
+  },[]);
   const showingLanding = !loading && (!state || newStart);
   useEffect(() => {
     if (!showingLanding || state || error || privateEntry.current || landingTracked.current) return;
     landingTracked.current = true;
     trackWeddingLanding(profile, stagingReviewOnly, founderPreview);
   }, [error, founderPreview, profile, showingLanding, state, stagingReviewOnly]);
+
+  function resumeCurrentProject() {
+    if (!state) return;
+    const path = entryProfile(state.project.profile, state.project.occasion).path;
+    if (location.pathname !== path) { location.assign(path); return; }
+    history.replaceState({...history.state, smnStudioTour:false, smnStudioStep:step}, "", path);
+    setTourId(null);
+    setNewStart(false);
+    setError("");
+  }
 
   async function saveReturnLink() {
     setBusy(true);
@@ -495,7 +516,7 @@ export function WeddingWorkspace({
         if (current.project.id !== state.project.id || current.actor.role !== "owner") {
           throw new Error("This project changed. Reopen it before starting another project.");
         }
-        keepCurrent = !untouchedSample(current.project,current.households);
+        keepCurrent = !(untouchedSample(current.project,current.households) || untouchedEmptyProject(current.project,current.households));
         if (keepCurrent && confirmedProjectId !== current.project.id) {
           setStartChoice({sample,projectId:current.project.id});
           return;
@@ -517,7 +538,9 @@ export function WeddingWorkspace({
       setConfirmExamples(false);
       receiptEmail.current = "";
       setSaved(null);
-      setStep(d.project?.activeBatchId ? 3 : sample ? 1 : 0);
+      const initialStep=d.project?.activeBatchId ? 3 : sample ? 1 : 0;
+      history.replaceState({...history.state,smnStudioStep:initialStep,smnStudioTour:false,smnStudioPayment:false},"",location.href);
+      setStep(initialStep);
       setNewStart(false);
       setEditId(null);
       setReviewNoteId(null);
@@ -550,6 +573,10 @@ export function WeddingWorkspace({
       window.scrollTo(0,0);
     } catch (e) {
       setError(errorMessage(e));
+      if(e instanceof WeddingRequestError && e.code==='device_full') {
+        setStartLimited(true);
+        document.getElementById('wed-saved-projects')?.setAttribute('open','');
+      }
     } finally {
       starting.current = false;
       setBusy(false);
@@ -643,16 +670,29 @@ export function WeddingWorkspace({
           savedList?.querySelector("summary")?.focus();
         }}>View saved projects</button>}{" "}
         <button onClick={()=>setError("")}>Dismiss</button>
-        {state && <button onClick={()=>{setTourId(null);setNewStart(false);setError("");}}>Resume current project</button>}
+        {state && <button onClick={resumeCurrentProject}>Resume current project</button>}
       </p>}
+      {leaveSaved && <section role="alertdialog" aria-labelledby="leave-saved-title" className="wed-notice">
+        <h2 id="leave-saved-title">Leave these unsaved changes?</h2>
+        <p>Your last saved work stays available. These unsaved changes will be left behind.</p>
+        <button onClick={()=>setLeaveSaved(null)}>Keep editing</button>
+        <button onClick={()=>{const id=leaveSaved;setLeaveSaved(null);void savedProjects(id,true);}}>Open saved project</button>
+      </section>}
       {!loading && <details id="wed-saved-projects" className="wed-project-switch" onToggle={event=>{
         if (event.currentTarget.open && !saved) void savedProjects();
       }}>
         <summary>Saved projects on this browser</summary>
+        {state && state.actor.role==='owner' && <div>
+          <p>Save your private return link before switching projects. It can be used once within seven days.</p>
+          {returnLink ? <>
+            <PrivateLink link={returnLink}/>
+            <label><input type="checkbox" checked={returnLinkSaved} onChange={e => setReturnLinkSaved(e.target.checked)} /> I saved my private return link and can use it to reopen this project.</label>
+          </> : <button disabled={busy} onClick={()=>void saveReturnLink()}>Get my private return link</button>}
+        </div>}
         {saved?.length===0 && <p>No other saved projects in this studio.</p>}
         {saved?.map(item=><button type="button" disabled={busy} key={item.id}
           onClick={()=>void savedProjects(item.id)}>
-          {entryProfile(profile,item.occasion).label} · {item.count} envelopes · {new Date(item.updatedAt).toLocaleString()}
+          {entryProfile(profile,item.occasion).label} · {item.count} cards · {new Date(item.updatedAt).toLocaleString()}
         </button>)}
       </details>}
       {loading ? (
@@ -661,10 +701,10 @@ export function WeddingWorkspace({
         </section>
       ) : tourId === "preview" ? (
         <SampleTour state={samplePreview(profile,occasion)} action={landing.start} busy={busy}
-          start={()=>void start(false)} explore={()=>void start(true)}/>
+          start={()=>void start(false)} explore={()=>void start(true)} back={()=>history.back()}/>
       ) : !state || newStart ? (
         <>
-          {state?.project.activeBatchId ? <div className="wed-notice" role="status">
+          {state?.canResumeCheckout ? <div className="wed-notice" role="status">
             You have a checkout in progress.{" "}
             <a href={entryProfile(profile,state.project.occasion).path}>Resume checkout</a>
           </div> : state && <div className="wed-notice">You also have a saved {entryProfile(profile,state.project.occasion).label} project.
@@ -686,13 +726,13 @@ export function WeddingWorkspace({
                   </button>
                   <button
                     className="wed-quiet-btn"
-                    onClick={() => setTourId("preview")}
+                    onClick={() => {history.pushState({...history.state,smnStudioTour:true},"",location.href);setTourId("preview");}}
                     disabled={busy}
                   >
                     {profile === "wedding" ? "Preview a sample wedding" : "Explore a sample project"}
                   </button>
                   {state && (
-                    <button onClick={() => setNewStart(false)}>
+                    <button onClick={resumeCurrentProject}>
                       Back to my project
                     </button>
                   )}
@@ -778,7 +818,7 @@ export function WeddingWorkspace({
             <h2>Estimate your cards</h2>
             <div className="wed-mini-grid">
               <label>
-                Envelopes in this order
+                Cards in this order
                 <input
                   type="number"
                   min="1"
@@ -788,7 +828,7 @@ export function WeddingWorkspace({
                 />
               </label>
               <label>
-                International envelopes
+                International cards
                 <input
                   type="number"
                   min="0"
@@ -802,7 +842,7 @@ export function WeddingWorkspace({
               <Rates selected={+estimate} international={+intl} />
             ) : (
               <p>
-                Use 1–250 whole envelopes and include international cards in
+                Use 1–250 whole cards and include international cards in
                 that total.
               </p>
             )}
@@ -849,7 +889,7 @@ export function WeddingWorkspace({
           <Fragment key={state.project.id}>
             {state.actor.role==="owner" && !synthetic && (
               <div className="wed-project-switch wed-meta">
-                {state.households.length} envelopes · Saved {new Date(state.project.updatedAt).toLocaleDateString()}
+                {state.households.length} cards · Saved {new Date(state.project.updatedAt).toLocaleDateString()}
                 {" · "}<button type="button" disabled={busy} onClick={()=>void start(false)}>Start new</button>
               </div>
             )}

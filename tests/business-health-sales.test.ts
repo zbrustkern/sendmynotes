@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Firestore } from "firebase-admin/firestore";
-import { parseRange } from "../lib/stats/social-report";
+import { parseRange, socialReport } from "../lib/stats/social-report";
 import { businessPeriod, type SalesParent, type SalesFact, type SalesInputs, type Allocation } from "../lib/stats/business-health-report";
 import { readBusinessPeriod } from "../lib/stats/business-health-source";
 import { resolveFamilyDecision } from "../lib/stats/family-policy";
@@ -60,7 +60,7 @@ test("late adjustments restate original verified parent purchases and both mixes
 test("dispute exposure is released only for a matching reviewed resolution", () => {
   const full = {...dispute,amountCents:900};
   const raw = run({changes:[full]});
-  assert.deepEqual([raw.period.paid_orders,raw.period.net_sales_cents,raw.period.dispute_cents],[1,0,900]);
+  assert.deepEqual([raw.period.paid_orders,raw.period.net_sales_cents,raw.period.dispute_cents],[0,0,900]);
   assert(raw.attention_codes.includes("dispute_exposure"));
   const resolution = {disputeId:"dp_one",outcome:"won" as const,resolvedAt:range.end+200,netLossCents:0};
   const reviewed:SalesParent = {...one,reviewedDispute:true,review:{revision:1,orderId:one.id,paymentIntentId:a.providerObjectId,
@@ -68,6 +68,17 @@ test("dispute exposure is released only for a matching reviewed resolution", () 
   const won = run({parents:map(reviewed),changes:[full,full]}).period;
   assert.deepEqual([won.net_sales_cents,won.dispute_cents],[900,0]);
   assert.equal(run({changes:[full,refund(a,"overlap")]}).period.unresolved_orders,1);
+  for (const [owner, changes] of [
+    [one,[full]], [reviewed,[full,full]], [one,[dispute]], [one,[dispute,refund(a,"mixed",700)]],
+    [one,[full,refund(a,"overlap")]],
+  ] as const) {
+    const period = run({parents:map(owner),changes:[...changes]}).period;
+    const row = socialReport(range, {cutovers:{orders:range.start}, parents:[owner], landings:[],
+      facts:[a,...changes],asOf:asOf.getTime()}).rows[0];
+    assert.equal(Reflect.get(row,"paid_orders"),period.paid_orders);
+    assert.equal(Reflect.get(row,"unresolved_orders"),period.unresolved_orders);
+    assert.equal(Reflect.get(row,"revenue_usd")*100,period.net_sales_cents);
+  }
 });
 
 test("one malformed or unmatched capture never suppresses verified sales", () => {

@@ -553,6 +553,17 @@
       "implementation_commit": "e7f7239",
       "acceptance_status": "corrective_pass_hosted_and_device_review_pending",
       "evidence": "docs/sprints/evidence/SPRINT-0046/REVIEW.md"
+    },
+    {
+      "id": "SPRINT-0047",
+      "title": "Studio recovery and trustworthy campaign reporting",
+      "path": "docs/sprints/SPRINT-0047.md",
+      "status": "in_progress",
+      "updated_at": "2026-12-19",
+      "planning_base": "169f0d4",
+      "release_target": "staging",
+      "acceptance_status": "staging_candidate_independent_and_device_checks_pending",
+      "evidence": "docs/sprints/evidence/SPRINT-0047/REVIEW.md"
     }
   ]
 }

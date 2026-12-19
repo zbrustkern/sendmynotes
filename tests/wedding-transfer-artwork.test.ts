@@ -93,7 +93,8 @@ async function main(){
   await grant('revoked-during-copy');const racingImage=await saved('revoked-during-copy',png,true,'upload_front'),race=body();race.draft.accountImage=racingImage.selection;
   afterWrite=async()=>{afterWrite=undefined;await grant('revoked-during-copy',true);};
   await assert.rejects(()=>transfer(race,'revoked-during-copy'),resolution);
-  const fenced=(await multiSendCheckoutRef(race.draft.multiSend.checkoutId).get()).data()!;assert.equal(fenced.state,'transferring');assert.ok(!fenced.weddingTransfer.projectId,'revocation leaves no completed/payable transfer');
+  const fenced=(await multiSendCheckoutRef(race.draft.multiSend.checkoutId).get()).data()!;assert.equal(fenced.state,'transferring');assert.ok(!fenced.weddingTransfer.copiedCount,'revocation leaves no completed/payable transfer');
+  assert.equal((await db.collection('weddingProjects').doc(fenced.weddingTransfer.projectId).get()).data()?.householdCount,0);
   race.coverResolution={presetId:'preset-thankyou-botanical'};
   assert.equal((await transfer(race,'revoked-during-copy')).body.project.cover.kind,'preset','explicit fallback can recover an unfinished failed adoption without bypassing the source fence');
 

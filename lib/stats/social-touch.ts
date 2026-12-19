@@ -11,6 +11,7 @@ export interface SocialTouch {
 }
 
 export interface SocialAttribution {
+  restricted?: boolean;
   state: "tagged" | "no_utm" | "unknown" | "other";
   first?: SocialTouch;
   last?: SocialTouch;

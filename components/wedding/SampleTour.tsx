@@ -27,8 +27,8 @@ export function samplePreview(profile: StudioProfileId, occasion?: GroupOccasion
   }};
 }
 
-export function SampleTour({ state, start, explore, busy, action }: {
-  state: Pick<Snapshot,"project"|"households">; start: () => void; explore: () => void; busy: boolean; action: string;
+export function SampleTour({ state, start, explore, busy, action, back }: {
+  state: Pick<Snapshot,"project"|"households">; start: () => void; explore: () => void; busy: boolean; action: string; back?: () => void;
 }) {
   const {project, households} = state;
   const [page, setPage] = useState(0);
@@ -55,6 +55,7 @@ export function SampleTour({ state, start, explore, busy, action }: {
           show={page ? "Inside" : "Front"} font={project.handwriting} caption="Folded card preview"/>}
     </div>
     <div className="wed-tour-controls">
+      {back && <button onClick={back}>Back to studio</button>}
       {page > 0 && !envelope && <details className="wed-transcript">
         <summary>Read in plain text</summary>
         <p>{noteFor(project,row)}</p>

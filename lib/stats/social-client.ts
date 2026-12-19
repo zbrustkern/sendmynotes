@@ -5,18 +5,21 @@ import { sanitizeSocialAttribution, socialEntry, type SocialAttribution } from "
 
 const KEY = "smn_social_attribution_v1";
 let memory: SocialAttribution | undefined;
-let purgePending = false;
+const pendingPurge = new Set<"localStorage" | "sessionStorage">();
+const tiers = ["localStorage", "sessionStorage"] as const;
 let blocked = false;
 let denialObserved = false;
 
 export function clearSocialAttribution(denied: boolean) {
   denialObserved ||= denied;
   memory = undefined;
-  try {
-    window.localStorage.removeItem(KEY);
-    purgePending = false;
-    blocked = false;
-  } catch { purgePending = true; }
+  blocked = false;
+  for (const tier of tiers) {
+    try {
+      window[tier]?.removeItem(KEY);
+      pendingPurge.delete(tier);
+    } catch { pendingPurge.add(tier); }
+  }
 }
 
 function mayRead(consent: ReturnType<typeof resolveConsentState>): boolean {
@@ -25,24 +28,32 @@ function mayRead(consent: ReturnType<typeof resolveConsentState>): boolean {
     clearSocialAttribution(consent === "denied");
     return false;
   }
-  if (purgePending) clearSocialAttribution(false);
-  return !purgePending;
+  for (const tier of pendingPurge) {
+    try {
+      window[tier].removeItem(KEY);
+      pendingPurge.delete(tier);
+    } catch { /* Never read stale data while purge is pending. */ }
+  }
+  return true;
 }
 
 function current(): SocialAttribution {
-  try {
-    // When writes are blocked a stale persistent value must not beat a new memory-only arrival.
-    if (!blocked) {
-      const raw = window.localStorage.getItem(KEY);
-      memory = raw ? sanitizeSocialAttribution(JSON.parse(raw)) : undefined;
-    }
-  } catch { /* Restricted browsers use the page-local fallback. */ }
-  return sanitizeSocialAttribution(memory);
+  // A blocked persistent write may leave an older value behind.
+  const choices: SocialAttribution[] = [];
+  for (const tier of tiers) {
+    if (pendingPurge.has(tier) || (tier === "localStorage" && blocked)) continue;
+    try {
+      const raw = window[tier]?.getItem(KEY);
+      if (raw) choices.push(sanitizeSocialAttribution(JSON.parse(raw)));
+    } catch { /* Try the next permitted tier. */ }
+  }
+  if (blocked || !choices.length) choices.push(sanitizeSocialAttribution(memory));
+  return choices.sort((a,b) => (b.last?.observedAt ?? 0) - (a.last?.observedAt ?? 0))[0];
 }
 
 export function readSocialAttribution(): SocialAttribution | undefined {
   if (typeof window === "undefined" || process.env.NEXT_PUBLIC_SOCIAL_CAPTURE_ENABLED !== "true") return;
-  return mayRead(resolveConsentState()) ? current() : { state: "unknown" };
+  return mayRead(resolveConsentState()) ? current() : { state: "unknown", restricted: true };
 }
 
 export function observeSocialEntry(
@@ -61,8 +72,14 @@ export function observeSocialEntry(
     memory = entry.snapshot;
     try {
       window.localStorage.setItem(KEY, JSON.stringify(memory));
+      pendingPurge.delete("localStorage");
       blocked = false;
     } catch { blocked = true; }
+    try {
+      if (blocked) window.sessionStorage.setItem(KEY, JSON.stringify(memory));
+      else window.sessionStorage?.removeItem(KEY);
+      pendingPurge.delete("sessionStorage");
+    } catch { /* Page memory is the final fallback. */ }
     if (!entry.landing) return;
     const { sessionId } = getOrCreateJourneyIdentity();
     void fetch("/api/telemetry/social", {

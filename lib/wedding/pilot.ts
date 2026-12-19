@@ -1,4 +1,4 @@
-import {studioProfile} from './profiles';
+import {studioProfile, entryProfile} from './profiles';
 import { firestoreDb } from '../firebase-admin';
 import { WEDDING_DAY } from './domain';
 import { WeddingError, assertWeddingRecent, newWeddingSecret, weddingId, weddingInviteRef, weddingProjectRef, type WeddingIdentity, type WeddingInvite } from './server';
@@ -10,7 +10,7 @@ export async function issueWeddingPilot(identity:WeddingIdentity,projectId?:unkn
   let path:string='/thank-you/wedding';
   await firestoreDb.runTransaction(async tx=>{
     const project=target?await tx.get(weddingProjectRef(target)):null;
-    path=studioProfile(project?.data()?.profile).path;
+    path=entryProfile(project?.data()?.profile,project?.data()?.occasion).path;
     if(target&&!project?.exists)throw new WeddingError('not_found','Project not found.',404);
     const ref=firestoreDb.collection('weddingPilotIssueLimits').doc(weddingId(identity.uid)),limit=(await tx.get(ref)).data();const count=limit&&Number(limit.expiresAt)>at?Number(limit.count):0;
     if(count>=100)throw new WeddingError('pilot_limit','The daily invitation limit has been reached.',429);

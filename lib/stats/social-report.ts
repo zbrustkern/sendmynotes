@@ -63,6 +63,7 @@ export interface Parent {
     utmSource?: string;
     utmMedium?: string;
     capturedAt?: number;
+    attributionV2?: { firstObservedMissingReason?: string; currentSessionMissingReason?: string; consentState?: string };
     optOut?: boolean;
     gpc?: boolean;
   };
@@ -87,6 +88,9 @@ export interface Parent {
   projectId?: string;
   quote?: { count?: number; mailingCents?: number; internationalSurchargeCents?: number; totalCents?: number };
   multiSend?: { version?: number; kind?: string };
+  allocationStatus?: "verified" | "missing" | "conflict";
+  isRedacted?: boolean;
+  review?: import("../contracts/admin-measurement-report").ReportReconciliationEntry;
   allocatedCostCents?: number;
   reviewedFeeCents?: number;
   purchaseMeasurement?: { itemCount?: number; reason?: string; refundStatus?: string };
@@ -100,6 +104,8 @@ export interface Parent {
   legacy?: string;
 }
 export interface Fact {
+  recordedAt?: number;
+  providerStatusObservedAt?: number;
   stripeFeeCents?: number | null;
   factType: string;
   provider: string;
@@ -124,6 +130,8 @@ export interface ProjectStart {
   socialAttribution: unknown;
 }
 export interface Evidence {
+  invalidCaptures?: number[];
+  asOf?: number;
   projects?: ProjectStart[];
   parents: Parent[];
   landings: Landing[];
@@ -151,13 +159,20 @@ function coverage(range: Range, at?: number) {
         : [{ start: iso(range.start), end: iso(end), reason: "pre_cutover" }],
   };
 }
+function restricted(p: Parent) {
+  const a = p.attribution, v = a?.attributionV2;
+  return p.isRedacted || a?.gpc || a?.optOut ||
+    [v?.firstObservedMissingReason, v?.currentSessionMissingReason, v?.consentState]
+      .some(reason => reason === "consent_denied" || reason === "denied" || reason === "gpc_restricted");
+}
+
 function dimension(p: Parent) {
   const old = p.attribution;
-  if (old?.gpc || old?.optOut) return { state: "unknown" as const };
+  if (restricted(p)) return { state: "unknown" as const };
   if (p.socialAttribution != null)
     return sanitizeSocialAttribution(
       p.socialAttribution,
-      p.checkoutStartedAt ?? p.createdAt,
+      Math.max(p.createdAt ?? 0, p.checkoutStartedAt ?? 0),
     );
   if (p.origin === "ADMIN_COMP") return { state: "no_utm" as const };
   if (
@@ -304,6 +319,41 @@ export function reconcileAdjustments(p: Parent, f: Fact, corrections: Iterable<F
   return { refunds, disputes };
 }
 
+export function adjustments(p: Parent, f: Fact, changes: Fact[], cutoff: number) {
+  const unique = new Map<string, Fact>();
+  const losses = new Map<string, number>();
+  const natural = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+  const positive = (v: unknown): v is number => natural(v) && v > 0;
+  let exposure = false;
+  for (const c of changes) {
+    if (!["refund", "dispute"].includes(c.factType) || !c.providerObjectId || typeof c.providerObjectId !== "string" ||
+        (c.orderId && c.orderId !== p.id) || !positive(c.occurredAt) || c.occurredAt > cutoff ||
+        (c.recordedAt ?? 0) > cutoff || (c.providerStatusObservedAt ?? 0) > cutoff) return null;
+    const key = c.factType + ":" + c.providerObjectId;
+    const previous = unique.get(key);
+    if (previous && (previous.amountCents !== c.amountCents || previous.providerRefundStatus !== c.providerRefundStatus ||
+      previous.currency !== c.currency || previous.livemode !== c.livemode || previous.provider !== c.provider ||
+      previous.providerRelationshipStatus !== c.providerRelationshipStatus)) return null;
+    unique.set(key, c);
+    if (c.factType !== "dispute") continue;
+    const review = p.review;
+    const entries = review?.repeatBuyer?.disputeResolutions;
+    if (entries != null && !Array.isArray(entries)) return null;
+    const matches = entries?.filter(d => d?.disputeId === c.providerObjectId) ?? [];
+    if (!matches.length) { exposure = true; continue; }
+    const reviewedAt = Date.parse(review?.decidedAt ?? "");
+    if (review?.paymentIntentId !== f.providerObjectId || !Number.isFinite(reviewedAt) || reviewedAt > cutoff) return null;
+    const d = matches[0];
+    if (matches.some(m => m.outcome !== d.outcome || m.netLossCents !== d.netLossCents || m.resolvedAt !== d.resolvedAt) ||
+      !positive(d.resolvedAt) || d.resolvedAt < c.occurredAt || d.resolvedAt > reviewedAt ||
+      !["won", "lost"].includes(d.outcome) || !natural(d.netLossCents) || d.netLossCents > c.amountCents ||
+      (d.outcome === "won" && d.netLossCents !== 0)) return null;
+    losses.set(c.providerObjectId, d.netLossCents);
+  }
+  const amounts = reconcileAdjustments(p, f, unique.values(), losses);
+  return amounts && { ...amounts, exposure, hadDispute: exposure || losses.size > 0 };
+}
+
 function base(
   day: string,
   bucket: "no_utm" | "unknown" | "campaign",
@@ -321,6 +371,7 @@ function base(
     project_starts: 0,
     by_studio: [] as StudioCounts[],
     checkout_starts: 0,
+    excluded_test_checkout_starts: 0,
     paid_orders: 0,
     gross_revenue_usd: 0,
     refund_usd: 0,
@@ -351,9 +402,27 @@ function compare(a: Row, b: Row) {
   }
   return 0;
 }
+function publicSales(s: StudioCounts, complete: boolean) {
+  const count = (n: number) => n || complete ? n : null;
+  return {
+    studio: s.studio,
+    paid_orders: count(s.paid_orders),
+    batch_2plus: count(s.batch_2plus),
+    batch_5plus: count(s.batch_5plus),
+    batch_10plus: count(s.batch_10plus),
+    unknown_card_count: count(s.unknown_card_count),
+    verified_contribution_orders: count(s.verified_contribution_orders),
+    estimated_only_contribution_orders: count(s.estimated_only_contribution_orders),
+    unknown_contribution_orders: count(s.unknown_contribution_orders),
+    unresolved_orders: count(s.unresolved_orders),
+    dispute_exposure: count(s.dispute_exposure),
+    order_distribution: s.order_distribution.sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+  };
+}
+
 export function socialReport(
   range: Range,
-  { parents, landings, facts, cutovers, projects = [] }: Evidence,
+  { parents, landings, facts, cutovers, projects = [], invalidCaptures = [], asOf = Date.now() }: Evidence,
 ) {
   const rows = new Map<string, Row>();
   const inRange = (ms: number) => ms >= range.start && ms < range.end;
@@ -394,9 +463,12 @@ export function socialReport(
     row.project_starts++;
     breakdown(row.by_studio, studioFor(project.profile, project.occasion)).project_starts++;
   }
-  const starts = new Set<string>();
+  for (const t of invalidCaptures) {
+    if (inRange(t)) get(base(dayFormat.format(t), "unknown")).unresolved_orders++;
+  }
+  const starts = new Map<string, Parent[]>();
   const byParent = new Map(parents.map((p) => [p.id, p]));
-  const corrections = new Map<string, Map<string, Fact>>();
+  const corrections = new Map<string, Fact[]>();
   const captures = new Map<string, Fact>();
   const ambiguous = new Set<string>();
   for (const f of facts) {
@@ -412,30 +484,31 @@ export function socialReport(
       f.paymentIntentId &&
       ["refund", "dispute"].includes(f.factType)
     ) {
-      const group =
-        corrections.get(f.paymentIntentId) ?? new Map<string, Fact>();
-      group.set(f.factType + ":" + f.providerObjectId, f);
+      const group = corrections.get(f.paymentIntentId) ?? [];
+      group.push(f);
       corrections.set(f.paymentIntentId, group);
     }
   }
   for (const p of parents) {
-    const t = p.checkoutStartedAt;
-    if (
-      t &&
-      inRange(t) &&
-      p.checkoutLineageId &&
-      !starts.has(p.checkoutLineageId) &&
-      !testParent(p) &&
-      p.origin !== "ADMIN_COMP"
-    ) {
-      const a = dimension(p);
-      if (a.state === "tagged" && a.last) {
-        starts.add(p.checkoutLineageId);
-        const row = get(base(dayFormat.format(t), "campaign", a.last));
-        row.checkout_starts++;
-        breakdown(row.by_studio, orderStudio(p)).checkout_starts++;
-      }
-    }
+    if (!p.checkoutLineageId || !p.checkoutStartedAt || p.origin === "ADMIN_COMP") continue;
+    const group = starts.get(p.checkoutLineageId) ?? [];
+    group.push(p);
+    starts.set(p.checkoutLineageId, group);
+  }
+  for (const group of starts.values()) {
+    // A subsequent replacement may carry a different campaign. It cannot move the start.
+    const p = group.sort((a,b) => a.checkoutStartedAt! - b.checkoutStartedAt! ||
+      a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+    const t = p.checkoutStartedAt!;
+    if (!inRange(t) || group.some(restricted)) continue;
+    const a = dimension(p);
+    if (a.state !== "tagged" || !a.last || a.last.observedAt > t + 300000) continue;
+    const row = get(base(dayFormat.format(t), "campaign", a.last));
+    const metric = group.some(testParent) ? "excluded_test_checkout_starts" : "checkout_starts";
+    row[metric]++;
+    breakdown(row.by_studio, orderStudio(p))[metric]++;
+  }
+  for (const p of parents) {
     const completed = p.completedAt ?? p.createdAt;
     if (
       p.kind !== "order" ||
@@ -466,11 +539,16 @@ export function socialReport(
       : get(base(dayFormat.format(eventTime(f)), "unknown"));
     if (!row) {
       // An explicit paid touch superseded organic credit. Never infer payment from fbclid.
-      if (p && !p.attribution?.gpc && !p.attribution?.optOut &&
-          classifyAttributionProperties(p.attribution).group === "paid" &&
-          !captureExclusion(p, f, ambiguous.has(id))) {
-        const adjusted = reconcileAdjustments(p, f, corrections.get(f.providerObjectId)?.values() ?? []);
-        if (adjusted) countSale(breakdown(paidAttribution, orderStudio(p)), p, f, adjusted.refunds, adjusted.disputes);
+      if (p && !restricted(p) && classifyAttributionProperties(p.attribution).group === "paid") {
+        const excluded = captureExclusion(p, f, ambiguous.has(id));
+        if (excluded && excluded !== "unresolved_orders") continue;
+        const studio = breakdown(paidAttribution, orderStudio(p));
+        const adjusted = !excluded && adjustments(p, f, corrections.get(f.providerObjectId) ?? [], asOf);
+        if (!adjusted) studio.unresolved_orders++;
+        else {
+          countSale(studio,p,f,adjusted.refunds,adjusted.disputes,adjusted.hadDispute);
+          if (adjusted.exposure) studio.dispute_exposure++;
+        }
       }
       continue;
     }
@@ -479,15 +557,18 @@ export function socialReport(
       row[exclusion ?? "unresolved_orders"]++;
       continue;
     }
-    const totals = reconcileAdjustments(p, f, corrections.get(f.providerObjectId)?.values() ?? []);
+    const studio = breakdown(row.by_studio, orderStudio(p));
+    const totals = adjustments(p, f, corrections.get(f.providerObjectId) ?? [], asOf);
     if (!totals) {
       row.unresolved_orders++;
+      studio.unresolved_orders++;
       continue;
     }
     const { refunds, disputes } = totals;
-    countSale(breakdown(row.by_studio, orderStudio(p)), p, f, refunds, disputes);
+    if (totals.exposure) studio.dispute_exposure++;
+    countSale(studio, p, f, refunds, disputes, totals.hadDispute);
     if (refunds) row.refunds++;
-    if (refunds < f.amountCents) row.paid_orders++;
+    if (refunds + disputes < f.amountCents) row.paid_orders++;
     row.gross_revenue_usd += f.amountCents;
     row.refund_usd += refunds;
     row.dispute_usd += disputes;
@@ -500,8 +581,8 @@ export function socialReport(
     timezone,
     medium: "organic_social",
     attribution_model: "last_tagged_touch_30d",
-    paid_attributed_orders: paidAttribution.map(({studio, paid_orders, order_distribution}) =>
-      ({studio, paid_orders, order_distribution})),
+    paid_attributed_orders: paidAttribution.sort((a,b) => a.studio.localeCompare(b.studio))
+      .map(s => publicSales(s, coverage(range, cutovers.orders).status === "complete")),
     coverage: {
       project_starts: coverage(range, cutovers.project_starts),
       sessions: coverage(range, cutovers.sessions),
@@ -524,7 +605,7 @@ export function socialReport(
         landing_page,
         sessions,
         checkout_starts,
-        project_starts, by_studio,
+        project_starts, by_studio, excluded_test_checkout_starts,
         ...counts
       } = r;
       return {
@@ -537,14 +618,12 @@ export function socialReport(
         utm_medium: bucket === "campaign" ? "organic_social" : null,
         project_starts: bucket === "campaign" ? publicCount(project_starts, "project_starts") : null,
         by_studio: by_studio.sort((a,b) => a.studio.localeCompare(b.studio)).map(s => ({
-          ...s,
+          ...publicSales(s,known("orders")),
           project_starts: bucket === "campaign" && s.studio !== "single_personal" ? publicCount(s.project_starts, "project_starts") : null,
           checkout_starts: bucket === "campaign" ? publicCount(s.checkout_starts, "checkout_starts") : null,
-          paid_orders: publicCount(s.paid_orders, "orders"),
-          batch_2plus: publicCount(s.batch_2plus, "orders"),
-          batch_5plus: publicCount(s.batch_5plus, "orders"),
-          batch_10plus: publicCount(s.batch_10plus, "orders"),
+          excluded_test_checkout_starts: bucket === "campaign" ? publicCount(s.excluded_test_checkout_starts, "checkout_starts") : null,
         })),
+        excluded_test_checkout_starts: bucket === "campaign" ? publicCount(excluded_test_checkout_starts, "checkout_starts") : null,
         sessions:
           bucket === "campaign" ? publicCount(sessions, "sessions") : null,
         checkout_starts:

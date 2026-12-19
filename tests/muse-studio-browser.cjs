@@ -10,13 +10,22 @@ async function run() {
       const page = await browser.newPage({...devices["iPhone 13"], serviceWorkers:"block"});
       page.setDefaultTimeout(20000);
       const errors = [];
-      let locked = false, statusReads = 0, snapshot;
+      let locked = false, failSave = 0, statusReads = 0, snapshot;
       const studio = path.includes("group") ? "corporate" : path.includes("kids") ? "kids" : "wedding";
       page.on("pageerror", e => errors.push(e.message));
       await page.route("**/*", async route => {
         const url = new URL(route.request().url());
-        if (url.origin !== host) return route.abort();
+        if (url.origin !== host || url.pathname === "/favicon.ico") return route.abort();
+        if (failSave && url.pathname === "/api/wedding/project" && route.request().method() === "POST" &&
+          route.request().postDataJSON()?.action === "saveProject") {
+          return route.fulfill({status:failSave,json:{error:"Temporary QA save failure"}});
+        }
         if (locked && url.pathname === "/api/wedding/checkout") {
+          if (route.request().postDataJSON().action === "cancel") {
+            locked = false;
+            return route.fulfill({json:{status:path===paths[3] ? "held" : "canceled",batchId:"wb_fixture",
+              paymentMode:"stripe_test",capturedCents:4500,quote:{count:5,baseCents:4500,totalCents:4500,mailingCents:0,lines:[],bands:[]}}});
+          }
           assert.equal(route.request().postDataJSON().action,"status");
           statusReads++;
           return route.fulfill({json:{status:"awaiting_payment",batchId:"wb_fixture",paymentMode:"stripe_test",
@@ -24,8 +33,8 @@ async function run() {
         }
         if (locked && url.pathname === "/api/wedding/project") {
           if (url.searchParams.has("checkoutStatus")) return route.fulfill({json:{
-            active:route.request().headers()["x-smn-studio"] === studio, christmas:path===paths[0]}});
-          return route.fulfill({json:{...snapshot,project:{...snapshot.project,activeBatchId:"wb_fixture"}}});
+            links:[{label:"Studio",path}]}});
+          return route.fulfill({json:{...snapshot,canResumeCheckout:true,project:{...snapshot.project,activeBatchId:"wb_fixture"}}});
         }
         if (url.pathname.startsWith("/api/") && url.pathname !== "/api/wedding/project") return route.abort();
         return route.continue();
@@ -33,6 +42,10 @@ async function run() {
       await page.goto(host+path, {timeout:90000, waitUntil:"domcontentloaded"});
       await page.locator(".wed-landing .wed-quiet-btn").first().click();
       if (path === paths[0]) assert.match(await page.locator(".wed-tour-controls").innerText(), /Start my own project/);
+      await page.goBack();
+      await page.locator('.wed-landing').first().waitFor();
+      await page.locator('.wed-landing .wed-quiet-btn').first().click();
+      await page.getByRole('button',{name:'Back to studio',exact:true}).waitFor();
       const created=page.waitForResponse(r=>r.url()===host+"/api/wedding/project" && r.status()===201);
       await page.getByRole("button",{name:"Start my own project",exact:true}).click();
       snapshot = await (await created).json();
@@ -44,6 +57,23 @@ async function run() {
       await page.goBack(); await active(1);
       await page.goBack(); await active(0);
       await page.goForward(); await active(1);
+      if (path===paths[0]) {
+        await steps.nth(0).click(); await active(0);
+        await page.locator('#wed-return-address summary').click();
+        const sender = page.getByPlaceholder(/Alex Rivera or The Rivera Family/);
+        for(const status of [429,500]) {
+          failSave = status;
+          const failed = page.waitForResponse(r=>r.status()===status && r.url()===host+"/api/wedding/project");
+          await sender.fill("Test Sender "+status);
+          await page.goBack();
+          await failed;
+          await page.waitForFunction(()=>history.state?.smnStudioStep===0);
+          await active(0);
+          assert.equal(await sender.inputValue(),"Test Sender "+status);
+        }
+        failSave = 0;
+        await page.goBack(); await active(1);
+      }
       await page.waitForLoadState("networkidle");
       locked = true;
       await page.goto(host+"/thank-you",{waitUntil:"domcontentloaded"});
@@ -60,8 +90,13 @@ async function run() {
       await page.goForward();
       await page.waitForFunction(()=>history.state?.smnStudioPayment===true);
       assert.ok(statusReads>0);
+      await page.getByRole("button",{name:"Cancel checkout and keep editing",exact:true}).click();
+      await page.locator("#wed-locked-review").waitFor({state:"hidden"});
+      await page.waitForFunction(()=>!history.state?.smnStudioPayment);
+      await page.goBack();
+      await page.waitForURL(host+"/thank-you");
       assert.deepEqual(errors, []);
-      console.log("PASS",path,"fresh sample → new project → review → Back twice → Forward, chooser and locked checkout history");
+      console.log("PASS",path,"tour, project, review, chooser, Back/Forward,",path===paths[3]?"settled during cancel":"cancel",path===paths[0]?"and 429/500 draft recovery":"");
       await page.unrouteAll({behavior:"wait"});
       await page.close();
     }

@@ -1,9 +1,11 @@
+import { POST as feeCron } from "../app/api/cron/stripe-fees/route";
+import { recordPaymentCaptureFact } from "../lib/financial-ledger";
 import { NextRequest } from "next/server";
 import { POST } from "../app/api/webhooks/stripe/route";
 import assert from "node:assert/strict";
 import type Stripe from "stripe";
 import { firestoreDb, isFirestoreMock } from "../lib/firebase-admin";
-import { recordCaptureFee } from "../lib/stripe-capture-fee";
+import { drainCaptureFees, repairRecentFees, recordCaptureFee, queueCaptureFee } from "../lib/stripe-capture-fee";
 import { setStripeClientFactoryForTests } from "../lib/stripe";
 
 async function main() {
@@ -37,6 +39,62 @@ async function main() {
   assert.equal(calls,6);
   assert.equal((await ref.get()).data()?.stripeFeeCents,150);
   assert.equal((await ref.get()).data()?.netRevenueCents,4350);
+  assert.equal((await feeCron(new Request("http://localhost/api/cron/stripe-fees",{method:"POST"}))).status,401);
+  const retries=firestoreDb.collection("stripe_fee_retries");
+  const facts=firestoreDb.collection("financial_facts");
+  let timeout = false;
+  setStripeClientFactoryForTests(()=>({
+    paymentIntents:{retrieve:async(id:string)=>({id, currency:"usd",amount_received:4500,livemode:false,status:"succeeded",latest_charge:"ch_"+id.slice(3)})},
+    charges:{retrieve:async(id:string)=>{
+      if(timeout) throw Error("synthetic timeout");
+      return {...charge,id,payment_intent:"pi_"+id.slice(3),balance_transaction:{...balance,source:id}};
+    }},
+  }) as unknown as Stripe);
+  async function update(key:string) {
+    const e={...event,id:"evt_"+key,data:{object:{...charge,id:"ch_"+key,payment_intent:"pi_"+key}}};
+    assert.equal((await POST(new NextRequest("http://localhost/api/webhooks/stripe",{
+      method:"POST",body:JSON.stringify(e),
+    }))).status,200);
+  }
+  for (const key of ["personal","studio"]) {
+    await update(key);
+    const id="pi_"+key;
+    assert((await retries.doc(id).get()).exists);
+    const input={paymentIntentId:id,livemode:false,amountCents:4500,
+      ...(key==="studio"?{operationId:"wb_fixture"}:{orderId:"ordinary"})};
+    await recordPaymentCaptureFact(input);
+    await recordPaymentCaptureFact(input);
+    const results=await Promise.all([drainCaptureFees(false),drainCaptureFees(false)]);
+    assert.equal(results.reduce((n,r)=>n+r.done,0),1);
+    assert.equal((await facts.doc("fact_cap_"+id).get()).data()?.stripeFeeCents,150);
+    assert(!(await retries.doc(id).get()).exists);
+  }
+  const late=facts.doc("fact_cap_pi_late");
+  await late.set({...(await ref.get()).data(),providerObjectId:"pi_late",stripeFeeCents:null,recordedAt:Date.now()});
+  timeout=true;
+  await update("late");
+  assert((await retries.doc("pi_late").get()).exists);
+  assert.equal((await drainCaptureFees(false)).deferred,1);
+  timeout=false;
+  assert.equal((await drainCaptureFees(false,Date.now()+120000)).done,1);
+  assert.equal((await late.get()).data()?.stripeFeeCents,150);
+  await late.update({stripeFeeCents:null});
+  assert.equal(await repairRecentFees(false),1);
+  assert.equal((await drainCaptureFees(false)).done,1);
+  await queueCaptureFee("pi_missing",false);
+  await queueCaptureFee("pi_missing",false);
+  await queueCaptureFee("pi_wrong_mode",true);
+  assert(!(await retries.doc("pi_wrong_mode").get()).exists);
+  let future=Date.now();
+  for(let attempt=1;attempt<=6;attempt++) {
+    const run=await drainCaptureFees(false,future);
+    assert.equal(run.attempted,1);
+    const record=(await retries.doc("pi_missing").get()).data()!;
+    assert.equal(record.attempts,attempt);
+    assert.equal(record.exhausted,attempt===6);
+    future=record.nextRetryAt+1;
+  }
+  assert.equal((await drainCaptureFees(false,future)).cleaned,1);
   console.log("PASS missing, mismatched, verified and duplicate Stripe fee evidence");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

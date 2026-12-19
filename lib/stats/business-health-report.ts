@@ -2,7 +2,7 @@ import { classifyAttributionProperties } from "../attribution-classifier";
 import type { ReportReconciliationEntry } from "../contracts/admin-measurement-report";
 import type { SupplierCostAllocationRecord } from "../spend-and-cost-ledger";
 import { resolveWeddingBatchStudio } from "../wedding/measurement";
-import { captureExclusion, eventTime, reconcileAdjustments, testParent, type Fact, type Parent, type Range } from "./social-report";
+import { captureExclusion, eventTime, adjustments, testParent, type Fact, type Parent, type Range } from "./social-report";
 
 export const products = ["single", "multi_send", "wedding", "kids", "group", "unknown"] as const;
 export const channels = ["paid", "organic_search", "social_referral", "email_other", "direct_observed", "unknown"] as const;
@@ -90,39 +90,6 @@ function units(p: SalesParent): { product: Product; count: number | null; reason
   return { product: "multi_send", count, reason: null };
 }
 
-function adjustments(p: SalesParent, f: SalesFact, changes: SalesFact[], cutoff: number) {
-  const unique = new Map<string, SalesFact>();
-  const losses = new Map<string, number>();
-  let exposure = false;
-  for (const c of changes) {
-    if (!["refund", "dispute"].includes(c.factType) || !c.providerObjectId || typeof c.providerObjectId !== "string" ||
-        (c.orderId && c.orderId !== p.id) || !positive(c.occurredAt) || c.occurredAt > cutoff ||
-        (c.recordedAt ?? 0) > cutoff || (c.providerStatusObservedAt ?? 0) > cutoff) return null;
-    const key = c.factType + ":" + c.providerObjectId;
-    const previous = unique.get(key);
-    if (previous && (previous.amountCents !== c.amountCents || previous.providerRefundStatus !== c.providerRefundStatus ||
-      previous.currency !== c.currency || previous.livemode !== c.livemode || previous.provider !== c.provider ||
-      previous.providerRelationshipStatus !== c.providerRelationshipStatus)) return null;
-    unique.set(key, c);
-    if (c.factType !== "dispute") continue;
-    const review = p.review;
-    const entries = review?.repeatBuyer?.disputeResolutions;
-    if (entries != null && !Array.isArray(entries)) return null;
-    const matches = entries?.filter(d => d?.disputeId === c.providerObjectId) ?? [];
-    if (!matches.length) { exposure = true; continue; }
-    const reviewedAt = Date.parse(review?.decidedAt ?? "");
-    if (review?.paymentIntentId !== f.providerObjectId || !Number.isFinite(reviewedAt) || reviewedAt > cutoff) return null;
-    const d = matches[0];
-    if (matches.some(m => m.outcome !== d.outcome || m.netLossCents !== d.netLossCents || m.resolvedAt !== d.resolvedAt) ||
-      !positive(d.resolvedAt) || d.resolvedAt < c.occurredAt || d.resolvedAt > reviewedAt ||
-      !["won", "lost"].includes(d.outcome) || !natural(d.netLossCents) || d.netLossCents > c.amountCents ||
-      (d.outcome === "won" && d.netLossCents !== 0)) return null;
-    losses.set(c.providerObjectId, d.netLossCents);
-  }
-  const amounts = reconcileAdjustments(p, f, unique.values(), losses);
-  return amounts && { ...amounts, exposure };
-}
-
 function money() {
   return { captured_orders: 0, paid_orders: 0, cards_purchased: 0 as number | null, gross_cents: 0,
     refunded_orders: 0, refund_cents: 0, dispute_cents: 0, net_sales_cents: 0 };
@@ -131,7 +98,7 @@ function add(row: ReturnType<typeof money>, gross: number, refund: number, dispu
   if (cards !== null) row.cards_purchased = (row.cards_purchased ?? 0) + cards;
   else if (!row.captured_orders) row.cards_purchased = null;
   row.captured_orders++;
-  row.paid_orders += Number(refund < gross);
+  row.paid_orders += Number(refund + dispute < gross);
   row.refunded_orders += Number(refund > 0);
   row.gross_cents += gross;
   row.refund_cents += refund;

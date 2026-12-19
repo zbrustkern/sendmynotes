@@ -132,7 +132,7 @@ async function run(){
   assert.equal(retry.projectCreated,undefined);
   await call("corporate",{action:"saveProject",revision:real.project.revision,patch:{occasion:"other"}},400);
   const invite=await call("corporate",{action:"invite",kind:"device"});
-  assert.ok(invite.link.startsWith("/send/group#wedding="));
+  assert.ok(invite.link.startsWith(CHRISTMAS_PATH+"#wedding="));
   assert.equal((await limitRef.get()).data()?.count,1, "conversion and import count once");
   const original=new Map(jar);
   jar.clear();

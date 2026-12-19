@@ -1,4 +1,5 @@
-import { hasPersonalNote, recordProjectStart } from "./project-start";
+import { canResumeWeddingCheckout } from "./resume";
+import { hasPersonalNote, recordProjectStart, projectStartTransaction, projectStartPrivacy } from "./project-start";
 import { weddingPricingDetails } from "./receipt";
 import { greetingName, suggestGreetingName, usCandidate, recipientKey } from "./recipient-review";
 import { socialCheckoutSnapshot } from "../stats/social-checkout";
@@ -71,7 +72,7 @@ export function sanitizeWeddingAttribution(raw: unknown): Record<string, unknown
   return Object.keys(out).length ? out : undefined;
 }
 
-export async function createWeddingProject(deviceId:string,sample=false,options:{occasion?:unknown;attribution?:unknown;socialAttribution?:unknown;founderTest?:boolean;shard?:number;profile?:StudioProfileId}={}) {
+export async function createWeddingProject(deviceId:string,sample=false,options:{occasion?:unknown;attribution?:unknown;socialAttribution?:unknown;founderTest?:boolean;shard?:number;profile?:StudioProfileId;pendingStartKey?:string;prepare?: (tx:Tx, destination:{projectId:string;actorId:string;sessionId:string})=>Promise<void>}={}) {
   const id=`wp_${randomUUID()}`,actorId=`wa_${randomUUID()}`,session=newWeddingSecret(),at=Date.now();
   const profile=studioProfileId(options.profile);
   const occasion = options.occasion;
@@ -87,15 +88,18 @@ export async function createWeddingProject(deviceId:string,sample=false,options:
   }
   const member:WeddingMember={id:actorId,role:'owner',uid:null,canPay:true,canExport:true,revoked:false,createdAt:at,updatedAt:at};
   const limits=firestoreDb.collection('weddingStartLimits');
-  project.pendingStartKey=weddingHash(deviceId);
+  project.pendingStartKey=options.pendingStartKey ?? weddingHash(deviceId);
+  if(options.prepare) Object.assign(project,{transferPending:true});
   const hour=Math.floor(at/3_600_000);
   const shard=options.shard===undefined?randomInt(START_LIMIT_SHARDS):((options.shard%START_LIMIT_SHARDS)+START_LIMIT_SHARDS)%START_LIMIT_SHARDS;
-  const globalRef=limits.doc(`deployment_${hour}_s${shard}`);
+  const globalRef=limits.doc(`deployment_${sample?'sample_':''}${hour}_s${shard}`);
   const weight=sample?5:1;
   await firestoreDb.runTransaction(async tx=>{
     const deploymentLimit=await tx.get(globalRef);
     const total=Number(deploymentLimit.data()?.used||0);
-    if (total+weight>START_SHARD_WEIGHT_LIMIT) throw new WeddingError('project_intake_busy','Project starts are busy. Your saved project is still available. Try again in an hour.',429);
+    // Sample ceiling: 16 × 6 samples/hour; at most 100 rows plus project/member/session per sample.
+    if (total+weight>(sample ? 30 : START_SHARD_WEIGHT_LIMIT)) throw new WeddingError('project_intake_busy','Project starts are busy. Your saved project is still available. Try again in an hour.',429);
+    if(options.prepare) await options.prepare(tx,{projectId:id,actorId,sessionId:session.id});
     tx.set(globalRef,{used:total+weight,expiresAt:(hour+1)*3_600_000});
     tx.create(weddingProjectRef(id),project);tx.create(weddingProjectRef(id).collection('members').doc(actorId),member);tx.create(weddingSessionRef(session.id),newWeddingSession(id,actorId));
     if (sample) {
@@ -133,7 +137,7 @@ export async function createWeddingProject(deviceId:string,sample=false,options:
 // Transition the same project, even when the device has no new starts left.
 // Only the owner can explicitly remove generated examples. Never replace a real list.
 export async function finishWeddingSample(actor: WeddingActor, input: Record<string,unknown>) {
-  return firestoreDb.runTransaction(async tx => {
+  return projectStartTransaction(async tx => {
     const {project, member} = await assertWeddingActorInTransaction(tx, actor);
     if (member.role !== "owner" || input.confirmed !== true || input.projectId !== project.id)
       throw new WeddingError("owner_required", "Only the owner can confirm removing the sample list.", 403);
@@ -153,7 +157,7 @@ export async function finishWeddingSample(actor: WeddingActor, input: Record<str
       if (next.sharedBody === studio.sampleBody) next.sharedBody = studio.defaultBody;
       if (next.signOff === studio.sampleSignOff) next.signOff = studio.defaultSignOff;
     }
-    if (realCount || hasPersonalNote(next)) Object.assign(next, await recordProjectStart(tx, next, input));
+    if (realCount || hasPersonalNote(next)) Object.assign(next, await recordProjectStart(tx, next, input, actor));
     for (const row of examples) tx.delete(ref.collection("households").doc(row.id));
     tx.set(ref, next);
     return {removedExamples:examples.length};
@@ -189,10 +193,15 @@ export async function weddingState(actor:WeddingActor,options:{limit?:number;cur
         inviteId:d.id,kind:d.data().kind,expiresAt:d.data().expiresAt,
       }));
     }
+    const canResumeCheckout=await canResumeWeddingCheckout(tx,actor,project,member.role==='owner'||member.canPay);
     // Private object keys belong to trusted server consumers only; UI uses the authorized artwork endpoint.
     const {masterKey: _privateKey,...cover}=project.cover;
-    const {pendingStartKey: _privateStart, attribution: _attribution, pendingSocialCheckout: _pending, socialAttribution: _social, ...publicProject} = project;
-    return {reviewSelectionVersion:member.reviewSelectionVersion ?? 0,reviewSelection:member.reviewSelectionVersion ? member.reviewSelection ?? [] : null,project:{...publicProject,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
+    const publicProject = Object.fromEntries([
+      'id','profile','occasion','revision','ownerId','sharedBody','signOff','handwriting','returnAddress','templates',
+      'purchasedCount','activeBatchId','householdCount','writingMode','createdAt','updatedAt','expiresAt','claimedAt',
+      'sampleProject','paymentReconciliationRequired','paidHouseholds','pricePlan','activePricePlanCount','measuredProgress'
+    ].filter(key=>key in project).map(key=>[key,(project as unknown as Record<string,unknown>)[key]])) as unknown as WeddingProject;
+    return {canResumeCheckout,reviewSelectionVersion:member.reviewSelectionVersion ?? 0,reviewSelection:member.reviewSelectionVersion ? member.reviewSelection ?? [] : null,project:{...publicProject,cover},households,actor:publicWeddingActor(actor),members,sessions,invites,nextCursor:page.size>limit?households.at(-1)?.id:null,expired:project.expiresAt<=Date.now(),retention:{draftDays:PROJECT_RETENTION_DAYS,expiresAt:project.expiresAt,paidRecordsRetained:project.purchasedCount>0},overflow:weddingOverflow(project,households)};
   });
 }
 export async function validateCover(tx:Tx,project:WeddingProject) {
@@ -215,14 +224,15 @@ export async function saveWeddingProject(actor:WeddingActor,input:Record<string,
     const {validateWeddingArtwork}=await import('./artwork');
     if(!await validateWeddingArtwork(actor.projectId,weddingId(object(requestedCover).id)))throw new WeddingError('invalid_cover','Select a checked private cover from this project.',409);
   }
-  return firestoreDb.runTransaction(async tx=>{
+  return projectStartTransaction(async tx=>{
     const {project}=await assertWeddingActorInTransaction(tx,actor);assertWeddingMutable(project);matchVersion(project.revision,input.revision);
-    const next=projectPatch(project,input.patch);const rows=await allRows(tx,project.id);
+    const next=projectPatch(project,input.patch);
+    if(!preview)Object.assign(next,projectStartPrivacy(project,input,actor));const rows=await allRows(tx,project.id);
     for(const row of rows)if(!row.paidBatchId&&!project.paidHouseholds?.[row.id]&&row.templateId&&!next.templates.some(t=>t.id===row.templateId))throw new WeddingError('template_in_use','Unassign this template from its households before removing it.',409);
     if(object(input.patch).cover)await validateCover(tx,next);
     const overflow=weddingOverflow(next,rows);
     if(preview)return {overflow,affected:rows.filter(r=>!r.paidBatchId&&!project.paidHouseholds?.[r.id]&&weddingApprovalFingerprint(project,r)!==weddingApprovalFingerprint(next,r)).map(r=>r.id)};
-    if (!next.sampleProject && hasPersonalNote(next)) Object.assign(next, await recordProjectStart(tx, next, input));
+    if (!next.sampleProject && hasPersonalNote(next)) Object.assign(next, await recordProjectStart(tx, next, input, actor));
     for(const row of rows){if(row.paidBatchId||project.paidHouseholds?.[row.id])continue;if(weddingApprovalFingerprint(project,row)!==weddingApprovalFingerprint(next,row)){tx.set(weddingProjectRef(project.id).collection('households').doc(row.id),{...row,revision:row.revision+1,contentRevision:row.contentRevision+1,approvedFingerprint:null});}}
     const frontSaved = Boolean(requestedCover) && !project.measuredProgress?.frontSaved;
     if (frontSaved) next.measuredProgress = { ...project.measuredProgress, frontSaved: true };
@@ -231,7 +241,7 @@ export async function saveWeddingProject(actor:WeddingActor,input:Record<string,
 }
 export async function saveWeddingHousehold(actor:WeddingActor,input:Record<string,unknown>) {
   const id=input.id?weddingId(input.id):`wh_${randomUUID()}`;
-  return firestoreDb.runTransaction(async tx=>{
+  return projectStartTransaction(async tx=>{
     const {project}=await assertWeddingActorInTransaction(tx,actor);assertWeddingMutable(project);
     const ref=weddingProjectRef(project.id).collection('households').doc(id),snap=await tx.get(ref);const row=snap.exists?snap.data() as WeddingHousehold:newWeddingHousehold(id);
     if (!snap.exists && isWeddingSampleHousehold(id))
@@ -249,7 +259,7 @@ export async function saveWeddingHousehold(actor:WeddingActor,input:Record<strin
       !isWeddingSampleHousehold(id) && !next.excluded && next.identityConfirmed && weddingAddressReady(next)
       ? next.provenance?.length ? "import" : "manual"
       : null;
-    if (!isWeddingSampleHousehold(id)) Object.assign(project, await recordProjectStart(tx, project, input));
+    if (!isWeddingSampleHousehold(id)) Object.assign(project, await recordProjectStart(tx, project, input, actor));
     tx.set(ref,next);tx.set(weddingProjectRef(project.id),{
       ...bump(project),
       householdCount:project.householdCount+(snap.exists?0:1),
@@ -334,7 +344,7 @@ export async function importWeddingHouseholds(actor:WeddingActor,input:Record<st
   const importId=weddingId(input.importId);
   if(!Array.isArray(input.rows)||!input.rows.length||input.rows.length>250)throw new WeddingError('household_limit','Import between 1 and 250 households.');
   const rowsInput=input.rows;const mappingVersion=text(input.mappingVersion??'1',100),hash=weddingHash(canonicalWeddingJSON({rows:rowsInput,mappingVersion}));
-  return firestoreDb.runTransaction(async tx=>{
+  return projectStartTransaction(async tx=>{
     const {project}=await assertWeddingActorInTransaction(tx,actor);assertWeddingMutable(project);
     const ref=weddingProjectRef(project.id),importRef=ref.collection('imports').doc(importId),existing=(await tx.get(importRef)).data();
     if(existing){if(existing.hash!==hash)throw new WeddingError('import_conflict','This import changed. Preview it again with a new import ID.',409);return {imported:existing.imported,replay:true,conflicts:existing.conflicts};}
@@ -354,7 +364,7 @@ export async function importWeddingHouseholds(actor:WeddingActor,input:Record<st
     });
     if(project.householdCount+fresh.length>250)throw new WeddingError('household_limit','Split this list: a project can contain up to 250 households.',409);
     const at=Date.now();
-    if (fresh.length) Object.assign(project, await recordProjectStart(tx, project, input));
+    if (fresh.length) Object.assign(project, await recordProjectStart(tx, project, input, actor));
     const receipts = rows.map((row,i) => {
       if (!docs[i].exists) tx.create(ref.collection('households').doc(row.id),row);
       return {source:row.provenance[0],householdId:row.id,
@@ -399,7 +409,7 @@ export async function inviteWeddingMember(actor:WeddingActor,input:Record<string
   const invite:WeddingInvite={id:secret.id,projectId:actor.projectId,kind,actorId:actor.actorId,householdId,expiresAt:at+7*WEDDING_DAY,revoked:false,consumedAt:null,createdAt:at};
   await firestoreDb.runTransaction(async tx=>{
     const {project}=await assertWeddingActorInTransaction(tx,actor,'owner');
-    projectPath=studioProfile(project.profile).path;if(project.expiresAt<=at)throw new WeddingError('project_expired','Extend this project before sharing.',410);
+    projectPath=entryProfile(project.profile, project.occasion).path;if(project.expiresAt<=at)throw new WeddingError('project_expired','Extend this project before sharing.',410);
     if(kind==='address'){const row=(await tx.get(weddingProjectRef(project.id).collection('households').doc(householdId!))).data() as WeddingHousehold|undefined;if(!row)throw new WeddingError('not_found','Household not found.',404);editableRow(project,row);}
     const prev=kind==='device'&&project.recoveryInviteId?(await tx.get(weddingInviteRef(project.recoveryInviteId))).data() as WeddingInvite|undefined:undefined;
     // A bounded per-project invitation budget avoids an unbounded child/session surface.
@@ -553,20 +563,21 @@ export async function revokeWeddingSession(actor:WeddingActor,sessionId:unknown)
 export async function listWeddingAccountProjects(identity:WeddingIdentity) {
   const docs=await firestoreDb.collection('weddingAccounts').doc(weddingHash(identity.uid)).collection('projects').limit(50).get();
   const projects=[];
-  for(const doc of docs.docs){const link=doc.data(),ref=weddingProjectRef(link.projectId);const [p,m]=await Promise.all([ref.get(),ref.collection('members').doc(weddingId(link.actorId)).get()]);const project=p.data() as WeddingProject|undefined,member=m.data() as WeddingMember|undefined;if(project&&!project.deletedAt&&member&&!member.revoked&&member.uid===identity.uid)projects.push({projectId:project.id,profile:studioProfileId(project.profile),projectPath:studioProfile(project.profile).path,actorId:member.id,role:member.role,expiresAt:project.expiresAt,updatedAt:project.updatedAt,householdCount:project.householdCount});}
+  for(const doc of docs.docs){const link=doc.data(),ref=weddingProjectRef(link.projectId);const [p,m]=await Promise.all([ref.get(),ref.collection('members').doc(weddingId(link.actorId)).get()]);const project=p.data() as WeddingProject|undefined,member=m.data() as WeddingMember|undefined;if(project&&!project.deletedAt&&member&&!member.revoked&&member.uid===identity.uid)projects.push({projectId:project.id,profile:studioProfileId(project.profile),projectPath:entryProfile(project.profile, project.occasion).path,actorId:member.id,role:member.role,expiresAt:project.expiresAt,updatedAt:project.updatedAt,householdCount:project.householdCount});}
   return {projects};
 }
 export async function resumeWeddingAccount(identity:WeddingIdentity,input:Record<string,unknown>) {
   const projectId=weddingId(input.projectId),actorId=weddingId(input.actorId),secret=newWeddingSecret();
-  let profile:StudioProfileId='wedding';
+  let profile:StudioProfileId='wedding', projectPath='/thank-you/wedding';
   await firestoreDb.runTransaction(async tx=>{
     const ref=weddingProjectRef(projectId),[p,m]=await Promise.all([tx.get(ref),tx.get(ref.collection('members').doc(actorId))]);const project=p.data() as WeddingProject|undefined,member=m.data() as WeddingMember|undefined;
     if(!project||project.deletedAt||!member||member.revoked||member.uid!==identity.uid)throw new WeddingError('account_mismatch','This account cannot resume that membership.',403);
     profile=studioProfileId(project.profile);
+    projectPath=entryProfile(project.profile,project.occasion).path;
     const limitRef=firestoreDb.collection('weddingAccountSessionLimits').doc(weddingHash(identity.uid)),limit=(await tx.get(limitRef)).data(),at=Date.now();const used=limit&&limit.expiresAt>at?Number(limit.count||0):0;
     if(used>=30)throw new WeddingError('session_limit','Too many device sessions. Try again tomorrow.',429);
     tx.set(limitRef,{count:used+1,expiresAt:limit&&limit.expiresAt>at?limit.expiresAt:at+WEDDING_DAY});tx.create(weddingSessionRef(secret.id),newWeddingSession(projectId,actorId));audit(tx,projectId,actorId,'account_resumed',secret.id);
-  });return {token:secret.token,projectId,actorId,profile,projectPath:studioProfile(profile).path};
+  });return {token:secret.token,projectId,actorId,profile,projectPath};
 }
 
 // Compare-and-swap is scoped to the authenticated editor, never a tab-supplied actor.

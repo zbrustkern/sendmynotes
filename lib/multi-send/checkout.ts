@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { firestoreDb } from "../firebase-admin";
 
 export type CheckoutGroup = { ownerKey: string; currentOrderId?: string; currentRevision?: string; lastRetiredOrderId?: string; state: "creating" | "active" | "replacing" | "blocked" | "transferring" | "transferred"; leaseId?: string; updatedAt: number;
-  weddingTransfer?: { inputHash: string; leaseUntil: number; projectId?: string; actorId?: string; sessionId?: string; copiedCount?: number; greetingReviewIds?: string[] };
+  weddingTransfer?: { inputHash: string; leaseUntil: number; startKey?: string; externalPending?: boolean; paymentCanceled?: boolean; offerReleased?: boolean; recoveryRequired?: boolean; priorState?: CheckoutGroup["state"] | null; projectId?: string; actorId?: string; sessionId?: string; copiedCount?: number; greetingReviewIds?: string[] };
 };
 const groupId = (checkoutId: string) => crypto.createHash("sha256").update(checkoutId).digest("hex");
 /** Transfer and v1 checkout must transact on the same owner/lease document. */

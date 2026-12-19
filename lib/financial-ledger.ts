@@ -140,7 +140,7 @@ export async function recordPaymentCaptureFact(
   const factId = `fact_cap_${input.paymentIntentId}`;
   const docRef = collectionRef.doc(factId);
 
-  return firestoreDb.runTransaction(async (transaction: any) => {
+  const saved = await firestoreDb.runTransaction(async (transaction: any) => {
     const snapshot = await transaction.get(docRef);
 
     if (snapshot.exists) {
@@ -209,6 +209,22 @@ export async function recordPaymentCaptureFact(
     transaction.set(docRef, sanitizeFirestoreData(record));
     return { fact: record, duplicate: false };
   });
+  // Includes direct confirmation, webhook, reconciliation and repeat observations.
+  // No provider API calls on this path. The scheduled reader repairs missed enqueues.
+  if (saved.fact.providerObjectId === input.paymentIntentId && saved.fact.stripeFeeCents == null &&
+      saved.fact.currency === "usd" && saved.fact.livemode === input.livemode) {
+    try {
+      const {queueCaptureFee} = await import("./stripe-capture-fee");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          queueCaptureFee(input.paymentIntentId, input.livemode),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(Error("fee deadline")), 1500); }),
+        ]);
+      } finally { if (timer) clearTimeout(timer); }
+    } catch { console.warn("Fee enqueue failed"); }
+  }
+  return saved;
 }
 
 /**

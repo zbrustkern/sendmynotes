@@ -38,6 +38,7 @@ export type Member = {
   label?: string;
 };
 export type Snapshot = {
+  canResumeCheckout?: boolean;
   reviewSelectionVersion?: number;
   reviewSelection?: {id:string;revision:number}[] | null;
   project: Project;

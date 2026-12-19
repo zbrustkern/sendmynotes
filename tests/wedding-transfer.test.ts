@@ -6,6 +6,7 @@ import { POST as checkoutPost } from '../app/api/checkout/create-intent/route';
 import { firestoreDb } from '../lib/firebase-admin';
 import { setStripeClientFactoryForTests } from '../lib/stripe';
 import { claimMultiSendCheckout, claimMultiSendRetry, recoverMultiSendCheckout, multiSendCheckoutOwnerKey, multiSendCheckoutRef, verifyMultiSendTransferProof } from '../lib/multi-send/checkout';
+import { weddingHash } from '../lib/wedding/hash';
 import { parseWeddingTransfer } from '../lib/wedding/transfer';
 import { resolveWeddingNote, weddingWordingIssues } from '../lib/wedding/domain';
 
@@ -33,6 +34,7 @@ function fake(order:any,options:{status?:string;cancelStatus?:string;cancelThrow
   setStripeClientFactoryForTests(()=>({paymentIntents:{retrieve:async()=>{reads++;if(options.retrieveThrows)throw new Error('adapter unavailable');return pi(cancels&&options.afterError?options.afterError:options.status||'requires_confirmation');},cancel:async()=>{cancels++;if(options.cancelThrows)throw new Error('adapter timeout');return pi(options.cancelStatus||'canceled');},create:async()=>{throw new Error('Transfer must not create a Stripe intent');}}}) as any);
   return {reads:()=>reads,cancels:()=>cancels};
 }
+const dbLimit=(key:string)=>firestoreDb.collection('weddingStartLimits').doc('active_'+key);
 async function run() {
   const original=body(),serialized=JSON.stringify(original),parsed=parseWeddingTransfer(original);
   assert.equal(parsed.content.sharedBody,original.draft.note.text);
@@ -126,6 +128,42 @@ async function run() {
   const owner=await seed({uid:'transfer-owner'});fake(owner.order);
   assert.equal((await result(owner.b,'','Bearer mock_token_foreign')).response.status,403);
   assert.equal((await result(owner.b,'','Bearer mock_token_transfer-owner')).response.status,200,'verified owner identity replaces guest capability');
+  // T02: cancel succeeds remotely, its reply is delayed beyond the lease and
+  // quota window. A retry retrieves cancellation and reuses the destination.
+  const interrupted=await seed();
+  let finishCancel!:()=>void,enteredCancel!:()=>void,cancelCount=0,remoteCanceled=false;
+  const cancelWaiting=new Promise<void>(resolve=>{finishCancel=resolve;});
+  const cancelEntered=new Promise<void>(resolve=>{enteredCancel=resolve;});
+  const pi={id:interrupted.order.stripePaymentId,livemode:false,amount:interrupted.order.amountInCents,currency:'usd',metadata:{orderId:interrupted.order.id,contentRevision:'revision',itemCount:'3'}};
+  setStripeClientFactoryForTests(()=>({paymentIntents:{
+    retrieve:async()=>({...pi,status:remoteCanceled?'canceled':'requires_confirmation'}),
+    cancel:async()=>{cancelCount++;remoteCanceled=true;enteredCancel();await cancelWaiting;return {...pi,status:'canceled'};}
+  }}) as any);
+  const inflight=result(interrupted.b,interrupted.cookie);await cancelEntered;
+  const pendingRef=multiSendCheckoutRef(interrupted.b.draft.multiSend.checkoutId),pendingGroup=(await pendingRef.get()).data()!;
+  const destination=pendingGroup.weddingTransfer.projectId;
+  const limit=dbLimit(pendingGroup.weddingTransfer.startKey);
+  await limit.update({expiresAt:1,count:0});
+  const now=Date.now;Date.now=()=>now()+65000;
+  try {
+    const resumed=await result(interrupted.b,interrupted.cookie);
+    assert.equal(resumed.response.status,200,JSON.stringify(resumed.json));
+    assert.equal(resumed.json.projectId,destination);
+    finishCancel();assert.equal((await inflight).json.code,'TRANSFER_CHECKOUT_BUSY');
+    assert.equal(cancelCount,1);assert.equal((await limit.get()).data()?.count,1);
+    assert.deepEqual((await limit.get()).data()?.reservations,{});
+    assert.equal((await result(interrupted.b,interrupted.cookie)).json.projectId,destination);
+  } finally {Date.now=now;finishCancel();}
+  // Stable account admission counts six distinct checkout IDs in one pool.
+  let firstAccount:any;
+  for(let i=0;i<6;i++){
+    const entry=await seed({uid:'s47-account'}),counter=fake(entry.order);
+    const answer=await result(entry.b,'','Bearer mock_token_s47-account');
+    assert.equal(answer.response.status,i<5?200:429,JSON.stringify(answer.json));
+    if(i===0)firstAccount={entry,answer};
+    if(i===5){assert.equal(counter.cancels(),0);assert.equal((await multiSendCheckoutRef(entry.b.draft.multiSend.checkoutId).get()).data()?.state,'active');}
+  }
+  assert.equal((await result(firstAccount.entry.b,'','Bearer mock_token_s47-account')).json.projectId,firstAccount.answer.json.projectId);
   env.NODE_ENV='production';env.WEDDING_PROJECTS_ENABLED='false';
   assert.equal((await result(body())).response.status,503);
   env.NODE_ENV='test';setStripeClientFactoryForTests(null);

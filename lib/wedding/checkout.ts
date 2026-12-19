@@ -78,6 +78,7 @@ export function readSelection(value: unknown): Selection[] {
     throw new WeddingCheckoutError("Select each household once.", 400);
   return rows;
 }
+import { eligibleReservation } from "./resume";
 export type Payer = WeddingActor;
 type Project = WeddingProject & {
   ownerId: string;
@@ -487,6 +488,7 @@ export async function quoteWeddingSelection(
         : null;
     if (existing) {
       assertBatchPayer(existing, actor);
+      assertReserved(project, existing);
       if (existing.quote.id !== reserveHash || existing.quote.lines.length !== selection.length ||
           existing.quote.lines.some((line, i) => line.householdId !== selection[i].id ||
             line.expectedRevision !== selection[i].revision))
@@ -620,9 +622,7 @@ function chunkHash(lines: WeddingQuoteLine[]) {
 function assertReserved(project: Project, b: Batch) {
   if (
     project.activeBatchId !== b.id ||
-    project.paymentReconciliationRequired ||
-    project.checkoutRevocationRequestedFor === b.actorId ||
-    Date.now() >= b.expiresAt
+    !eligibleReservation(project, b, b.actorId)
   )
     throw new WeddingCheckoutError(
       "This reservation expired or payment permission changed. Cancel and review the cards again.",
@@ -699,7 +699,13 @@ export async function advanceWeddingPreparation(actor: Payer, id: string) {
 export async function getWeddingBatch(actor: Payer, id: string) {
   return firestoreDb.runTransaction(async (tx) => {
     const { project } = await assertWeddingActorInTransaction(tx, actor, "edit");
-    return publicBatch(await fetchBatch(tx, id, actor.projectId), project as Project);
+    const batch = await fetchBatch(tx, id, actor.projectId);
+    if (["preparing", "ready", "issuing", "awaiting_payment"].includes(batch.status)) {
+      await assertWeddingActorInTransaction(tx, actor, "pay");
+      assertBatchPayer(batch, actor);
+      assertReserved(project, batch);
+    }
+    return publicBatch(batch, project as Project);
   });
 }
 /** Only paid immutable revisions are exposed here. Object keys stay server-side. */

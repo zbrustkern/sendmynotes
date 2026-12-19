@@ -1,4 +1,4 @@
-import { recordProjectStart } from "./project-start";
+import { recordProjectStart, projectStartTransaction } from "./project-start";
 import { checkoutOrderPath } from "../order-tracking-links";
 import { randomUUID } from 'node:crypto';
 import type Stripe from 'stripe';
@@ -106,7 +106,7 @@ function checkProof(group:CheckoutGroup,order:Order|undefined,input:TransferInpu
   if(!input.proof||input.proof.orderId!==group.currentOrderId||!order?.viewToken||input.proof.viewToken!==order.viewToken)failure('TRANSFER_PAYMENT_PROOF_REQUIRED','Provide the previous checkout proof before transferring.');
   if(order.id!==group.currentOrderId||order.multiSend?.kind!=='parent'||order.multiSend.version!==1||order.multiSend.checkoutId!==input.content.checkoutId||order.multiSend.contentRevision!==group.currentRevision)failure('TRANSFER_RECONCILIATION_REQUIRED','The previous order does not match this checkout.');
 }
-async function sourceClaim(input:TransferInput,ownerKey:string,explicitCoverResolution=false) {
+async function sourceClaim(input:TransferInput,ownerKey:string,startKey:string,explicitCoverResolution=false) {
   const ref=multiSendCheckoutRef(input.content.checkoutId),leaseId=randomUUID();
   return firestoreDb.runTransaction(async tx=>{
     const group=(await tx.get(ref)).data() as CheckoutGroup|undefined;
@@ -115,14 +115,23 @@ async function sourceClaim(input:TransferInput,ownerKey:string,explicitCoverReso
     if(group)checkProof(group,order,input);else if(input.paymentAttempted||input.proof)failure('TRANSFER_RECONCILIATION_REQUIRED','The previous checkout cannot be verified.');
     // An explicitly chosen fallback may replace an unfinished, released claim.
     // Completed copies are immutable; rotating the lease fences any old worker.
-    const resolvingUnfinished=explicitCoverResolution&&group?.state==='transferring'&&!group.weddingTransfer?.projectId&&Number(group.weddingTransfer?.leaseUntil)<=Date.now();
+    const resolvingUnfinished=explicitCoverResolution&&group?.state==='transferring'&&!group.weddingTransfer?.copiedCount&&Number(group.weddingTransfer?.leaseUntil)<=Date.now();
     if(group?.weddingTransfer&&group.weddingTransfer.inputHash!==input.inputHash&&!resolvingUnfinished)failure('TRANSFER_CONTENT_CONFLICT','This batch already has a different transfer. Resume its project or restore the original transfer content.');
     if(group?.state==='transferred')return {group,order,replay:true,leaseId};
     if(group?.state==='creating'||group?.state==='replacing')failure('TRANSFER_CHECKOUT_BUSY','Checkout is still updating. Check its status before transferring.');
     if(group?.state==='transferring'&&group.weddingTransfer!.leaseUntil>Date.now())failure('TRANSFER_CHECKOUT_BUSY','This transfer is already running. Retry shortly.');
     // A blocked v1 replacement may hide a second, unbound prior intent.
     if(group?.state==='blocked'){if(order)authorizedStatus(order,paidOrder(order)?'paid':'uncertain');failure('TRANSFER_RECONCILIATION_REQUIRED','The previous payment needs reconciliation.');}
-    const next:CheckoutGroup={...group,ownerKey,state:'transferring',leaseId,updatedAt:Date.now(),weddingTransfer:{...group?.weddingTransfer,inputHash:input.inputHash,leaseUntil:Date.now()+LEASE_MS}};
+    const boundKey=group?.weddingTransfer?.startKey ?? startKey;
+    const quotaRef=firestoreDb.collection('weddingStartLimits').doc('active_'+boundKey);
+    const quota=(await tx.get(quotaRef)).data(), now=Date.now();
+    const reservations={...quota?.reservations};
+    const count=quota?.expiresAt>now ? Number(quota?.count||0) : 0;
+    if(!Object.hasOwn(reservations,input.content.checkoutId) && count+Object.keys(reservations).length>=5)
+      throw new WeddingError('project_rate_limit','You’ve started five projects in 24 hours. Resume a saved project or try again later.',429);
+    if (!Object.hasOwn(reservations,input.content.checkoutId)) reservations[input.content.checkoutId] = {createdAt:now};
+    tx.set(quotaRef,{count,reservations,expiresAt:quota?.expiresAt>now?quota!.expiresAt:now+86400000});
+    const next:CheckoutGroup={...group,ownerKey,state:'transferring',leaseId,updatedAt:Date.now(),weddingTransfer:{...group?.weddingTransfer,startKey:boundKey,priorState:group?.weddingTransfer ? group.weddingTransfer.priorState : group?.state ?? null,inputHash:input.inputHash,leaseUntil:Date.now()+LEASE_MS}};
     tx.set(ref,next);return {group:next,order,replay:false,leaseId};
   });
 }
@@ -159,13 +168,42 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
   if(observed&&observed.ownerKey!==ownerKey)failure('TRANSFER_OWNER_MISMATCH','Use the original checkout account or device.',403);
   const ownedFront=artworkSource&&observed?.state!=='transferred'?await artwork.resolve(req,account,artworkSource,knownPrior):undefined;
   const deviceToken=weddingCookie(req,WEDDING_DEVICE_COOKIE)||newWeddingSecret().token;
-  const claim=await sourceClaim(input,ownerKey,body.coverResolution!=null);
+  const claim=await sourceClaim(input,ownerKey,weddingHash(account?ownerKey:deviceToken),body.coverResolution!=null);
   if(!account)onCapability?.(cookieName,capability);
   try {
+    // A fresh core-owned private project is never exposed until the atomic copy
+    // and source fence finish. Failure can leave only an empty expiring project.
+    const destination=claim.group.weddingTransfer;
+    const fresh=claim.replay?null:destination?.projectId?{projectId:destination.projectId,actorId:destination.actorId!,sessionId:destination.sessionId!,token:newWeddingSecret().token}:await createWeddingProject(account?ownerKey:deviceToken, false, {
+      attribution: req.headers.get("sec-gpc") === "1" ? { gpc: true } : body.attribution,
+      socialAttribution: body.socialAttribution,
+      pendingStartKey: claim.group.weddingTransfer!.startKey,
+      prepare: async (tx, destination) => {
+        const current=(await tx.get(ref)).data() as CheckoutGroup;
+        if(current?.leaseId!==claim.leaseId || current.state!=='transferring') failure('TRANSFER_CHECKOUT_BUSY','Retry this transfer.');
+        tx.update(ref,{weddingTransfer:{...current.weddingTransfer,...destination}});
+      },
+      founderTest: isWeddingFounderCohortRequest(req) || req.cookies.get("smn_founder_device")?.value === "1",
+    });
+    const session=newWeddingSecret();
     let releasedOffer = false;
+    if(!claim.replay) await firestoreDb.runTransaction(async tx=>{
+      const current=(await tx.get(ref)).data() as CheckoutGroup;
+      if(current?.leaseId!==claim.leaseId || current.state!=='transferring') failure('TRANSFER_CHECKOUT_BUSY','Retry this transfer.');
+      tx.update(ref,{weddingTransfer:{...current.weddingTransfer,externalPending:true}});
+    });
     if (!claim.replay && claim.order) {
       const order = claim.order;
+      // Re-read provider state on every attempt, even when the previous worker
+      // recorded success. The reply or the subsequent local write can be lost.
       const paymentIntent = await reconcileWeddingTransferPayment(order);
+      const checkpoint = (progress: {paymentCanceled?: true; offerReleased?: true}) =>
+        firestoreDb.runTransaction(async tx => {
+          const current=(await tx.get(ref)).data() as CheckoutGroup;
+          if(current?.leaseId!==claim.leaseId || current.state!=='transferring') failure('TRANSFER_CHECKOUT_BUSY','Retry this transfer.');
+          tx.update(ref,{weddingTransfer:{...current.weddingTransfer,...progress}});
+        });
+      await checkpoint({paymentCanceled:true});
       if (order.discountCode) {
         const hold = await getActiveOfferReservation(order.id);
         if (hold) {
@@ -174,17 +212,10 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
             checkoutRevision: order.checkoutRevision || hold.checkoutRevision, paymentIntent,
           });
           if (!releasedOffer) authorizedStatus(order, 'uncertain');
+          await checkpoint({offerReleased:true});
         }
       }
     }
-    // A fresh core-owned private project is never exposed until the atomic copy
-    // and source fence finish. Failure can leave only an empty expiring project.
-    const fresh=claim.replay?null:await createWeddingProject(account?ownerKey:deviceToken, false, {
-      attribution: req.headers.get("sec-gpc") === "1" ? { gpc: true } : body.attribution,
-      socialAttribution: body.socialAttribution,
-      founderTest: isWeddingFounderCohortRequest(req) || req.cookies.get("smn_founder_device")?.value === "1",
-    });
-    const session=claim.replay?newWeddingSecret():{token:fresh!.token,id:fresh!.sessionId};
     let adopted:{assetId:string;url:string}|undefined;
     if(!claim.replay&&ownedFront) {
       const authorize=async()=>{await firestoreDb.runTransaction(async tx=>{
@@ -195,7 +226,7 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
       });};
       adopted=await artwork.adopt(fresh!.projectId,ownedFront.bytes,ownedFront.sha256,{signal:req.signal,authorize});
     }
-    const result=await firestoreDb.runTransaction(async tx=>{
+    const result=await projectStartTransaction(async tx=>{
       const group=(await tx.get(ref)).data() as CheckoutGroup|undefined;
       if(!group||group.ownerKey!==ownerKey||group.weddingTransfer?.inputHash!==input.inputHash||(!claim.replay&&(group.leaseId!==claim.leaseId||group.state!=='transferring')))failure('TRANSFER_CHECKOUT_BUSY','The transfer changed. Retry to open the current project.');
       const prior=group.currentOrderId?(await tx.get(firestoreDb.collection('orders').doc(group.currentOrderId))).data() as Order|undefined:undefined;
@@ -233,19 +264,29 @@ export async function transferWeddingDraft(req:NextRequest,body:Record<string,un
         ? { pendingSocialCheckout: { checkoutLineageId: prior.checkoutLineageId, checkoutStartedAt: prior.checkoutStartedAt,
           socialAttribution: project.socialAttribution?.state === "unknown" ? project.socialAttribution : prior.socialAttribution ?? { state: "unknown" } } }
         : {};
-      const started = await recordProjectStart(tx, project, {});
-      tx.update(weddingProjectRef(projectId),{...started,...settings,...pending,revision:project.revision+1,householdCount:households.length,updatedAt:Date.now(),paymentReconciliationRequired:false});
+      const started = await recordProjectStart(tx, project, {...body,startRestricted:req.headers.get("sec-gpc")==="1",startTest:Boolean(prior && prior.paymentMode!=="live")}, actor, checkoutId);
+      tx.update(weddingProjectRef(projectId),{...started,...settings,...pending,transferPending:false,revision:project.revision+1,householdCount:households.length,updatedAt:Date.now(),paymentReconciliationRequired:false});
       if(artworkSource&&ownedFront&&adopted)tx.create(weddingProjectRef(projectId).collection('transferSources').doc('cover'),{version:1,source:artworkSource,ownerUid:account!.uid,sha256:ownedFront.sha256,assetId:adopted.assetId,createdAt:Date.now()});
       for(const row of households)tx.create(weddingProjectRef(projectId).collection('households').doc(row.id),row);
       if(prior)tx.update(firestoreDb.collection('orders').doc(prior.id),{status:'FAILED',fulfillmentStatus:'WEDDING_TRANSFERRED',fulfillmentError:'Prior unpaid payment was canceled before transfer.',updatedAt:Date.now()});
       tx.update(ref,{state:'transferred',leaseId:null,updatedAt:Date.now(),weddingTransfer:{inputHash:input.inputHash,leaseUntil:0,projectId,actorId,sessionId:originalSessionId,copiedCount:households.length,greetingReviewIds}});
-      return {actor,copiedCount:households.length,greetingReviewIds};
+      tx.create(weddingSessionRef(session.id),newWeddingSession(projectId,actorId));
+      return {actor:{...actor,sessionId:session.id},copiedCount:households.length,greetingReviewIds};
     });
     return {body:{...await weddingState(result.actor),transferred:true,replay:claim.replay,projectId:result.actor.projectId,projectPath:'/thank-you/wedding',copiedCount:result.copiedCount,greetingReviewIds:result.greetingReviewIds},sessionToken:session.token,deviceToken};
   } catch(error) {
     // Release only the transfer lease. The source remains fenced from all v1
     // intent creation/retry/recovery, including uncertain Stripe outcomes.
-    if(!claim.replay)await firestoreDb.runTransaction(async tx=>{const current=(await tx.get(ref)).data() as CheckoutGroup|undefined;if(current?.state==='transferring'&&current.leaseId===claim.leaseId&&current.weddingTransfer)tx.update(ref,{weddingTransfer:{...current.weddingTransfer,leaseUntil:0}});});
+    if(!claim.replay)await firestoreDb.runTransaction(async tx=>{const current=(await tx.get(ref)).data() as CheckoutGroup|undefined;if(current?.state==='transferring'&&current.leaseId===claim.leaseId&&current.weddingTransfer){
+      if(!current.weddingTransfer.externalPending){
+        const quotaRef=firestoreDb.collection('weddingStartLimits').doc('active_'+current.weddingTransfer.startKey);
+        const quota=(await tx.get(quotaRef)).data();
+        const reservations={...quota?.reservations};delete reservations[checkoutId];
+        if(quota)tx.update(quotaRef,{reservations});
+        if(current.weddingTransfer.priorState===null)tx.delete(ref);
+        else tx.update(ref,{state:current.weddingTransfer.priorState ?? 'active',leaseId:null,weddingTransfer:null});
+      }else tx.update(ref,{weddingTransfer:{...current.weddingTransfer,leaseUntil:0}});
+    }});
     throw error;
   }
 }
