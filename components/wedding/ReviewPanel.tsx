@@ -22,6 +22,7 @@ import {
 } from "@/lib/wedding/attribution-client";
 import {
   errorMessage,
+  WeddingRequestError,
   formatAddress,
   noteFor,
   isReady,
@@ -393,6 +394,7 @@ export function ReviewPanel({
     [error, setError] = useState("");
   const mounted = useRef(true);
   const resumedPayment = useRef(false);
+  const [statusRetry, setStatusRetry] = useState<{batchId:string; checkingReturn:boolean; active:string} | null>(null);
   const quoteSeqRef = useRef(0);
   const active = p.activeBatchId || null;
   const [stripe, setStripe] = useState<ReturnType<typeof loadStripe> | null>(
@@ -548,6 +550,29 @@ export function ReviewPanel({
     return b;
   }
 
+  // Preserve the original return target in memory. Reloading here loses the
+  // redirect context because the workspace already removed Stripe query fields.
+  function checkPaymentStatus(batchId:string, checkingReturn:boolean) {
+    void work(async () => {
+      let b: Batch;
+      try {
+        b = await api("status", { batchId });
+      } catch (e) {
+        const temporary = e instanceof TypeError || (e instanceof WeddingRequestError &&
+          (e.status >= 500 || e.status === 408 || e.status === 429));
+        if (!temporary || !active) throw e;
+        if (mounted.current) setStatusRetry({batchId,checkingReturn,active});
+        return;
+      }
+      if (!mounted.current) return;
+      setStatusRetry(null);
+      if (b.paymentCheckOnly || (checkingReturn && (b.status === "awaiting_payment" || b.status === "issuing"))) {
+        b = await api("confirm", { batchId }).catch(() => b);
+      }
+      await progress(b);
+    });
+  }
+
   useEffect(() => {
     let returningBatch: string | null = null;
     const checkingReturn = paymentReturn && !resumedPayment.current;
@@ -558,14 +583,7 @@ export function ReviewPanel({
       } catch {}
     }
     const batchId = returningBatch || active;
-    if (!batchId) return;
-    void work(async () => {
-      let b = await api("status", { batchId });
-      if (b.paymentCheckOnly || (checkingReturn && (b.status === "awaiting_payment" || b.status === "issuing"))) {
-        b = await api("confirm", { batchId }).catch(() => b);
-      }
-      await progress(b);
-    });
+    if (batchId) checkPaymentStatus(batchId, checkingReturn);
   }, [active, p.id, paymentReturn]);
 
   // A sibling tab may have canceled or completed the currently displayed
@@ -775,9 +793,12 @@ export function ReviewPanel({
   return (
     <>
       {frozen && <div id="wed-locked-review" className="wed-notice" role="status">
-        {batch?.paymentCheckOnly || (paymentReturn && active && !batch) ? <>
+        {statusRetry && statusRetry.active === active && !batch ? <>
+          We couldn’t check your payment yet. Please don’t pay again.{" "}
+          <button type="button" disabled={busy}
+            onClick={() => checkPaymentStatus(statusRetry.batchId, statusRetry.checkingReturn)}>Check payment status</button>
+        </> : batch?.paymentCheckOnly || (paymentReturn && active && !batch) ? <>
           We’re checking your payment. Please don’t pay again.{" "}
-          {!batch && !busy && <button type="button" onClick={() => location.reload()}>Check payment status</button>}
         </> : active && canResumeCheckout === false ? <>
           This checkout can’t be resumed here. Your cards are saved.{" "}
           {actor.role === "owner" && !batch && !p.paymentReconciliationRequired &&

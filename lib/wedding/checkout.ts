@@ -700,8 +700,7 @@ export async function getWeddingBatch(actor: Payer, id: string) {
   return firestoreDb.runTransaction(async (tx) => {
     const { project } = await assertWeddingActorInTransaction(tx, actor, "edit");
     const batch = await fetchBatch(tx, id, actor.projectId);
-    if (["preparing", "ready", "issuing", "awaiting_payment"].includes(batch.status) ||
-        (batch.status === "canceling" && batch.paymentIntentId && batch.actorId === actor.actorId)) {
+    if (["preparing", "ready", "issuing", "awaiting_payment", "canceling"].includes(batch.status)) {
       await assertWeddingActorInTransaction(tx, actor, "pay");
       assertBatchPayer(batch, actor);
       if (paymentCheckOnly(project, batch, actor.actorId)) {

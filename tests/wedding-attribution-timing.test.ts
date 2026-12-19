@@ -42,6 +42,7 @@ function sourceNode(file:string,match:(node:ts.Node)=>boolean) {
 }
 const cleanup=sourceNode('components/wedding/WeddingWorkspace.tsx',node=>ts.isArrowFunction(node)&&node.getText().startsWith('() => {\n    if (location.hash)'));
 const progress=sourceNode('components/wedding/ReviewPanel.tsx',node=>ts.isFunctionDeclaration(node)&&node.name?.text==='progress');
+const checkStatus=sourceNode('components/wedding/ReviewPanel.tsx',node=>ts.isFunctionDeclaration(node)&&node.name?.text==='checkPaymentStatus');
 const recovery=sourceNode('components/wedding/ReviewPanel.tsx',node=>ts.isArrowFunction(node)&&node.getText().startsWith('() => {\n    let returningBatch:'));
 async function main() {
   for(const path of ['/thank-you/wedding','/thank-you/kids-birthday','/send/group','/send/group/christmas-thank-you']) {
@@ -82,9 +83,9 @@ async function main() {
   const batch={batchId:'wb_return',studioProfile:'wedding',currency:'usd',paymentMode:'live',status:'awaiting_payment',capturedCents:0,quote:{count:2}};
   let settledPromise:Promise<unknown>|undefined;
   const context:any={sessionStorage:{getItem:()=>batch.batchId},paymentReturn:true,resumedPayment:{current:false},active:batch.batchId,p:{id:'wp_synthetic'},mounted:{current:true},
-    setBatch:()=>{},clearPaymentReturn:()=>{},stagingReviewOnly:false,fireWeddingBrowserPurchase:browser.fire,trackWeddingFunnelEvent:()=>{},refresh:async()=>{},notify:()=>{},weddingReceiptPaymentStatus:()=>'',isSettledStatus:(status:string)=>status==='held',
+    setBatch:()=>{},setStatusRetry:()=>{},clearPaymentReturn:()=>{},stagingReviewOnly:false,fireWeddingBrowserPurchase:browser.fire,trackWeddingFunnelEvent:()=>{},refresh:async()=>{},notify:()=>{},weddingReceiptPaymentStatus:()=>'',isSettledStatus:(status:string)=>status==='held',
     api:async(action:string)=>{calls.push(action);return action==='status'?batch:{...batch,status:'held',capturedCents:1800};},work:(fn:()=>Promise<unknown>)=>{settledPromise=fn();}};
-  vm.createContext(context);vm.runInContext(compile(progress+`\n(${recovery})();`),context);await settledPromise;
+  vm.createContext(context);vm.runInContext(compile(progress+"\n"+checkStatus+`\n(${recovery})();`),context);await settledPromise;
   assert.deepEqual(calls,['status','confirm']);assert.equal(browser.calls.length,0);
   browser.advance(500);browser.attach();browser.advance(500);assert.equal(browser.calls.length,3);
   await context.progress({...batch,status:'failed'});assert.equal(browser.calls.length,3,'Failed status never queues a purchase');

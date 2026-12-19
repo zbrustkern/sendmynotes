@@ -815,9 +815,29 @@ async function main() {
       await assert.rejects(C.confirmWeddingPayment(actor,batchId));
       await ref.update({checkoutRevocationRequestedFor:null});
       // A simultaneous expiry sweep can already be checking for cancellation.
-      await C.weddingBatchRef(batchId).update({status:"canceling"});
-      assert.equal((await C.getWeddingBatch(actor,batchId)).status,"reconciliation");
-      await C.weddingBatchRef(batchId).update({status:"awaiting_payment"});
+      const canceling=C.weddingBatchRef(batchId);
+      await canceling.update({status:"canceling",buyerEmail:"payer@example.com"});
+      const editor:WeddingActor={...actor,actorId:"other",role:"editor",verified:false,
+        uid:null,canPay:false,sessionId:randomUUID()};
+      const member=ref.collection("members").doc(editor.actorId);
+      await member.set({id:editor.actorId,role:"editor",uid:null,canPay:false,revoked:false});
+      await db.collection("weddingSessions").doc(editor.sessionId!).set({
+        projectId:actor.projectId,actorId:editor.actorId,expiresAt:Date.now()+86400000,revoked:false,
+      });
+      await assert.rejects(C.getWeddingBatch(editor,batchId),{status:403});
+      await member.update({uid:"other-uid",canPay:true});
+      await assert.rejects(C.getWeddingBatch({...editor,uid:"other-uid",verified:true,canPay:true},batchId),{status:409});
+      await ref.update({checkoutRevocationRequestedFor:actor.actorId});
+      await canceling.update({paymentIntentId:null});
+      await assert.rejects(C.getWeddingBatch(actor,batchId),{status:409});
+      await ref.update({checkoutRevocationRequestedFor:null});
+      await canceling.update({paymentIntentId:pi.id});
+      const check=await C.getWeddingBatch(actor,batchId);
+      assert.equal(check.status,"reconciliation");
+      assert.ok("paymentCheckOnly" in check && check.paymentCheckOnly);
+      assert.equal(check.checkoutEnabled,false);
+      assert.equal(check.buyerEmail,null);
+      await canceling.update({status:"awaiting_payment"});
       pi.status="succeeded";pi.amount_received=pi.amount;
       assert.equal((await C.confirmWeddingPayment(actor,batchId)).status,"held");
       assert.equal((await C.confirmWeddingPayment(actor,batchId)).status,"held");

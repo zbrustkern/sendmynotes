@@ -10,7 +10,7 @@ async function run() {
       const page = await browser.newPage({...devices["iPhone 13"], serviceWorkers:"block"});
       page.setDefaultTimeout(20000);
       const errors = [];
-      let full = false, late = false, checked = 0, locked = false, failSave = 0, statusReads = 0, snapshot;
+      let failedChecks = 0, full = false, late = false, checked = 0, locked = false, failSave = 0, statusReads = 0, snapshot;
       const studio = path.includes("group") ? "corporate" : path.includes("kids") ? "kids" : "wedding";
       page.on("pageerror", e => errors.push(e.message));
       await page.route("**/*", async route => {
@@ -30,6 +30,11 @@ async function run() {
           if(late){
             const action=route.request().postDataJSON().action;
             assert.ok(["status","confirm"].includes(action));
+            assert.equal(route.request().postDataJSON().batchId,"wb_fixture");
+            if(action==="status" && failedChecks<2) {
+              failedChecks++;
+              return route.fulfill({status:503,json:{error:"Temporary test interruption"}});
+            }
             if(action==="confirm") checked++;
             return route.fulfill({json:{status:"reconciliation",paymentCheckOnly:true,batchId:"wb_fixture",paymentMode:"stripe_test",
               quote:{count:5,baseCents:4500,totalCents:4500,mailingCents:0,lines:[],bands:[]}}});
@@ -47,7 +52,7 @@ async function run() {
         if (locked && url.pathname === "/api/wedding/project") {
           if (url.searchParams.has("checkoutStatus")) return route.fulfill({json:{
             links:[{label:"Studio",path}]}});
-          return route.fulfill({json:{...snapshot,canResumeCheckout:true,project:{...snapshot.project,activeBatchId:"wb_fixture"}}});
+          return route.fulfill({json:{...snapshot,canResumeCheckout:!late,project:{...snapshot.project,activeBatchId:"wb_fixture"}}});
         }
         if (url.pathname.startsWith("/api/") && url.pathname !== "/api/wedding/project") return route.abort();
         return route.continue();
@@ -109,8 +114,19 @@ async function run() {
       locked = true;
       late = true;
       await page.goto(host+path+"?return=payment",{waitUntil:"domcontentloaded"});
+      const retry=page.locator("#wed-locked-review").getByRole("button",{name:"Check payment status",exact:true});
+      for(let n=1;n<=2;n++){
+        await retry.waitFor();
+        assert.equal(failedChecks,n);
+        assert.match(await page.locator("#wed-locked-review").innerText(),/Please don’t pay again/);
+        assert.equal(await page.getByRole("button",{name:"Cancel checkout and keep editing"}).count(),0);
+        const response=page.waitForResponse(r=>r.url()===host+"/api/wedding/checkout" && r.request().postDataJSON().action==="status");
+        await retry.click();
+        assert.equal((await response).status(),n===1?503:200);
+      }
       await page.locator("#wed-batch-actions").getByRole("button",{name:"Check payment status",exact:true}).waitFor();
       assert.equal(checked,1);
+      assert.equal(await page.evaluate(()=>performance.getEntriesByType("navigation")[0].type),"navigate");
       assert.equal(await page.getByRole("button",{name:"Cancel checkout and keep editing"}).count(),0);
       late = false;
       await page.goto(host+"/thank-you",{waitUntil:"domcontentloaded"});
