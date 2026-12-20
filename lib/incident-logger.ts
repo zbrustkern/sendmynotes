@@ -137,6 +137,9 @@ export async function logIncident(params: LogIncidentParams): Promise<string> {
     await collection.doc(id).set(incident);
   }
 
+  // Studio warnings are grouped in Admin. Keep them out of the error stream
+  // and avoid looking up the global mail subscription on every browser retry.
+  if (incident.severity === "warning" && groupingKey?.startsWith("SYSTEM:studio-v1/")) return id;
   console.error(`[Incident Logged] [${incident.type}] ${incident.summary} (ID: ${id})`);
   const alertConfig = await getSystemConfig<{ alertEmail?: string }>("alerts");
   if (alertConfig?.alertEmail && incident.severity === "error" && isNewIncident) {

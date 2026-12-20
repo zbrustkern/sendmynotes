@@ -230,6 +230,9 @@ export interface DiscountCode {
 }
 
 export interface SystemIncident {
+  occurrenceCount?: number;
+  firstSeenAt?: number;
+  lastSeenAt?: number;
   id: string;
   type: "STRIPE" | "IMAGE_GEN" | "HANDWRYTTEN" | "WEBHOOK" | "SYSTEM" | "SECURITY";
   category?: "OPERATOR_ACTION" | "STUDIO_BILLING" | "CUSTOMER_RECOVERED" | "TRANSIENT";

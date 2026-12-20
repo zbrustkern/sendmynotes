@@ -565,6 +565,17 @@
       "implementation_commit": "6565a9b",
       "acceptance_status": "production_authorized_physical_device_unconfirmed",
       "evidence": "docs/sprints/evidence/SPRINT-0047/REVIEW.md"
+    },
+    {
+      "id": "SPRINT-0048",
+      "title": "Actionable studio failures in Admin",
+      "path": "docs/sprints/SPRINT-0048.md",
+      "status": "in_progress",
+      "updated_at": "2026-12-20",
+      "planning_base": "abea71e",
+      "release_target": "staging",
+      "acceptance_status": "staging_review_pending",
+      "evidence": "docs/sprints/evidence/SPRINT-0048/REVIEW.md"
     }
   ]
 }

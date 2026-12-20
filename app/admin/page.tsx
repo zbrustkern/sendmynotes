@@ -89,7 +89,10 @@ export default function AdminDashboardPage() {
   const [incidents, setIncidents] = useState<SystemIncident[]>([]);
   const [alertEmail, setAlertEmail] = useState("");
   const [newAlertEmail, setNewAlertEmail] = useState("");
-  const [loadingIncidents, setLoadingIncidents] = useState(false);
+  const [loadingIncidents, setLoadingIncidents] = useState(true);
+  const [incidentError, setIncidentError] = useState(false);
+  const [incidentReadAt, setIncidentReadAt] = useState<number | null>(null);
+  const incidentRequest = React.useRef(0);
   const [savingEmail, setSavingEmail] = useState(false);
   const [testingAlertEmail, setTestingAlertEmail] = useState(false);
   const [expandedIncidentId, setExpandedIncidentId] = useState<string | null>(null);
@@ -244,23 +247,33 @@ export default function AdminDashboardPage() {
   };
 
   const fetchIncidents = async () => {
+    const request = ++incidentRequest.current;
     setLoadingIncidents(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      const res = await fetch("/api/admin/incidents");
+      const res = await fetch("/api/admin/incidents", {cache:"no-store",signal:controller.signal});
+      if (request !== incidentRequest.current) return;
       if (res.status === 401) {
         setIsAuthenticated(false);
         return;
       }
-      if (res.ok) {
-        const data = await res.json();
-        setIncidents(data.incidents || []);
-        setAlertEmail(data.alertEmail || "");
-        setNewAlertEmail(data.alertEmail || "");
-      }
-    } catch (err) {
-      console.error("Error fetching incidents:", err);
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      if (request !== incidentRequest.current) return;
+      if (!Array.isArray(data?.incidents) || !data.incidents.every((row:SystemIncident) =>
+        row && typeof row.id === "string" && typeof row.summary === "string" &&
+        typeof row.resolved === "boolean" && Number.isFinite(row.createdAt))) throw new Error();
+      setIncidents(data.incidents);
+      setIncidentReadAt(Date.now());
+      setIncidentError(false);
+      setAlertEmail(data.alertEmail || "");
+      setNewAlertEmail(data.alertEmail || "");
+    } catch {
+      if (request === incidentRequest.current) setIncidentError(true);
     } finally {
-      setLoadingIncidents(false);
+      clearTimeout(timer);
+      if (request === incidentRequest.current) setLoadingIncidents(false);
     }
   };
 
@@ -701,7 +714,10 @@ export default function AdminDashboardPage() {
     );
   });
 
-  const unresolvedIncidents = incidents.filter((inc) => !inc.resolved);
+  const incidentNotice = loadingIncidents ? "Checking alerts…" : incidentError
+    ? (incidentReadAt ? "Stale alerts" : "Alerts unavailable") : null;
+  const unresolvedIncidents = incidents.filter((inc) => !inc.resolved)
+    .sort((a,b) => (b.lastSeenAt ?? b.createdAt) - (a.lastSeenAt ?? a.createdAt));
   const resolvedIncidents = incidents.filter((inc) => inc.resolved);
   const hasActiveAlerts = unresolvedIncidents.length > 0;
   const filteredIncidents =
@@ -877,13 +893,13 @@ export default function AdminDashboardPage() {
                     : "border-transparent text-stone-500 hover:text-stone-900 hover:border-stone-300 font-medium"
                 }`}
               >
-                {hasActiveAlerts ? (
+                {incidentNotice ? <span className="text-amber-800">{incidentNotice}</span> : hasActiveAlerts ? (
                   <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                 ) : (
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 )}
                 <span>Troubleshooting</span>
-                {hasActiveAlerts && (
+                {!incidentNotice && hasActiveAlerts && (
                   <span className="ml-0.5 py-0.5 px-1.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
                     {unresolvedIncidents.length}
                   </span>
@@ -904,7 +920,7 @@ export default function AdminDashboardPage() {
             <HandwryttenStatusWidget />
 
             {/* ACTIVE TROUBLESHOOTING ALERT CALLOUT */}
-            {hasActiveAlerts && (
+            {!incidentNotice && hasActiveAlerts && (
               <div className="p-3.5 sm:p-4 rounded-2xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-rose-900 text-xs">
                 <div className="flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
@@ -1889,14 +1905,14 @@ export default function AdminDashboardPage() {
                         hasActiveAlerts ? "text-rose-700" : "text-stone-900"
                       }`}
                     >
-                      {hasActiveAlerts ? (
+                      {incidentNotice ? null : hasActiveAlerts ? (
                         <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
                       ) : (
                         <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                       )}
                       <span>System Health &amp; Troubleshooting Feed</span>
                     </h2>
-                    {hasActiveAlerts ? (
+                    {incidentNotice ? <span role="status" className="text-xs text-amber-800">{incidentNotice}</span> : hasActiveAlerts ? (
                       <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
                         {unresolvedIncidents.length} Unresolved
                       </span>
@@ -1907,7 +1923,7 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
                   <p className="text-xs text-stone-500 mt-0.5">
-                    Diagnostic log and graceful error recovery for Stripe checkout, AI image generation, and Handwrytten fulfillment.
+                    Studio issues, payments, image generation and fulfillment.
                   </p>
                 </div>
 
@@ -2032,13 +2048,19 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* INCIDENTS LIST */}
-              {filteredIncidents.length === 0 ? (
+              {incidentError && !loadingIncidents && (
+                <div role="alert" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
+                  Couldn’t refresh alerts. {incidentReadAt && `Showing results from ${new Date(incidentReadAt).toLocaleString()}.`}{" "}
+                  <button type="button" className="font-semibold underline" onClick={fetchIncidents}>Retry</button>
+                </div>
+              )}
+              {filteredIncidents.length === 0 && incidentNotice ? null : filteredIncidents.length === 0 ? (
                 incidentFilter === "UNRESOLVED" ? (
                   <div className="text-center py-10 px-4 rounded-2xl bg-emerald-50/40 border border-emerald-100 space-y-2">
                     <ShieldCheck className="w-9 h-9 text-emerald-600 mx-auto" />
                     <p className="font-bold text-sm text-emerald-900">No Unresolved Errors</p>
                     <p className="text-xs text-emerald-700 max-w-md mx-auto">
-                      No open Stripe, AI image generation, or Handwrytten fulfillment incidents require attention right now.
+                      No open incidents were returned at the last check.
                     </p>
                     {resolvedIncidents.length > 0 && (
                       <div className="pt-1">
@@ -2200,6 +2222,13 @@ export default function AdminDashboardPage() {
                         <p className="font-semibold text-xs text-stone-800 mt-2">
                           {incident.summary}
                         </p>
+                        {typeof incident.metadata?.action === "string" && typeof incident.metadata?.issue === "string" && (
+                          <div className="mt-2 space-y-1 text-xs text-stone-700">
+                            <p>{incident.occurrenceCount ?? 1} {(incident.occurrenceCount ?? 1) === 1 ? "attempt" : "attempts"} · {String(incident.metadata.browser)} (reported) · {String(incident.metadata.build)}</p>
+                            <p>First seen {new Date(incident.firstSeenAt ?? incident.createdAt).toLocaleString()} · Last seen {new Date(incident.lastSeenAt ?? incident.createdAt).toLocaleString()}</p>
+                            <p className="font-semibold">{incident.metadata.action}</p>
+                          </div>
+                        )}
 
                         {incident.resolutionNote && (
                           <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-emerald-800 bg-emerald-50/80 border border-emerald-200/80 px-2.5 py-1 rounded-lg">

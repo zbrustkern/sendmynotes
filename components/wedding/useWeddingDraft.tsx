@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { requestFailed, studioAttempt } from "./diagnostic";
 import { errorMessage, WeddingRequestError } from "./client";
 
 /** Each mounted editor owns one row. A save always carries the revision the writer saw. */
@@ -9,6 +10,7 @@ export function useWeddingDraft<T extends object>(
   save: (value: T, base: number) => Promise<number>,
   confirmBeforeSave?: (value: T) => boolean,
   recoveryKey?: string,
+  issue?: "note" | "recipient",
 ) {
   const [value, setValue] = useState(initial);
   const [status, setStatus] = useState<
@@ -16,6 +18,7 @@ export function useWeddingDraft<T extends object>(
   >("saved");
   const [error, setError] = useState("");
   const [conflictCode, setConflictCode] = useState<string | undefined>();
+  const attempt = useRef(studioAttempt());
   const recovery = useRef(recoveryKey);
   recovery.current = recoveryKey;
   const persist = () => {
@@ -39,6 +42,7 @@ export function useWeddingDraft<T extends object>(
   server.current = { initial, revision };
   callback.current = save;
   useEffect(() => {
+    attempt.current = studioAttempt();
     if (!recoveryKey) return;
     dirty.current = false;
     base.current = revision;
@@ -82,6 +86,7 @@ export function useWeddingDraft<T extends object>(
       document.getElementById("wed-confirm-shared")?.focus();
       return false;
     }
+    const operation = attempt.current;
     const seq = generation.current,
       oldBase = base.current,
       current = local.current;
@@ -94,6 +99,10 @@ export function useWeddingDraft<T extends object>(
         dirty.current = seq !== generation.current;
         persist();
         if (mounted.current) {
+          if (!dirty.current && operation === attempt.current) {
+            operation.recovered();
+            attempt.current = studioAttempt();
+          }
           setStatus(dirty.current ? "dirty" : "saved");
           setError("");
           setConflictCode(undefined);
@@ -101,6 +110,8 @@ export function useWeddingDraft<T extends object>(
         return true;
       } catch (e) {
         if (mounted.current) {
+          if (issue && operation === attempt.current && seq === generation.current && requestFailed(e))
+            operation.blocked(issue);
           setError(errorMessage(e));
           setConflictCode(e instanceof WeddingRequestError ? e.code : undefined);
           setStatus(
@@ -168,6 +179,7 @@ export function useWeddingDraft<T extends object>(
     conflictCode,
     server: server.current.initial,
     useTheirs: () => {
+      attempt.current = studioAttempt();
       dirty.current = false;
       generation.current++;
       persist();

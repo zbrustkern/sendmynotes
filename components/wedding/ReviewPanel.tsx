@@ -1,4 +1,5 @@
 "use client";
+import { requestFailed, studioAttempt } from "./diagnostic";
 import { entryProfile, STUDIO_RATE_COPY } from "@/lib/wedding/profiles";
 import { EnvelopeProof } from "./CardFaces";
 import { OrderPolicyNotice } from "@/components/OrderPolicyNotice";
@@ -120,6 +121,7 @@ function PayForm({
   busy,
   stagingReviewOnly,
   confirm,
+  paymentFields,
   fail,
 }: {
   batch: Batch;
@@ -129,6 +131,7 @@ function PayForm({
   busy: boolean;
   stagingReviewOnly: boolean;
   confirm: () => Promise<void>;
+  paymentFields: (ready:boolean) => void;
   fail: (s: string) => void;
 }) {
   const stripe = useStripe(),
@@ -178,7 +181,8 @@ function PayForm({
       <strong>{dollars(batch.quote.totalCents)} total · {batch.quote.mailingCents ? "Mailing" : "U.S. postage"} and tax included</strong>
       <p>Enter the payer’s billing details. Link is optional; you can pay by card without a Link account.</p>
       <p>Receipt and private tracker: {batch.buyerEmail}</p>
-      <PaymentElement options={{defaultValues:{billingDetails:{name:""}}}} onReady={()=>setFieldsReady(true)} onLoadError={()=>{
+      <PaymentElement options={{defaultValues:{billingDetails:{name:""}}}} onReady={()=>{setFieldsReady(true);paymentFields(true);}} onLoadError={()=>{
+        paymentFields(false);
         setFieldsReady(false);
         fail("Payment fields could not load. Reload to resume your checkout.");
       }}/>
@@ -394,6 +398,13 @@ export function ReviewPanel({
     [error, setError] = useState("");
   const mounted = useRef(true);
   const resumedPayment = useRef(false);
+  const verification = useRef({batchId:"",attempt:studioAttempt()});
+  const formAttempt = useRef(studioAttempt());
+  const formStage = useRef<"checkout_open"|"checkout_resume">("checkout_open");
+  function paymentFields(ready:boolean) {
+    if (ready) formAttempt.current.recovered();
+    else formAttempt.current.blocked(formStage.current);
+  }
   const [statusRetry, setStatusRetry] = useState<{batchId:string; checkingReturn:boolean; active:string} | null>(null);
   const quoteSeqRef = useRef(0);
   const active = p.activeBatchId || null;
@@ -554,21 +565,31 @@ export function ReviewPanel({
   // redirect context because the workspace already removed Stripe query fields.
   function checkPaymentStatus(batchId:string, checkingReturn:boolean) {
     void work(async () => {
+      if (verification.current.batchId !== batchId) verification.current = {batchId,attempt:studioAttempt()};
+      const {attempt} = verification.current;
+      let confirming = false;
       let b: Batch;
       try {
         b = await api("status", { batchId });
+        if (!mounted.current) return;
+        if (b.paymentCheckOnly || (checkingReturn && (b.status === "awaiting_payment" || b.status === "issuing"))) {
+          confirming = true;
+          b = await api("confirm", { batchId });
+        }
       } catch (e) {
-        const temporary = e instanceof TypeError || (e instanceof WeddingRequestError &&
-          (e.status >= 500 || e.status === 408 || e.status === 429));
-        if (!temporary || !active) throw e;
-        if (mounted.current) setStatusRetry({batchId,checkingReturn,active});
+        if (!mounted.current) return;
+        if (requestFailed(e)) attempt.blocked(confirming ? "payment_confirm" : "payment_status");
+        else if (!(e instanceof WeddingRequestError && e.status === 429)) throw e;
+        if (!active) throw e;
+        // Never render the pre-confirmation batch on an ambiguous return.
+        setBatch(null);
+        setStatusRetry({batchId,checkingReturn,active});
         return;
       }
       if (!mounted.current) return;
       setStatusRetry(null);
-      if (b.paymentCheckOnly || (checkingReturn && (b.status === "awaiting_payment" || b.status === "issuing"))) {
-        b = await api("confirm", { batchId }).catch(() => b);
-      }
+      if (isSettledStatus(b.status) || b.status==="canceled" || (!checkingReturn && !b.paymentCheckOnly))
+        attempt.recovered();
       await progress(b);
     });
   }
@@ -642,19 +663,33 @@ export function ReviewPanel({
       ? key.startsWith("pk_test_")
       : key.startsWith("pk_live_");
     if (!keyValid || !b.clientSecret) {
+      paymentFields(false);
       throw new Error(
         stagingReviewOnly
           ? "A test payment form is currently unavailable."
           : "The payment form is currently unavailable. Please try again.",
       );
     }
-    setStripe(loadStripe(key));
+    const loading = loadStripe(key);
+    void loading.then(instance => { if (!instance && mounted.current) paymentFields(false); },
+      () => { if (mounted.current) paymentFields(false); });
+    setStripe(loading);
     setBatch({ ...targetBatch, ...b });
   }
 
   useEffect(() => {
     if (batch?.clientSecret) document.getElementById("wed-payment")?.scrollIntoView({ block: "start" });
   }, [batch?.clientSecret]);
+
+  async function startForm(stage:"checkout_open"|"checkout_resume", open:()=>Promise<void>) {
+    formStage.current = stage;
+    formAttempt.current = studioAttempt();
+    try { await open(); }
+    catch (error) {
+      if (mounted.current && requestFailed(error)) paymentFields(false);
+      throw error;
+    }
+  }
 
   async function continueToPayment() {
     const trimmedEmail = buyerEmail.trim();
@@ -1087,7 +1122,7 @@ export function ReviewPanel({
                   }
                   className="wed-primary"
                   id="wed-checkout"
-                  onClick={() => void work(continueToPayment)}
+                  onClick={() => void work(() => startForm("checkout_open",continueToPayment))}
                 >
                   {busy
                     ? "Preparing payment…"
@@ -1110,7 +1145,7 @@ export function ReviewPanel({
                   className="wed-primary"
                   disabled={busy}
                   id="wed-checkout"
-                  onClick={() => void work(() => openPaymentForm(batch))}
+                  onClick={() => void work(() => startForm("checkout_resume",() => openPaymentForm(batch)))}
                 >
                   {stagingReviewOnly
                     ? "Resume test payment"
@@ -1131,6 +1166,7 @@ export function ReviewPanel({
                   stagingReviewOnly={stagingReviewOnly}
                   fail={setError}
                   confirm={confirm}
+                  paymentFields={paymentFields}
                 />
               </Elements>
             )}
@@ -1153,9 +1189,10 @@ export function ReviewPanel({
                   disabled={busy}
                   onClick={() =>
                     void work(async () => {
-                      await progress(
-                        await api("confirm", { batchId: batch.batchId }),
-                      );
+                      const result = await api("confirm", { batchId: batch.batchId });
+                      if (verification.current.batchId===batch.batchId && isSettledStatus(result.status))
+                        verification.current.attempt.recovered();
+                      await progress(result);
                     })
                   }
                 >

@@ -57,6 +57,7 @@ function harness(initial = complete(), locked = false) {
     formatAddress: (value: any) => [value.envelopeName, value.address?.address1, value.address?.city, value.address?.state, value.address?.zip, value.address?.country].filter(Boolean).join("\n"),
   };
   const modules: Record<string, any> = {
+    "./diagnostic": require("../components/wedding/diagnostic"),
     "@/lib/wedding/import-wording": importWording,
     "@/lib/wedding/recipient-review": review, react, "react/jsx-runtime": { jsx: (type: any, props: any) => ({ type, props }), jsxs: (type: any, props: any) => ({ type, props }) },
     "./client": clients, "@/lib/wedding/domain": domain, "@/lib/wedding/profiles": profiles,

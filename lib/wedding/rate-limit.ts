@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { firestoreDb } from '../firebase-admin';
 import { WeddingError } from './server';
 
-export type WeddingRateLimitBucket = 'start' | 'sample' | 'artwork' | 'import' | 'recovery_email';
+export type WeddingRateLimitBucket = 'start' | 'sample' | 'artwork' | 'import' | 'recovery_email' | 'diagnostic';
 
 interface BucketConfig {
   prefix: string;
@@ -13,6 +13,7 @@ interface BucketConfig {
 }
 
 const BUCKET_CONFIG: Record<WeddingRateLimitBucket, BucketConfig> = {
+  diagnostic: {prefix:'wedding_diagnostic',limit:12,windowMs:60_000,message:'Report limit reached.'},
   sample: {prefix:'wedding_sample',limit:6,windowMs:60_000,message:'Sample projects are busy. Try again in a minute.'},
   start: {
     prefix: 'wedding_start',

@@ -151,6 +151,19 @@ async function main(){
       assert.equal((await compose({presetId:'unlisted-preset'})).status,404);
       assert.equal((await compose({assetId:saved.assetId,orientation:'diagonal'})).status,400);
     });
+    await test('only bound unexpired server failures surface as unavailable rendering',async()=>{
+      for (const status of [503,429,499,400]) {
+        const id='proof-failure-'+status;
+        await seed(id);
+        const failing=createWeddingArtworkService({db,objects:store,assertRuntime:()=>{},now:()=>now,storageEnv:'staging',
+          process:async()=>{throw new WeddingArtworkError('fixture','Failed',status);}});
+        await assert.rejects(failing.compose(id,'preset-holiday-tree',{orientation:'portrait'},{proofJobId:id}),code('fixture'));
+        await assert.rejects(failing.proofStatus(id,id,{}),code(status===503?'proof_render_failed':'proof_unavailable'));
+        await assert.rejects(failing.proofStatus(foreign,id,{}),code('proof_unavailable'));
+        await db.collection('weddingArtworkJobs').doc('staging_'+id).update({pendingExpiresAt:now-1});
+        await assert.rejects(failing.proofStatus(id,id,{}),code('proof_unavailable'));
+      }
+    });
     await test('a lost compose response can be read again only by its actor for the same project and edits', async()=>{
       const sheet='synthetic-lost-proof';
       await seed(sheet);

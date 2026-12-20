@@ -23,7 +23,8 @@ import {
   weddingFontCssFamily,
   weddingFontDisplayName,
 } from "@/lib/wedding/fonts";
-import { requestCardProof } from "./proof-request";
+import { requestFailed, studioAttempt } from "./diagnostic";
+import { ProofExhausted, requestCardProof } from "./proof-request";
 import { ReturnAddress, useReturnAddress } from "./ReturnAddress";
 import {
   needsJpegCopy,
@@ -50,6 +51,7 @@ const activityLabels = {
 } as const;
 type Activity = keyof typeof activityLabels;
 
+type PreparedProof = { key:string; proof:Asset; recovered:boolean; attempt:ReturnType<typeof studioAttempt> };
 type Asset = { assetId: string; url: string; orientation?: FoldedOrientation; composition?:ArtworkComposition; warning?:string; sourcePresetId?:string };
 
 // Focus and mobile sticky actions can move over the front when the current step is reselected.
@@ -100,7 +102,7 @@ export function CardPanel({
   useEffect(()=>{const viewport=window.visualViewport;const update=()=>setViewportHeight(viewport?.height || window.innerHeight);update();viewport?.addEventListener('resize',update);window.addEventListener('resize',update);return ()=>{viewport?.removeEventListener('resize',update);window.removeEventListener('resize',update);};},[]);
   const [tool,setTool] = useState<'Crop'|'Format'|'Text'|'Preview card'|'Change image'|null>(null);
   const [showTrim,setShowTrim] = useState(false);
-  const [proofView,setProofView] = useState<{key:string;proof:Asset}|null>(null);
+  const [proofView,setProofView] = useState<PreparedProof|null>(null);
   const [replacementFailed,setReplacementFailed]=useState(false);
   const [loadedFront,setLoadedFront]=useState("");
   const controls=useRef<HTMLDivElement>(null);
@@ -147,7 +149,7 @@ export function CardPanel({
   }, [error]);
   const proofRequest = useRef<AbortController | null>(null);
   useEffect(() => () => proofRequest.current?.abort(), [p.id]);
-  const prepared = useRef<{key: string; proof: Asset} | null>(null);
+  const prepared = useRef<PreparedProof | null>(null);
   const [letteringReady, setLetteringReady] = useState(false);
   useEffect(()=>{ void loadCoverLettering().then(()=>setLetteringReady(true)).catch(()=>setError("Lettering preview is unavailable. Your final front can still be prepared.")); },[]);
   useEffect(()=>{if(!asset)setOrientation(savedFormat);},[savedFormat,asset]);
@@ -322,10 +324,17 @@ export function CardPanel({
       const sourceField=weddingArtworkPreset(source.assetId) ? {presetId:source.assetId} : {assetId:source.assetId};
       const controller = new AbortController();
       proofRequest.current = controller;
+      const requestId = crypto.randomUUID();
+      const attempt = studioAttempt(requestId);
       try {
-        const proof = await requestCardProof({...sourceField,...crop}, controller.signal);
+        const {proof,recovered} = await requestCardProof({...sourceField,...crop}, controller.signal, requestId);
         if (controller.signal.aborted) return;
-        prepared.current={key,proof};
+        prepared.current={key,proof,recovered,attempt};
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof ProofExhausted) attempt.blocked("proof_timeout");
+        else if (requestFailed(error)) attempt.blocked("proof_render");
+        throw error;
       } finally {
         if (proofRequest.current === controller) proofRequest.current = null;
       }
@@ -374,8 +383,16 @@ export function CardPanel({
         <h2>Your card preview</h2>
         <div ref={preview} id="wed-artwork-proof" className="wed-editor-preview" tabIndex={-1}>
           <CardFaces key={tool==='Preview card' ? `proof-${visibleProof?.assetId || p.cover.id}` : 'editing'} orientation={asset ? orientation : savedFormat} show={tool==='Preview card'?undefined:'Front'} trimGuide={tool==='Text' && showTrim} front={safePreview(tool==='Preview card' ? (visibleProof?.url || p.cover.url) : (asset?.url || p.cover.url))} note={sampleNote} font={p.handwriting} caption={tool==='Preview card' && visibleProof ? "Card proof · review before saving" : asset && modified ? "Live preview" : "Saved card front"}
-            onFrontLoad={()=>{if(tool==="Preview card" && visibleProof)setLoadedFront(visibleProof.url);}}
-            onFrontError={()=>{setLoadedFront("");setError("The front could not load. Reload or choose a different image to try again.");}}
+            onFrontLoad={()=>{
+              if(tool==="Preview card" && visibleProof && proofView && prepared.current===proofView) {
+                setLoadedFront(visibleProof.url);
+                proofView.attempt.recovered(proofView.recovered ? "proof_timeout" : undefined);
+              }
+            }}
+            onFrontError={()=>{
+              if(tool==="Preview card" && visibleProof && proofView && prepared.current===proofView)
+                proofView.attempt.blocked("proof_image");
+              setLoadedFront("");setError("The front could not load. Reload or choose a different image to try again.");}}
             frontOverlay={asset && previewSource && !(tool==='Preview card' && (visibleProof || !modified)) ? <CropSurface active={tool==='Crop' && !busy && sourceSize.width>1} crop={crop} source={sourceSize} onChange={applyCrop}>
               <img key={sourceUrl} draggable={false} src={sourceUrl} alt="Live preview of your card front" onError={()=>setError("This image could not load. Your draft is kept. Retry by choosing another tool, or reload to try again.")} onLoad={e=>setSourceSize({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})} style={{width:`${imageWidth}%`,height:`${imageHeight}%`,left:`${(100-imageWidth)*(1+(fit === "contain" ? 0 : x))/2}%`,top:`${(100-imageHeight)*(1+(fit === "contain" ? 0 : y))/2}%`}} />
               {letteringSvg && <span className="wed-live-lettering" aria-label={lettering} dangerouslySetInnerHTML={{__html:letteringSvg}} />}

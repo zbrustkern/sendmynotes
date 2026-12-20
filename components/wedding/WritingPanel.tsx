@@ -272,7 +272,7 @@ export function WritingPanel(props: WritingProps) {
       return (r.project as Project).revision;
     },
     value => affectedCount(value) > 0,
-    `smn-wording:${p.id}:shared:${template}`,
+    `smn-wording:${p.id}:shared:${template}`, "note",
   );
   useEffect(
     () =>
@@ -1048,7 +1048,7 @@ function RowWriter({
       return (r.households as Person[]).find((h) => h.id === row.id)!.revision;
     },
     undefined,
-    `smn-wording:${p.id}:row:${row.id}`,
+    `smn-wording:${p.id}:row:${row.id}`, "note",
   );
   useEffect(() => {
     register(draft.flush);

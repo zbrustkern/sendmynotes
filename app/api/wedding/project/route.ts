@@ -1,3 +1,4 @@
+import { reportCreationFailure } from "@/lib/wedding/diagnostic-server";
 import { untouchedSample, untouchedEmptyProject } from "@/lib/wedding/examples";
 import { weddingCheckoutHint } from "@/lib/wedding/resume";
 import { NextResponse } from 'next/server';
@@ -80,6 +81,7 @@ export async function GET(req:Request) {
   }catch(error){return weddingErrorResponse(error);}
 }
 export async function POST(req:Request) {
+  let creating: Record<string,unknown> | undefined;
   const stale: string[]=[];
   const clean=(response:NextResponse)=>{for(const name of stale)response.cookies.set(name,'',{path:projectPath,maxAge:0});return response;};
   try {
@@ -128,6 +130,7 @@ export async function POST(req:Request) {
     }
     if(body.action==='create'){
       await enforceWeddingNetworkRateLimit(req,body.sample===true?'sample':'start');
+      creating=body;
       // Retrying the initial request with its cookie resumes the existing project.
       if(weddingCookie(req)&&body.new!==true){try{return weddingJson(await weddingState(await requireWeddingActor(req)));}catch(error){if(!(error instanceof WeddingError)||!['unauthorized','session_expired','not_found'].includes(error.code))throw error;}}
       if(body.new===true && body.keepCurrent!==true && body.previousProjectId && weddingCookie(req)) {
@@ -232,5 +235,9 @@ export async function POST(req:Request) {
       default:throw new WeddingError('invalid_action','Choose a supported project action.');
     }
     return weddingJson({...await weddingState(await requireWeddingActor(req)),...extra,testActivity:Boolean(actor.founderCohort||actor.pilot||isFounderDevice(req))});
-  }catch(error){return clean(weddingErrorResponse(error));}
+  }catch(error){
+    const response=clean(weddingErrorResponse(error));
+    if(creating && response.status>=500) reportCreationFailure(req,creating);
+    return response;
+  }
 }

@@ -130,7 +130,7 @@ export function createWeddingArtworkService(deps:Dependencies) {
       return await attach(projectId,result,composition,jobId,ctx,sourcePresetId);
     } catch(error) {
       const e=error as {status?:number;code?:string};
-      await jobRef(jobId).set({verdict:!e.status||e.status>=500||e.status===429||e.status===499?'retryable':'rejected',code:e.code||'processing_failed',completedAt:now()},{merge:true});
+      await jobRef(jobId).set({verdict:!e.status||e.status>=500||e.status===429||e.status===499?'retryable':'rejected',code:e.code||'processing_failed',renderFailed:!e.status||e.status>=500,completedAt:now()},{merge:true});
       throw error;
     } finally {
       // Cleanup failure leaves a durable seven-day cleanup record; never turn a
@@ -147,7 +147,12 @@ export function createWeddingArtworkService(deps:Dependencies) {
       const job=(await jobRef(jobId).get()).data();
       if (!job) return null;
       if (job.projectId!==projectId || job.jobId!==jobId || job.policy!==ARTWORK_POLICY ||
-          job.pendingExpiresAt<=now() || !['pending','accepted_for_import'].includes(job.verdict)) {
+          !(job.pendingExpiresAt>now())) {
+        throw new WeddingArtworkError('proof_unavailable','We couldn’t load your proof. Your edits are here. Choose Review card proof again.',409);
+      }
+      if(job.verdict==='retryable' && job.renderFailed===true)
+        throw new WeddingArtworkError('proof_render_failed','We couldn’t prepare your proof. Your edits are here. Choose Review card proof again.',503);
+      if(!['pending','accepted_for_import'].includes(job.verdict)) {
         throw new WeddingArtworkError('proof_unavailable','We couldn’t load your proof. Your edits are here. Choose Review card proof again.',409);
       }
       if (job.verdict==='pending') return null;

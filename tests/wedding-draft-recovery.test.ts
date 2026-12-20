@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 const compile = (path:string) => ts.transpileModule(fs.readFileSync(path,'utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-class WeddingRequestError extends Error { constructor(message:string,readonly status:number,readonly code?:string){super(message);} }
+import {WeddingRequestError} from "../components/wedding/client";
+import {requestFailed} from "../components/wedding/diagnostic";
 function harness(storage=new Map<string,string>()) {
   const slots:any[]=[], effects:(()=>void)[]=[];
   let cursor=0, revision=1, initial={closing:'Warmly,\nTaylor'}, fail:Error|undefined, pending:((n:number)=>void)|undefined, delayed=false;
@@ -14,15 +15,38 @@ function harness(storage=new Map<string,string>()) {
     useCallback(fn:any,deps:any[]){const i=cursor++,prev=slots[i];if(!prev||deps.some((d,n)=>d!==prev.deps[n]))slots[i]={fn,deps};return slots[i].fn;},
     useEffect(fn:any,deps:any[]){const i=cursor++,prev=slots[i];if(!prev||deps.some((d,n)=>d!==prev.deps[n]))effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()};});},
   };
+  const reports:string[]=[];
+  const diagnostic={requestFailed, studioAttempt:()=>{
+    let blocked=false;
+    return {blocked:()=>{if(!blocked) reports.push("blocked");blocked=true;},recovered:()=>{if(blocked)reports.push("recovered");}};
+  }};
   const exports:any={};
-  vm.runInNewContext(compile('components/wedding/useWeddingDraft.tsx'),{exports,module:{exports},require:(name:string)=>name==='react'?react:name==='./client'?{WeddingRequestError,errorMessage:(e:Error)=>e.message}:{jsx:(type:any,props:any)=>({type,props}),jsxs:(type:any,props:any)=>({type,props})},sessionStorage:{getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v),removeItem:(k:string)=>storage.delete(k)},window:{addEventListener(){},removeEventListener(){}},document:{getElementById:()=>null},setTimeout:(fn:()=>void)=>{timers.set(++timer,fn);return timer;},clearTimeout:(id:number)=>timers.delete(id)});
+  vm.runInNewContext(compile('components/wedding/useWeddingDraft.tsx'),{exports,module:{exports},require:(name:string)=>name==='react'?react:name==='./diagnostic'?diagnostic:name==='./client'?{WeddingRequestError,errorMessage:(e:Error)=>e.message}:{jsx:(type:any,props:any)=>({type,props}),jsxs:(type:any,props:any)=>({type,props})},sessionStorage:{getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v),removeItem:(k:string)=>storage.delete(k)},window:{addEventListener(){},removeEventListener(){}},document:{getElementById:()=>null},setTimeout:(fn:()=>void)=>{timers.set(++timer,fn);return timer;},clearTimeout:(id:number)=>timers.delete(id)});
   const save=(value:any,base:number)=>{calls.push({value,base});if(fail)throw fail;if(delayed)return new Promise<number>(resolve=>pending=resolve);return Promise.resolve(base+1);};
-  function render(runEffects=true){cursor=0;const draft=exports.useWeddingDraft(initial,revision,save,undefined,'wording:p:row');if(runEffects)while(effects.length)effects.shift()!();return draft;}
+  function render(runEffects=true){cursor=0;const draft=exports.useWeddingDraft(initial,revision,save,undefined,'wording:p:row','note');if(runEffects)while(effects.length)effects.shift()!();return draft;}
   render();
-  return {render,calls,storage,exports,delay(){delayed=true;},resolve(n:number){delayed=false;pending!(n);},fail(e?:Error){fail=e;},server(n:number,value=initial){revision=n;initial=value;},unmount(){for(const s of slots)s?.cleanup?.();}};
+  return {render,reports,calls,storage,exports,delay(){delayed=true;},resolve(n:number){delayed=false;pending!(n);},fail(e?:Error){fail=e;},server(n:number,value=initial){revision=n;initial=value;},unmount(){for(const s of slots)s?.cleanup?.();}};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function main(){
+  const retry=harness();
+  retry.render().update({closing:"Changed"});
+  for (const error of [new Error("blank"),new Error("duplicate"),new WeddingRequestError("later",429)]) {
+    retry.fail(error);
+    await retry.render().flush();
+  }
+  assert.deepEqual(retry.reports,[]);
+  retry.fail(new WeddingRequestError("unavailable",503));
+  await retry.render().flush();
+  await retry.render().flush();
+  retry.fail();
+  await retry.render().flush();
+  assert.deepEqual(retry.reports,["blocked","recovered"]);
+  retry.render().update({closing:"New edit"});
+  retry.fail(new WeddingRequestError("unavailable",503));
+  await retry.render().flush();
+  retry.render().useTheirs();
+  assert.deepEqual(retry.reports,["blocked","recovered","blocked"]);
   for(const newline of ['\n','\r\n']){
     const h=harness(), closing='With gratitude,'+newline+'Taylor';
     h.render().update({closing});

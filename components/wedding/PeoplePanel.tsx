@@ -587,6 +587,7 @@ function PersonForm({
       return (next.households as Person[]).find((h) => h.id === row.id)!
         .revision;
     },
+    undefined, undefined, "recipient",
   );
   useEffect(() => {
     register.current = draft.flush;

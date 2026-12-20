@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import {WeddingRequestError} from '../components/wedding/client';
+import {requestFailed} from '../components/wedding/diagnostic';
 import * as domain from '../lib/wedding/domain';
 import * as pricing from '../lib/wedding-pricing';
 import * as profiles from '../lib/wedding/profiles';
@@ -23,7 +25,9 @@ function harness() {
   useState(v:any){const i=cursor++;if(!(i in slots))slots[i]=typeof v==='function'?v():v;return [slots[i],(n:any)=>slots[i]=typeof n==='function'?n(slots[i]):n];},
   useEffect(fn:any,deps:any[]){const i=cursor++,prev=slots[i];if(!prev||!deps||deps.some((d,n)=>d!==prev.deps[n]))effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()};});}
  };
- const client={isReady:domain.weddingRowReady,noteFor:domain.resolveWeddingNote,dollars:(n:number)=>'$'+(n/100).toFixed(2),pluralize:(n:number,s:string)=>`${n} ${s}${n===1?'':'s'}`,errorMessage:(e:Error)=>e.message,
+ const issues:string[]=[];
+ const diagnostic={requestFailed,studioAttempt:()=>({blocked:(issue:string)=>issues.push(issue),recovered:()=>{}})};
+ const client={WeddingRequestError,isReady:domain.weddingRowReady,noteFor:domain.resolveWeddingNote,dollars:(n:number)=>'$'+(n/100).toFixed(2),pluralize:(n:number,s:string)=>`${n} ${s}${n===1?'':'s'}`,errorMessage:(e:Error)=>e.message,
   postWedding:async(path:string,body:any)=>{calls.push({path,...body});if(body.action==='rememberSelection') {
    if(failSave)throw Error('stale');
    if(delayed)return new Promise(resolve=>{delayed=resolve;});
@@ -32,18 +36,25 @@ function harness() {
   if(body.action==='cancel'){state={...state,project:{...state.project,activeBatchId:null},reviewSelectionVersion:state.reviewSelectionVersion+1,reviewSelection:[{id:'A',revision:1}]};return {batchId:body.batchId,status:'canceled'};}
   if(body.action==='quote')return {quote:{id:'quote',count:body.selection.length,lines:body.selection.map((r:any)=>({householdId:r.id,expectedRevision:r.revision})),totalCents:body.selection.length*900,bands:[],baseCents:body.selection.length*900,mailingCents:0}};
   if(body.action==='status')return {batchId:body.batchId,status:'ready',buyerEmail:'confirmed@example.test',quote:{id:'frozen',count:1,lines:[{householdId:'A',expectedRevision:1}],totalCents:900,bands:[],baseCents:900,mailingCents:0}};
+  if(['pay','reserve'].includes(body.action))throw new WeddingRequestError("Temporary failure",503);
   throw Error('Unexpected action '+body.action);
  }};
  const noop=()=>{};
- const modules:any={react,'react/jsx-runtime':{jsx:(type:any,props:any)=>({type,props}),jsxs:(type:any,props:any)=>({type,props})},'./client':client,'@/lib/wedding/domain':domain,'@/lib/wedding-pricing':pricing,'@/lib/wedding/profiles':profiles,'@/lib/wedding/receipt-status':receipt,'@/context/AuthContext':{useAuth:()=>({})},'./ReturnAddress':{useReturnAddress:()=>({value:project.returnAddress,dirty:false,flush:async()=>true}),returnAddressIssue:()=>null},'./CardPanel':{handFont:()=>''},'@stripe/stripe-js':{loadStripe:noop},'@stripe/react-stripe-js':{PaymentElement:'payment-element',useStripe:()=>({confirmPayment:async()=>{paymentCalls++;await tick();return paymentResult;}}),useElements:()=>({})},'./CardFaces':{},'@/components/OrderPolicyNotice':{},'@/lib/stats/social-client':{},'@/lib/wedding/attribution-client':{}};
+ const modules:any={'./diagnostic':diagnostic,react,'react/jsx-runtime':{jsx:(type:any,props:any)=>({type,props}),jsxs:(type:any,props:any)=>({type,props})},'./client':client,'@/lib/wedding/domain':domain,'@/lib/wedding-pricing':pricing,'@/lib/wedding/profiles':profiles,'@/lib/wedding/receipt-status':receipt,'@/context/AuthContext':{useAuth:()=>({})},'./ReturnAddress':{useReturnAddress:()=>({value:project.returnAddress,dirty:false,flush:async()=>true}),returnAddressIssue:()=>null},'./CardPanel':{handFont:()=>''},'@stripe/stripe-js':{loadStripe:noop},'@stripe/react-stripe-js':{PaymentElement:'payment-element',useStripe:()=>({confirmPayment:async()=>{paymentCalls++;await tick();return paymentResult;}}),useElements:()=>({})},'./CardFaces':{},'@/components/OrderPolicyNotice':{},'@/lib/stats/social-client':{readSocialAttribution:noop},'@/lib/wedding/attribution-client':{readWeddingAttributionPayload:noop}};
  const exports:any={};
  vm.runInNewContext(code,{exports,module:{exports},require:(name:string)=>{assert(name in modules,name);return modules[name];},console,window:{addEventListener:(n:string,fn:any)=>listeners[n]=fn,removeEventListener:noop},document:{visibilityState:'visible',addEventListener:(n:string,fn:any)=>listeners[n]=fn,removeEventListener:noop,getElementById:()=>null},location:{search:'',origin:'https://example.test',pathname:'/group'},URLSearchParams,requestAnimationFrame:(fn:any)=>fn(),sessionStorage:{removeItem:(k:string)=>storage.delete(k),getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v)},setTimeout:(fn:any)=>{timers.set(++timer,fn);return timer;},clearTimeout:(id:number)=>timers.delete(id)});
  const props:any={state,receiptEmail:{current:'wrong-project@example.test'},refresh:async()=>{await tick();render();},registerFlush:()=>noop,notify:noop,signIn:noop,mutate:noop,purchasingOpen:true};
  function render(){cursor=0;props.state=state;tree=exports.ReviewPanel(props);while(effects.length)effects.shift()!();return tree;}
  function button(text:string){const b=nodes(render()).find(n=>n.type==='button'&&label(n)===text);assert(b,text);assert(!b.props.disabled,text+' disabled');return b;}
- return {calls,storage,render,button,get paymentCalls(){return paymentCalls;},paymentSuccess(){paymentResult={};},renderPay(){cursor=0;tree=exports.TestPayForm({batch:{batchId:'b',buyerEmail:'confirmed@example.test',quote:{count:1,totalCents:900,lines:[{householdId:'A'}]}},recipients:people,projectId:'p',busy:false,stagingReviewOnly:true,confirm:async()=>calls.push({action:'confirmed'}),fail:(message:string)=>calls.push({action:'error',message})});return tree;},listeners,get tree(){return tree;},get state(){return state;},setState(s:any){state=s;render();render();},async click(text:string){button(text).props.onClick();await tick();await tick();render();render();},async timers(){for(const [id,fn]of timers){timers.delete(id);fn();}await tick();render();},delaySave(){delayed=()=>{};},resolveSave(version:number){delayed?.({reviewSelectionVersion:version});delayed=undefined;},failSave(){failSave=true;},unmount(){for(const slot of slots)slot?.cleanup?.();}};
+ return {issues,calls,storage,render,button,get paymentCalls(){return paymentCalls;},paymentSuccess(){paymentResult={};},renderPay(){cursor=0;tree=exports.TestPayForm({paymentFields:noop,batch:{batchId:'b',buyerEmail:'confirmed@example.test',quote:{count:1,totalCents:900,lines:[{householdId:'A'}]}},recipients:people,projectId:'p',busy:false,stagingReviewOnly:true,confirm:async()=>calls.push({action:'confirmed'}),fail:(message:string)=>calls.push({action:'error',message})});return tree;},listeners,get tree(){return tree;},get state(){return state;},setState(s:any){state=s;render();render();},async click(text:string){button(text).props.onClick();await tick();await tick();render();render();},async timers(){for(const [id,fn]of timers){timers.delete(id);fn();}await tick();render();},delaySave(){delayed=()=>{};},resolveSave(version:number){delayed?.({reviewSelectionVersion:version});delayed=undefined;},failSave(){failSave=true;},unmount(){for(const slot of slots)slot?.cleanup?.();}};
 }
 async function main(){
+ const start=harness();start.render();
+ await start.click("Select all 3 ready");await start.timers();
+ nodes(start.tree).find(n=>n.props.id==="wed-receipt-email").props.onChange({target:{value:"qa@example.invalid"}});
+ start.render();
+ await start.click("Continue to secure checkout — $27.00");
+ assert.deepEqual(start.issues,["checkout_open"]);
  const h=harness();h.render();
  assert.equal(nodes(h.tree).filter(n=>n.type==='input'&&n.props.type==='checkbox'&&n.props.checked).length,0,'Legacy tab storage cannot select cards');
  assert.equal(nodes(h.tree).find(n=>n.props.id==='wed-receipt-email').props.value,'','Another project receipt cannot leak');
@@ -70,6 +81,8 @@ async function main(){
  assert(label(locked.tree).includes('This checkout keeps your chosen cards together'));
  assert.equal(nodes(locked.tree).find(n=>n.props.id==='wed-receipt-email'),undefined);
  assert.equal(locked.storage.get('smn-receipt-v1:p:owner'),'confirmed@example.test');
+ await locked.click('Resume payment');
+ assert.deepEqual(locked.issues,["checkout_resume"]);
  await locked.click('Cancel checkout and keep editing');
  assert(label(locked.tree).includes('Checkout canceled. Your cards are available to edit.'));
  assert(!label(locked.tree).includes('may have changed in another tab'));

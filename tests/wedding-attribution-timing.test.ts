@@ -1,3 +1,5 @@
+import { WeddingRequestError } from '../components/wedding/client';
+import { studioAttempt, requestFailed } from '../components/wedding/diagnostic';
 import { policyHarness } from './support/marketing-policy-browser';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -82,7 +84,7 @@ async function main() {
   const browser=purchaseHarness();const calls:string[]=[];
   const batch={batchId:'wb_return',studioProfile:'wedding',currency:'usd',paymentMode:'live',status:'awaiting_payment',capturedCents:0,quote:{count:2}};
   let settledPromise:Promise<unknown>|undefined;
-  const context:any={sessionStorage:{getItem:()=>batch.batchId},paymentReturn:true,resumedPayment:{current:false},active:batch.batchId,p:{id:'wp_synthetic'},mounted:{current:true},
+  const context:any={studioAttempt,requestFailed,WeddingRequestError,verification:{current:{batchId:"",attempt:studioAttempt()}},sessionStorage:{getItem:()=>batch.batchId},paymentReturn:true,resumedPayment:{current:false},active:batch.batchId,p:{id:'wp_synthetic'},mounted:{current:true},
     setBatch:()=>{},setStatusRetry:()=>{},clearPaymentReturn:()=>{},stagingReviewOnly:false,fireWeddingBrowserPurchase:browser.fire,trackWeddingFunnelEvent:()=>{},refresh:async()=>{},notify:()=>{},weddingReceiptPaymentStatus:()=>'',isSettledStatus:(status:string)=>status==='held',
     api:async(action:string)=>{calls.push(action);return action==='status'?batch:{...batch,status:'held',capturedCents:1800};},work:(fn:()=>Promise<unknown>)=>{settledPromise=fn();}};
   vm.createContext(context);vm.runInContext(compile(progress+"\n"+checkStatus+`\n(${recovery})();`),context);await settledPromise;
@@ -94,14 +96,17 @@ async function main() {
   context.resumedPayment.current=false;
   context.api=async(action:string)=>{
     calls.push(action);
-    if(action==="confirm")throw new Error("status pending");
+    if(action==="confirm")throw new WeddingRequestError("status pending",503);
     return {...batch,status:"reconciliation",paymentCheckOnly:true};
   };
-  let pending:any;
+  let pending:any, retry:any;
+  context.setStatusRetry=(v:any)=>{retry=v;};
   context.setBatch=(b:any)=>{pending=b;};
   vm.runInContext(compile(`(${recovery})();`),context);await settledPromise;
   assert.deepEqual(calls,['status','confirm','status','confirm']);
-  assert.equal(pending.paymentCheckOnly,true);
+  assert.equal(pending,null,"Never expose a stale batch after confirmation is interrupted");
+  assert.equal(retry.batchId,batch.batchId);
+  assert.equal(retry.checkingReturn,true);
   assert.equal(browser.calls.length,3);
   // Public directory links preserve each Google ID without carrying capability parameters.
   const linkSource=compile(fs.readFileSync('components/wedding/WeddingLink.tsx','utf8'));

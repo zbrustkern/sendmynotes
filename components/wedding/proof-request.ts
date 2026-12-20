@@ -1,6 +1,7 @@
 import { weddingRequest, WeddingRequestError } from "./client";
 import type { WeddingArtworkSelection } from "@/lib/wedding/artwork";
 
+export class ProofExhausted extends Error {}
 const retryMessage = "We couldn’t load your proof. Your edits are still here. Choose Review card proof again.";
 
 function transient(error: unknown) {
@@ -10,8 +11,7 @@ function transient(error: unknown) {
 
 // A proxy error can arrive while the server is still preparing the proof.
 // Only the first request can create artwork. Subsequent requests check that exact job.
-export async function requestCardProof(input: Record<string, unknown>, signal: AbortSignal) {
-  const requestId = crypto.randomUUID();
+export async function requestCardProof(input: Record<string, unknown>, signal: AbortSignal, requestId = crypto.randomUUID()) {
   const delays = [0, 400, 900, 1600, 2500, 3600, 5000];
   for (const delay of delays) {
     if (signal.aborted) break;
@@ -28,7 +28,7 @@ export async function requestCardProof(input: Record<string, unknown>, signal: A
       });
       if (result && "assetId" in result && /^art_[a-f0-9]{64}$/.test(result.assetId) &&
           result.url === "/api/wedding/artwork?id=" + result.assetId && result.orientation === input.orientation) {
-        return result;
+        return { proof:result, requestId, recovered:delay !== 0 };
       }
       // Empty or truncated success responses are also ambiguous. Never accept a fallback image.
     } catch (error) {
@@ -38,5 +38,6 @@ export async function requestCardProof(input: Record<string, unknown>, signal: A
       signal.removeEventListener("abort", abort);
     }
   }
-  throw new Error(retryMessage);
+  if (signal.aborted) throw new DOMException("Proof request canceled", "AbortError");
+  throw new ProofExhausted(retryMessage);
 }

@@ -9,13 +9,17 @@ async function run() {
     for (const path of paths) {
       const page = await browser.newPage({...devices["iPhone 13"], serviceWorkers:"block"});
       page.setDefaultTimeout(20000);
-      const errors = [];
+      const errors = [], reports = [];
       let failedChecks = 0, full = false, late = false, checked = 0, locked = false, failSave = 0, statusReads = 0, snapshot;
       const studio = path.includes("group") ? "corporate" : path.includes("kids") ? "kids" : "wedding";
       page.on("pageerror", e => errors.push(e.message));
       await page.route("**/*", async route => {
         const url = new URL(route.request().url());
         if (url.origin !== host || url.pathname === "/favicon.ico") return route.abort();
+        if (url.pathname === "/api/wedding/diagnostic") {
+          reports.push(route.request().postDataJSON());
+          return route.fulfill({status:503});
+        }
         if (failSave && url.pathname === "/api/wedding/project" && route.request().method() === "POST" &&
           route.request().postDataJSON()?.action === "saveProject") {
           return route.fulfill({status:failSave,json:{error:"Temporary QA save failure"}});
@@ -35,7 +39,12 @@ async function run() {
               failedChecks++;
               return route.fulfill({status:503,json:{error:"Temporary test interruption"}});
             }
-            if(action==="confirm") checked++;
+            if(action==="confirm"){
+              checked++;
+              if(checked===1) return route.fulfill({status:503,json:{error:"Confirm interrupted"}});
+              return route.fulfill({json:{status:"held",batchId:"wb_fixture",paymentMode:"stripe_test",
+                quote:{count:5,baseCents:4500,totalCents:4500,mailingCents:0,lines:[],bands:[]}}});
+            }
             return route.fulfill({json:{status:"reconciliation",paymentCheckOnly:true,batchId:"wb_fixture",paymentMode:"stripe_test",
               quote:{count:5,baseCents:4500,totalCents:4500,mailingCents:0,lines:[],bands:[]}}});
           }
@@ -115,6 +124,7 @@ async function run() {
       late = true;
       await page.goto(host+path+"?return=payment",{waitUntil:"domcontentloaded"});
       const retry=page.locator("#wed-locked-review").getByRole("button",{name:"Check payment status",exact:true});
+      const interrupted=page.waitForResponse(r=>r.url()===host+"/api/wedding/checkout" && r.request().postDataJSON().action==="confirm" && r.status()===503);
       for(let n=1;n<=2;n++){
         await retry.waitFor();
         assert.equal(failedChecks,n);
@@ -124,8 +134,16 @@ async function run() {
         await retry.click();
         assert.equal((await response).status(),n===1?503:200);
       }
-      await page.locator("#wed-batch-actions").getByRole("button",{name:"Check payment status",exact:true}).waitFor();
+      await interrupted;
+      await retry.waitFor();
       assert.equal(checked,1);
+      assert.equal(await page.getByRole("button",{name:/Resume (test )?payment|Cancel checkout/}).count(),0);
+      const recovery=page.waitForResponse(r=>r.url()===host+"/api/wedding/diagnostic" && r.request().postDataJSON().outcome==="recovered");
+      await retry.click();
+      await recovery;
+      assert.equal(checked,2);
+      assert.deepEqual(reports.map(r=>[r.issue,r.outcome]),[["payment_status","blocked"],["payment_status","recovered"]]);
+      assert.equal(reports[0].operationId,reports[1].operationId);
       assert.equal(await page.evaluate(()=>performance.getEntriesByType("navigation")[0].type),"navigate");
       assert.equal(await page.getByRole("button",{name:"Cancel checkout and keep editing"}).count(),0);
       late = false;
