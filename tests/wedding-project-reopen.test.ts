@@ -11,10 +11,11 @@ async function main(){
   vm.runInNewContext(code,{exports,module:{exports},Headers,location:{pathname:'/send/group'},require:(name:string)=>{
     if(name==='@/lib/wedding/domain')return domain;
     if(name==='@/lib/wedding/profiles')return profiles;
+    if(name==='@/lib/wedding/diagnostic')return {studioBrowserHeaders:()=>({"x-smn-browser":"Instagram"})};
     if(name==='@/lib/firebase-client')return {getFirebaseAuth:()=>({currentUser:null})};
     throw Error(name);
   },fetch:async(path:string,init:any)=>{
-    const body=JSON.parse(init.body||'{}'), expected=init.headers.get('x-smn-project');calls.push({body,expected,studio:init.headers.get('x-smn-studio')});
+    const body=JSON.parse(init.body||'{}'), expected=init.headers.get('x-smn-project');calls.push({body,expected,browser:init.headers.get('x-smn-browser'),studio:init.headers.get('x-smn-studio')});
     if(expected && expected!==cookieProject)return {ok:false,status:409,json:async()=>({code:'project_switched',error:'Another tab switched projects.'})};
     if(body.action==='restoreProject'){assert.equal(body.projectId,'group');cookieProject='group';return {ok:true,json:async()=>({project:{id:'group'}})};}
     return {ok:true,json:async()=>({project:{id:cookieProject}})};
@@ -29,6 +30,10 @@ async function main(){
   assert(calls.every(c=>c.studio==='corporate'));
   await exports.postWedding('checkout',{action:'restoreProject',projectId:'group'});
   assert.equal(calls[3].expected,'group','Only the authenticated project restore endpoint can omit the current-project header');
+  assert(calls.every(c=>c.browser===null));
+  await exports.postWedding('project',{action:'create'});
+  assert.equal(calls[4].browser,'Instagram');
+  assert.equal(calls[4].expected,'group');
   console.log('PASS wrong-project write rejection, original-ID restore, retained studio scope and subsequent project/revision fences (mock transport)');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
