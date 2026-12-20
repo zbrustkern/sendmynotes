@@ -22,6 +22,7 @@ async function check(browser, label, userAgent) {
     const req = route.request(), target = new URL(req.url());
     if (target.origin !== host || target.pathname==="/favicon.ico") return route.abort();
     if (target.pathname==="/api/wedding/diagnostic") {
+      assert.equal(req.headers()["x-smn-browser"],label);
       reports.push(req.postDataJSON());
       return route.fulfill({status:204});
     }

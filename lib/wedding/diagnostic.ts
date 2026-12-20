@@ -1,3 +1,18 @@
+// Hosting proxies may replace the original user agent. Pass only a coarse,
+// untrusted hint, never the UA itself or a persistent device identifier.
+export function browserFamily(ua: string) {
+  if (/Instagram/i.test(ua)) return "Instagram";
+  if (/FBAN|FBAV|FB_IAB/i.test(ua)) return "Facebook";
+  if (/Version\/.*Safari\//.test(ua) && !/Chrome|CriOS|Android/.test(ua)) return "Safari";
+  return "Unknown";
+}
+
+export function studioBrowserHeaders(): Record<string,string> {
+  if (typeof navigator === "undefined") return {};
+  const family = browserFamily(navigator.userAgent);
+  return family === "Unknown" ? {} : {"x-smn-browser": family};
+}
+
 // One closed code describes both the step and the failure. No browser-supplied copy.
 export const studioIssues = {
   create: ["Project could not start", "Check project creation and storage availability."],

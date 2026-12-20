@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { logIncident } from "../incident-logger";
-import { studioIssues, type StudioObservation } from "./diagnostic";
+import { browserFamily, studioIssues, type StudioObservation } from "./diagnostic";
 import { studioProfileId } from "./profiles";
 import { isWeddingFounderCohortRequest, isWeddingStagingRuntime, requestStudio } from "./server";
 
@@ -22,9 +22,10 @@ function context(req: Request, occasion: unknown) {
   const profile = studioProfileId(requestStudio(req));
   const studio = profile === "corporate" ? (occasion === "christmas-thank-you" ? "Christmas thank-yous" : "Group")
     : profile === "kids" ? "Kids’ birthday" : "Wedding";
-  const ua = req.headers.get("user-agent") || "";
-  const browser = /Instagram/i.test(ua) ? "Instagram" : /FBAN|FBAV|FB_IAB/i.test(ua) ? "Facebook"
-    : /Version\/.*Safari\//.test(ua) && !/Chrome|CriOS|Android/.test(ua) ? "Safari" : "Unknown";
+  const family = browserFamily(req.headers.get("user-agent") || "");
+  const hint = req.headers.get("x-smn-browser");
+  const browser = family === "Unknown" && (hint === "Instagram" || hint === "Facebook" || hint === "Safari")
+    ? hint : family;
   const build = process.env.K_REVISION?.match(/-(build-\d{4}-\d{2}-\d{2}-\d+)$/)?.[1] ?? "unknown";
   const environment = isWeddingStagingRuntime() ? "staging" : "production";
   return {studio, browser, build, environment};

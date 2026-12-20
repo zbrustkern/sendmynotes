@@ -2,6 +2,10 @@
 
 **December 20, 2026 · [Plan](../../SPRINT-0048.md) · Code baseline `abea71e` · Staging only**
 
+## First staging pass
+
+The offline CI suite, TypeScript, Chrome and WebKit passed on the first candidate. Admin browser fixtures covered failed reads, stale refresh, grouped displays and a valid empty queue. Staging build `build-2026-12-20-001` served `47b43be` at 100% traffic. Two controlled WebKit attempts in the Christmas studio sent one quiet recovery after two polls and one Admin warning after all six polls. The hosting path gave both events an unknown browser family. The follow-up sends an optional coarse hint for project starts and authenticated observations. The server accepts only Instagram, Facebook or Safari when its own classification is unknown. It never stores the original user agent in the incident.
+
 ## How to use the feed
 
 Open [staging Troubleshooting](https://staging.sendmynotes.com/admin?tab=incidents) and check the latest unresolved group. Match the build, studio, browser hint and time to a controlled reproduction. Try the displayed next step. Only existing trusted errors remain eligible for critical mail. A warning means a sender encountered a blocker. It cannot establish abandonment, a failed charge, unique customers or lost revenue.

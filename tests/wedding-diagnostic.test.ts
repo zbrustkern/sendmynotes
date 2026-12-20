@@ -48,7 +48,9 @@ async function run() {
   await post(base);
   await project.update({attribution:null});
   assert.equal((await rows()).length,0);
-  for(let i=0;i<10;i++) assert.equal((await post(base)).status,204);
+  // First observation arrives through a proxy that replaces the original UA.
+  assert.equal((await post(base,{"user-agent":"proxy","x-smn-browser":"Instagram"})).status,204);
+  for(let i=0;i<9;i++) assert.equal((await post(base)).status,204);
   assert.equal((await rows())[0].occurrenceCount,1);
   await post({...base,operationId:randomUUID()});
   await post({...base,outcome:"recovered"});
@@ -66,8 +68,9 @@ async function run() {
   assert.equal((await rows()).length,2);
   for (const profile of ["wedding","kids","corporate"] as const) {
     const identity={...owner,...await createWeddingProject(randomUUID(),false,{profile})};
-    assert.equal((await post({...base,issue:"recipient",operationId:randomUUID()},{},identity,profile)).status,204);
+    assert.equal((await post({...base,issue:"recipient",operationId:randomUUID()},{"user-agent":"proxy","x-smn-browser":"untrusted value"},identity,profile)).status,204);
   }
+  assert.ok((await rows()).filter(r=>r.metadata.issue==="recipient").every(r=>r.metadata.browser==="Unknown"));
   assert.deepEqual(new Set((await rows()).map(r=>r.metadata.studio)),new Set(["Christmas thank-yous","Group","Kids’ birthday","Wedding"]));
   await recordObservation({studio:"Wedding",browser:"Unknown",environment:"staging",build:"unknown"},
     {issue:"create",outcome:"blocked",operationId:randomUUID()});

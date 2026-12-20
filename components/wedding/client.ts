@@ -1,3 +1,4 @@
+import {studioBrowserHeaders} from "@/lib/wedding/diagnostic";
 import {studioProfileFromPath} from '@/lib/wedding/profiles';
 import { getFirebaseAuth } from "@/lib/firebase-client";
 
@@ -146,7 +147,7 @@ export async function weddingRequest<T>(
 export function postWedding<T>(path: string, body: Record<string, unknown>) {
   return weddingRequest<T>(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(path==="project" && body.action==="create" ? studioBrowserHeaders() : {}) },
     body: JSON.stringify(body),
   }, path === "project" && body.action === "restoreProject");
 }

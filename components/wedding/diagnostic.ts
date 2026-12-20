@@ -1,5 +1,5 @@
 import { resolveConsentState } from "@/lib/journey-identity";
-import type { BrowserIssue } from "@/lib/wedding/diagnostic";
+import { studioBrowserHeaders, type BrowserIssue } from "@/lib/wedding/diagnostic";
 import { authHeaders, WeddingRequestError } from "./client";
 
 export function requestFailed(error: unknown) {
@@ -17,7 +17,7 @@ async function send(issue: BrowserIssue, operationId: string, outcome: "blocked"
   try {
     await fetch("/api/wedding/diagnostic", {
       method:"POST", credentials:"same-origin", referrerPolicy:"no-referrer",
-      headers:{...headers,"Content-Type":"application/json"},
+      headers:{...headers,...studioBrowserHeaders(),"Content-Type":"application/json"},
       signal:controller.signal, body:JSON.stringify({issue,operationId,outcome}),
     });
   } finally { clearTimeout(timer); }
