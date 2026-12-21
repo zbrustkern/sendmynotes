@@ -578,8 +578,10 @@ export function ReviewPanel({
         }
       } catch (e) {
         if (!mounted.current) return;
+        // Confirmation can return 409 while the payment is still settling.
+        const pending = confirming && e instanceof WeddingRequestError && e.status === 409;
         if (requestFailed(e)) attempt.blocked(confirming ? "payment_confirm" : "payment_status");
-        else if (!(e instanceof WeddingRequestError && e.status === 429)) throw e;
+        else if (!pending && !(e instanceof WeddingRequestError && e.status === 429)) throw e;
         if (!active) throw e;
         // Never render the pre-confirmation batch on an ambiguous return.
         setBatch(null);
