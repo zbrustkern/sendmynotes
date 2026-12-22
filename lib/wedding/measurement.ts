@@ -44,6 +44,8 @@ export function isPrivateStudioEntry(
   fragment = "",
 ): boolean {
   if (path === STUDIO_RECEIPT_PATH) return true;
+  // Recipient pages stay private after the one-time fragment is stripped.
+  if (path.endsWith("/address") && measuredStudioFromPath(path.slice(0, -"/address".length)) !== "unknown") return true;
   return measuredStudioFromPath(path) !== "unknown" &&
     (query.get("return") === "payment" || query.has("payment_intent_client_secret") ||
       new URLSearchParams(fragment.replace(/^#/, "")).has("wedding"));
