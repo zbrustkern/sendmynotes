@@ -13,6 +13,8 @@ const selected = [
   "attribution.attributionV2.schemaVersion", "attribution.attributionV2.firstObservedMissingReason",
   "attribution.attributionV2.currentSessionMissingReason",
   ...["source","medium","campaign","provenance","reason","referrerHost"].map(k=>"attribution.attributionV2.currentSessionTouch."+k),
+  "attribution.attributionV2.consentState", "socialAttribution.restricted",
+  "socialAttribution.last.observedAt", "socialAttribution.last.landingPath", "socialAttribution.last.external",
   "socialAttribution.state", "socialAttribution.last.utmSource", "socialAttribution.last.utmMedium",
   "isRedacted", "settledAt", "multiSend.version", "multiSend.kind", "multiSend.manifestComplete",
   "purchaseMeasurement.itemCount", "studioProfile", "projectId", "quote.count", "quote.totalCents",

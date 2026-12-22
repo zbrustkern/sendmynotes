@@ -1,7 +1,48 @@
 // This contract is independent of the 90-day ads attribution cache.
 export const SOCIAL_WINDOW_MS = 30 * 86_400_000;
 
+// Keep only the inputs needed to reclassify a later external entry. Never store
+// click IDs, arbitrary labels or paid campaign/content strings in this snapshot.
+const sources = ["google","googleads","google_ads","facebook","fb","meta","instagram","email","newsletter","mail","bing","yahoo","duckduckgo","baidu","yandex"] as const;
+const mediums = ["cpc","ppc","paid_social","paidsocial","paid_search","paidsearch","paid","display","banner","cpv","cpm","email","e-mail","newsletter","organic","seo","social","social_media","social-media","social-network"] as const;
+const clicks = ["none","google","meta","email","conflict"] as const;
+interface ExternalEntry {
+  source: typeof sources[number] | "other";
+  medium: typeof mediums[number] | "other";
+  click: typeof clicks[number];
+}
+
+function label<T extends string>(allowed: readonly T[], value: unknown): T | "other" {
+  const input = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return allowed.find(v => v === input) ?? "other";
+}
+
+function cleanExternal(raw: unknown): ExternalEntry {
+  const value = raw as Partial<ExternalEntry> | null;
+  return {
+    source: label(sources, value?.source),
+    medium: label(mediums, value?.medium),
+    click: clicks.find(c => c === value?.click) ?? "conflict",
+  };
+}
+
+const googleKeys = ["gclid","gbraid","wbraid"];
+const emailKeys = ["email_click_id","emailClickId"];
+const entryKeys = ["utm_source","utm_medium","utm_campaign","utm_content","utm_term","fbclid",...googleKeys,...emailKeys];
+
+function externalEntry(query: URLSearchParams): ExternalEntry {
+  const google = googleKeys.some(k => /^[a-zA-Z0-9._~-]{1,255}$/.test(query.get(k)?.trim() ?? ""));
+  const meta = Boolean(query.get("fbclid")?.trim());
+  const email = emailKeys.some(k => query.get(k)?.trim());
+  const conflict = entryKeys.some(k => query.getAll(k).length > 1) || [google,meta,email].filter(Boolean).length > 1;
+  return cleanExternal({
+    source: query.get("utm_source"), medium: query.get("utm_medium"),
+    click: conflict ? "conflict" : google ? "google" : meta ? "meta" : email ? "email" : "none",
+  });
+}
+
 export interface SocialTouch {
+  external?: ExternalEntry;
   utmSource: "instagram" | "facebook" | "other";
   utmMedium: "organic_social" | "other";
   utmCampaign: string;
@@ -43,7 +84,7 @@ function cleanTouch(raw: unknown, now: number): SocialTouch | undefined {
   const path = safeSocialPath(landingPath);
   if (!path || typeof observedAt !== "number" || !Number.isSafeInteger(observedAt)
     || observedAt > now + 300_000 || observedAt <= now - SOCIAL_WINDOW_MS) return;
-  if (utmSource === "other" && utmMedium === "other") return otherTouch(path, observedAt);
+  if (utmSource === "other" && utmMedium === "other") return otherTouch(path, observedAt, (raw as Record<string, unknown>).external);
   if ((utmSource !== "instagram" && utmSource !== "facebook") || utmMedium !== "organic_social") return;
   return {
     utmSource, utmMedium, utmCampaign: safeSocialSlug(utmCampaign), utmContent: safeSocialSlug(utmContent),
@@ -51,8 +92,8 @@ function cleanTouch(raw: unknown, now: number): SocialTouch | undefined {
   };
 }
 
-function otherTouch(landingPath: string, observedAt: number): SocialTouch {
-  return { utmSource: "other", utmMedium: "other", utmCampaign: "other", utmContent: "other", landingPath, observedAt };
+function otherTouch(landingPath: string, observedAt: number, external?: unknown): SocialTouch {
+  return { ...(external === undefined ? {} : {external: cleanExternal(external)}), utmSource: "other", utmMedium: "other", utmCampaign: "other", utmContent: "other", landingPath, observedAt };
 }
 
 export function sanitizeSocialAttribution(raw: unknown, now = Date.now()): SocialAttribution {
@@ -84,15 +125,15 @@ export function socialEntry(
   const one = (key: string) => query.getAll(key).length === 1 ? query.get(key) : null;
   const utmSource = one("utm_source");
   let last: SocialTouch;
-  if ((utmSource === "instagram" || utmSource === "facebook") && one("utm_medium") === "organic_social") {
+  const organic = (utmSource === "instagram" || utmSource === "facebook") && one("utm_medium") === "organic_social";
+  if (organic && ![...googleKeys,...emailKeys].some(key => query.get(key)?.trim())) {
     last = {
       utmSource, utmMedium: "organic_social", utmCampaign: safeSocialSlug(one("utm_campaign")),
       utmContent: safeSocialSlug(one("utm_content")), landingPath, observedAt: now,
     };
-  } else if (["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "gclid", "wbraid", "gbraid", "fbclid"]
-    .some(key => query.has(key))) {
+  } else if (entryKeys.some(key => query.has(key))) {
     // Preserve the role and age of a superseding campaign without copying unrelated fields.
-    last = otherTouch(landingPath, now);
+    last = otherTouch(landingPath, now, organic ? null : externalEntry(query));
   } else {
     return { snapshot: valid.last ? valid : { state: "no_utm", landingPath } };
   }

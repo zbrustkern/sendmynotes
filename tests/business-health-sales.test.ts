@@ -210,6 +210,13 @@ test("bounded source projects safe fields, deduplicates lineages and joins 30+1 
   assert.deepEqual([r.period.captured_orders,r.period.cards_purchased,r.period.gross_cents,r.period.refund_cents,r.period.checkout_starts,r.period.payment_failed_events],[31,35,29700,900,1,1]);
   assert.equal(r.period.by_product.find(p=>p.product==="wedding")!.captured_orders,1);
   assert(masks.some(fields=>fields.length===1 && fields[0]==="profile"));
+  const purchaseMasks = masks.filter(fields=>fields.includes("socialAttribution.state"));
+  assert(purchaseMasks.length > 0);
+  for (const fields of purchaseMasks) {
+    for (const field of ["socialAttribution.last.external","socialAttribution.last.observedAt",
+      "socialAttribution.last.landingPath","attribution.attributionV2.consentState"]) assert(fields.includes(field),field);
+    assert(!fields.includes("socialAttribution"));
+  }
   assert(!masks.flat().some(k=>["quote","multiSend","multiSend.recipients","customerEmail","buyerEmail","sessionId"].includes(k)));
   assert(!JSON.stringify(r).includes("canary"));
   await assert.rejects(readBusinessPeriod(memoryDB(0,true).db,date,date,asOf,Date.now()+10000),/cap/);

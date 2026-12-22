@@ -2,7 +2,7 @@ import { classifyAttributionProperties } from "../attribution-classifier";
 import type { ReportReconciliationEntry } from "../contracts/admin-measurement-report";
 import type { SupplierCostAllocationRecord } from "../spend-and-cost-ledger";
 import { resolveWeddingBatchStudio } from "../wedding/measurement";
-import { captureExclusion, eventTime, adjustments, testParent, type Fact, type Parent, type Range } from "./social-report";
+import { purchaseTouchGroup, captureExclusion, eventTime, adjustments, testParent, type Fact, type Parent, type Range } from "./social-report";
 
 export const products = ["single", "multi_send", "wedding", "kids", "group", "unknown"] as const;
 export const channels = ["paid", "organic_search", "social_referral", "email_other", "direct_observed", "unknown"] as const;
@@ -51,8 +51,8 @@ export function captureParent(f: Fact) {
 function channel(p: SalesParent): Channel {
   const a = p.attribution;
   const v2 = a?.attributionV2;
-  if (p.isRedacted || a?.optOut || a?.gpc ||
-    [v2?.firstObservedMissingReason, v2?.currentSessionMissingReason].some(v => v === "consent_denied" || v === "gpc_restricted")) return "unknown";
+  const credit = purchaseTouchGroup(p);
+  if (credit) return credit;
   // The repository classifier spells the publishing medium "social".
   const normalize = (source: unknown, medium: unknown) =>
     (source === "instagram" || source === "facebook") && medium === "organic_social" ? "social" : medium;

@@ -576,6 +576,17 @@
       "release_target": "staging",
       "acceptance_status": "staging_review_pending",
       "evidence": "docs/sprints/evidence/SPRINT-0048/REVIEW.md"
+    },
+    {
+      "id": "SPRINT-0049",
+      "title": "Paid acquisition readiness",
+      "path": "docs/sprints/SPRINT-0049.md",
+      "status": "in_progress",
+      "updated_at": "2026-12-21",
+      "planning_base": "9027540",
+      "release_target": "staging",
+      "acceptance_status": "staging_review_pending_no_spend",
+      "evidence": "docs/sprints/evidence/SPRINT-0049/REVIEW.md"
     }
   ]
 }

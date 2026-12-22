@@ -509,6 +509,14 @@ async function verify() {
       store.weddingBatches.wb_winter={...sale,checkoutStartedAt:start,attribution,socialAttribution:other};
       assert.equal((await readWinter()).paid_attributed_orders.length,paid?1:0,JSON.stringify(attribution));
     }
+    // The more recent paid touch must survive both Firestore projections.
+    const latest = { ...other, last: { ...other.last, external: {source:"facebook",medium:"paid_social",click:"none"} } };
+    const entry = {source:"instagram",medium:"organic_social",provenance:"utm"};
+    store.weddingBatches.wb_winter={...sale,checkoutStartedAt:start,socialAttribution:latest,
+      attribution:{attributionV2:{schemaVersion:2,currentSessionTouch:entry}}};
+    const paidResult = await readWinter();
+    assert.equal(paidResult.paid_attributed_orders[0]?.batch_5plus,1);
+    assert.equal(paidResult.rows.some(r=>Reflect.get(r,"paid_orders") && r.bucket==="campaign"),false);
     store.weddingBatches.wb_winter={...sale,checkoutStartedAt:start,isRedacted:true};
     assert.equal((await readWinter()).rows.some(r=>Reflect.get(r,"paid_orders") && r.bucket==="campaign"),false);
   }

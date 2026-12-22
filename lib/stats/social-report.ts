@@ -1,5 +1,5 @@
 import { breakdown, countSale, orderStudio, studioFor, type StudioCounts } from "./social-economics";
-import { classifyAttributionProperties } from "../attribution-classifier";
+import { classifyAttributionEvidence, classifyAttributionProperties } from "../attribution-classifier";
 import {
   safeSocialPath,
   safeSocialSlug,
@@ -161,9 +161,26 @@ function coverage(range: Range, at?: number) {
 }
 function restricted(p: Parent) {
   const a = p.attribution, v = a?.attributionV2;
-  return p.isRedacted || a?.gpc || a?.optOut ||
+  return p.isRedacted || a?.gpc || a?.optOut || (p.socialAttribution as {restricted?:boolean} | undefined)?.restricted ||
     [v?.firstObservedMissingReason, v?.currentSessionMissingReason, v?.consentState]
       .some(reason => reason === "consent_denied" || reason === "denied" || reason === "gpc_restricted");
+}
+
+// V2 deliberately describes session entry. Purchase credit follows the last
+// qualifying campaign at reservation, even if the session ID did not change.
+// Old "other" snapshots have no evidence to override their original classifier.
+export function purchaseTouchGroup(p: Parent) {
+  if (restricted(p)) return "unknown";
+  const snapshot = sanitizeSocialAttribution(p.socialAttribution, Math.max(p.createdAt, p.checkoutStartedAt ?? 0));
+  if (snapshot.state === "tagged") return "social_referral";
+  const entry = snapshot.last?.external;
+  if (!entry) return undefined;
+  if (entry.click === "conflict") return "unknown";
+  return classifyAttributionEvidence({
+    entryObservation: "complete", source: entry.source, medium: entry.medium,
+    hasGoogleClickId: entry.click === "google", hasMetaClickId: entry.click === "meta",
+    hasEmailClickId: entry.click === "email",
+  }).group;
 }
 
 function dimension(p: Parent) {
@@ -543,7 +560,7 @@ export function socialReport(
       : get(base(dayFormat.format(eventTime(f)), "unknown"));
     if (!row) {
       // An explicit paid touch superseded organic credit. Never infer payment from fbclid.
-      if (p && !restricted(p) && classifyAttributionProperties(p.attribution).group === "paid") {
+      if (p && (purchaseTouchGroup(p) ?? classifyAttributionProperties(p.attribution).group) === "paid") {
         const excluded = captureExclusion(p, f, ambiguous.has(id));
         if (excluded && excluded !== "unresolved_orders") continue;
         const studio = breakdown(paidAttribution, orderStudio(p));
