@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { repairChangedOrder } from "@/lib/second-card/history-migration";
 import { firestoreDb, getOrderById, getOrdersCollection } from "@/lib/firebase-admin";
-import { getStripeClient } from "@/lib/stripe";
 import { contactEmailChoice, normalizeCheckoutEmail } from "@/lib/checkout-contact";
-import { sendDeferredAddressReceiptEmail, sendOrderPenningReceiptEmail } from "@/lib/email/transactional";
-import { claimReceiptEmailDelivery, finishReceiptEmailDelivery } from "@/lib/receipt-email-delivery";
+import { deliverPaidReceipt } from "@/lib/receipt-email-delivery";
 
 /** Commit the sender's email choice before Stripe confirmation using the order view capability. */
 export async function POST(req: NextRequest) {
@@ -53,8 +51,10 @@ export async function POST(req: NextRequest) {
     });
     if (paidRecovery && savedState.paymentIntentId) {
       const { processPaidOrder } = await import("@/lib/order-processor");
-      await processPaidOrder(orderId, savedState.paymentIntentId, email);
-      await sendRecoveredReceipt(orderId, email);
+      const result = await processPaidOrder(orderId, savedState.paymentIntentId, email);
+      if (result.success && email) {
+        await deliverPaidReceipt(orderId, email).catch(() => console.warn("[Checkout Contact] Recovery receipt delivery failed."));
+      }
     }
     return NextResponse.json({ success: true, contactEmailChoice: contactEmailChoice(email) });
   } catch (error) {
@@ -65,22 +65,5 @@ export async function POST(req: NextRequest) {
     if (message === "CONTACT_UPDATE_STALE") return NextResponse.json({ error: "Payment started while your email preference was being saved. Contact support before retrying." }, { status: 409 });
     console.error("[Checkout Contact] Could not commit contact preference:", error instanceof Error ? error.message : "unknown error");
     return NextResponse.json({ error: "We couldn't save your email preference. Please retry before paying." }, { status: 503 });
-  }
-}
-
-async function sendRecoveredReceipt(orderId: string, email: string) {
-  if (!email) return;
-  const refreshed = await claimReceiptEmailDelivery(orderId);
-  if (!refreshed) return;
-  const deferred = Boolean(refreshed.addressDeferred || refreshed.address_deferred || refreshed.status === "AWAITING_RECIPIENT_ADDRESS");
-  try {
-    const sent = deferred
-      ? await sendDeferredAddressReceiptEmail({ order: refreshed, customerEmail: email })
-      : await sendOrderPenningReceiptEmail({ order: refreshed, customerEmail: email });
-    if (!sent.success) throw new Error(sent.error || "The receipt email could not be queued.");
-    await finishReceiptEmailDelivery(orderId, deferred);
-  } catch (error) {
-    await finishReceiptEmailDelivery(orderId, deferred, error instanceof Error ? error.message : "unknown error");
-    console.error("[Checkout Contact] Recovery receipt delivery failed:", error instanceof Error ? error.message : "unknown error");
   }
 }

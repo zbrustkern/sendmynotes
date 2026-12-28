@@ -30,6 +30,14 @@ async function main() {
   const received = buildOrderReceipt(order, "address-received", origin);
   assert.match(received.subject, /^Address received/);
   assert.match(received.text, /no additional charge/);
+  for (const body of [received.text, received.html]) {
+    assert.match(body, /1–2 business days/);
+    assert.match(body, /2–7 business days/);
+  }
+  for (const status of ["DISPATCH_UNCERTAIN", "FAILED", "MAILED"] as const) {
+    const update = buildOrderReceipt({ ...order, status }, "address-received", origin);
+    assert.doesNotMatch(update.text + update.html, /business days/);
+  }
   assert.doesNotMatch(received.html + received.text, /payment received|total paid|secret-checkout-only|complete-address/i);
   const params = { order, customerEmail: "buyer@example.invalid" };
   const delivery = await sendAddressReceivedEmail(params, async payload => {
@@ -39,6 +47,10 @@ async function main() {
   assert.equal(delivery.success, true);
   assert.equal((await sendAddressReceivedEmail(params, async () => ({ error: {} }))).success, false);
   assert.equal((await sendAddressReceivedEmail(params, async () => ({ data: null }))).success, false);
+
+  for (const id of ["mock_123", "sim_123"]) {
+    assert.equal((await sendAddressReceivedEmail(params, async () => ({ data: { id } }))).success, false);
+  }
 
   const studio = {
     reference: "ABCD1234", studioLabel: "Wedding thank-yous", studioPath: "/private-project",
@@ -53,6 +65,10 @@ async function main() {
     assert.ok(body.indexOf("Need help") < body.lastIndexOf(code));
     assert.match(body, /30 days/);
   }
+  const held = buildWeddingConfirmationEmailContent({ ...studio, mailingStatus: "Mailing on hold" }, origin, code);
+  assert.match(held.text, /Your order needs attention\./);
+  assert.equal(held.text.split(studio.studioLabel).length, 2);
+  assert.match(held.html, /mailto:support@sendmynotes\.com/);
   for (const changes of [{ refundedCents: 900 }, { refundedCents: 2700 }, { mailingStatus: "Mailing on hold" }, { international: true }]) {
     const sample = buildWeddingConfirmationEmailContent({ ...studio, ...changes }, origin, code);
     assert.doesNotMatch(sample.text + sample.html, /2–7 business days/);

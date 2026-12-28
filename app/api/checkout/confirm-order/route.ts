@@ -8,8 +8,7 @@ import { getOrderById, updateOrderStatus } from "@/lib/firebase-admin";
 import { logIncident } from "@/lib/incident-logger";
 import { buildPurchaseMeasurement, persistPurchaseMeasurement, projectPurchaseMeasurementForOrder, validateVerifiedCapture } from "@/lib/purchase-measurement";
 import { effectiveOrderEmail } from "@/lib/checkout-contact";
-import { claimReceiptEmailDelivery, finishReceiptEmailDelivery } from "@/lib/receipt-email-delivery";
-import { sendDeferredAddressReceiptEmail, sendOrderPenningReceiptEmail } from "@/lib/email/transactional";
+import { deliverPaidReceipt } from "@/lib/receipt-email-delivery";
 import { runMultiSendWorkerPass } from "@/lib/multi-send/orders";
 import { constantTimeStringEqual } from "@/lib/order-access-credentials";
 
@@ -298,25 +297,7 @@ export async function POST(req: NextRequest) {
 
     if (result.success && resolvedEmail) {
       try {
-        const claim = await claimReceiptEmailDelivery(orderId);
-        if (claim) {
-          const isAddressDeferred = Boolean(
-            claim.addressDeferred ||
-            (claim as any).address_deferred ||
-            claim.status === "AWAITING_RECIPIENT_ADDRESS"
-          );
-          try {
-            const customerEmail = effectiveOrderEmail(claim, resolvedEmail);
-            const sent = isAddressDeferred
-              ? await sendDeferredAddressReceiptEmail({ order: claim, customerEmail })
-              : await sendOrderPenningReceiptEmail({ order: claim, customerEmail });
-            if (!sent.success) throw new Error(sent.error || "Receipt delivery failed.");
-            await finishReceiptEmailDelivery(orderId, isAddressDeferred);
-          } catch (sendErr: unknown) {
-            const sendMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
-            await finishReceiptEmailDelivery(orderId, isAddressDeferred, sendMsg);
-          }
-        }
+        await deliverPaidReceipt(orderId, resolvedEmail);
       } catch (emailErr) {
         console.warn("[Confirm Order] Receipt email dispatch check failed:", emailErr);
       }

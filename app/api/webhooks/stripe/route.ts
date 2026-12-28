@@ -1,18 +1,13 @@
 import { observeChargeFee } from "@/lib/stripe-capture-fee";
 import { trySyncPostPurchaseOrder } from "@/lib/post-purchase/integration";
-import { normalizeCountryCode } from "@/lib/mailing-destinations";
 import { effectiveOrderEmail } from "@/lib/checkout-contact";
-import { claimReceiptEmailDelivery, finishReceiptEmailDelivery } from "@/lib/receipt-email-delivery";
+import { deliverPaidReceipt } from "@/lib/receipt-email-delivery";
 import { NextRequest, NextResponse } from "next/server";
 import { constructWebhookEvent, getStripeClient } from "@/lib/stripe";
 import { recordOfferRefundOutcome } from "@/lib/offer-refunds";
 import { processPaidOrder, verifyPaymentIntentForOrder } from "@/lib/order-processor";
 import { logIncident } from "@/lib/incident-logger";
-import { getOrderById, updateOrderStatus } from "@/lib/firebase-admin";
-import {
-  sendDeferredAddressReceiptEmail,
-  sendOrderPenningReceiptEmail,
-} from "@/lib/email/transactional";
+import { getOrderById } from "@/lib/firebase-admin";
 import { acceptWebhookEvent, markWebhookInboxProcessed, markWebhookInboxFailed } from "@/lib/webhook-inbox";
 import {
   deriveCommercialKind,
@@ -256,55 +251,10 @@ export async function POST(req: NextRequest) {
 
       // Automated Transactional Email Dispatch (Resend + Google Secret Manager)
       try {
-        const refreshedOrder = await getOrderById(orderId);
-        if (refreshedOrder && !refreshedOrder.isInternationalPreview && !(process.env.STAGING_REVIEW_ONLY === "true" && (normalizeCountryCode(refreshedOrder.quote?.countryCode || refreshedOrder.recipientAddress?.country) || (refreshedOrder.recipientAddress?.country ? null : "US")) !== "US")) {
-          const customerEmail = effectiveOrderEmail(refreshedOrder, paymentIntent.receipt_email);
-          const isAddressDeferred = Boolean(
-            refreshedOrder.addressDeferred ||
-              (refreshedOrder as any).address_deferred ||
-              refreshedOrder.status === "AWAITING_RECIPIENT_ADDRESS" ||
-              paymentIntent.metadata?.address_deferred === "true" ||
-              paymentIntent.metadata?.addressDeferred === "true"
-          );
-
-          if (customerEmail && !refreshedOrder.receiptEmailSentAt && !refreshedOrder.addressDeferredEmailSentAt) {
-            const claimedOrder = await claimReceiptEmailDelivery(orderId);
-            const committedEmail = claimedOrder ? effectiveOrderEmail(claimedOrder, paymentIntent.receipt_email) : "";
-            if (!claimedOrder || !committedEmail) {
-              // Another sender owns the delivery claim, or the explicit choice was
-              // omitted while this webhook was preparing its send.
-              await markWebhookInboxProcessed(event.id);
-              return NextResponse.json({ received: true, orderId, status: result.status });
-            }
-            const deliveryOrder = claimedOrder;
-            const deliveryIsDeferred = Boolean(deliveryOrder.addressDeferred || (deliveryOrder as any).address_deferred || deliveryOrder.status === "AWAITING_RECIPIENT_ADDRESS");
-            let delivery: { success: boolean; error?: string };
-            if (deliveryIsDeferred) {
-              console.log(
-                `[Webhook] Dispatching Scenario A (deferred address) receipt email to ${committedEmail} for order ${orderId}...`
-              );
-              delivery = await sendDeferredAddressReceiptEmail({
-                order: deliveryOrder,
-                customerEmail: committedEmail,
-              });
-            } else {
-              console.log(
-                `[Webhook] Dispatching Scenario B (penning confirmation) receipt email to ${committedEmail} for order ${orderId}...`
-              );
-              delivery = await sendOrderPenningReceiptEmail({
-                order: deliveryOrder,
-                customerEmail: committedEmail,
-              });
-            }
-
-            if (!delivery.success) throw new Error(delivery.error || "Receipt provider did not acknowledge delivery request");
-            await finishReceiptEmailDelivery(orderId, deliveryIsDeferred);
-          }
-        }
+        await deliverPaidReceipt(orderId, paymentIntent.receipt_email);
       } catch (emailErr: unknown) {
         const emailMsg = emailErr instanceof Error ? emailErr.message : String(emailErr);
         console.error(`[Webhook] Error dispatching transactional email for order ${orderId}:`, emailMsg);
-        await finishReceiptEmailDelivery(orderId, false, emailMsg).catch(() => {});
         await logIncident({
           type: "WEBHOOK",
           severity: "warning",

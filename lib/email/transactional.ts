@@ -54,6 +54,7 @@ export function buildOrderReceipt(order: ReceiptOrder, kind: ReceiptKind, appUrl
       status: "Address received", heading: "We’ve saved the mailing address.",
       preview: "There’s no additional charge for adding the address.",
       intro: "There’s no additional charge for adding the address." + (review ? " " + statusNote : ""),
+      timing: review || refunded || order.status === "MAILED" ? undefined : deliveryTiming(order, international, false),
       reference, action,
     });
   }
@@ -77,7 +78,7 @@ export function buildOrderReceipt(order: ReceiptOrder, kind: ReceiptKind, appUrl
     subject: `${waiting ? "Add a mailing address for your card" : "Your SendMyNotes card receipt"} (#${reference})`,
     preview: refunded || review || test || !total ? `${status} · ${heading}` : `${usd(total)} paid. ${waiting ? "Your card is waiting for an address." : cards + ", mailing included."}`,
     status, heading, intro, reference, action, addressUrl, total, refund,
-    date: receiptDate(order.purchaseMeasurement?.verifiedAt),
+    date: receiptDate(order.deferredPaymentVerifiedAt ?? order.purchaseMeasurement?.verifiedAt),
     details: [
       `${cards} · ${international ? "International" : "U.S."} mailing included`,
       ...(savings > 0 ? [`Savings −${usd(savings)}`] : []),
@@ -96,7 +97,7 @@ async function send(
   try {
     const content = buildOrderReceipt(order, kind, process.env.NEXT_PUBLIC_APP_URL || "https://sendmynotes.com");
     const result = await sendEmail({ from: RECEIPT_FROM, replyTo: RECEIPT_REPLY_TO, to: [customerEmail], ...content });
-    if (!result.error && result.data?.id && !result.data.id.startsWith("sim_")) {
+    if (!result.error && result.data?.id && !/^(sim_|mock_)/.test(result.data.id)) {
       return { success: true, id: result.data.id };
     }
   } catch {

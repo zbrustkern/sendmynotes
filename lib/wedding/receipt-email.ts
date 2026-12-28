@@ -15,6 +15,7 @@ export function buildWeddingConfirmationEmailContent(
   const normal = !test && !refund && (!mailingStatus || mailingStatus === "Queued for preparation");
   const wedding = studioLabel === "Wedding thank-yous";
   const heading = refund ? (refundedCents === capturedCents ? "Your payment was refunded." : "Part of your payment was refunded.")
+    : mailingStatus === "Mailing on hold" ? "Your order needs attention."
     : !normal ? studioLabel : wedding ? "Thank you for trusting us with your wedding notes."
     : cardCount === 1 ? "Your card is confirmed." : `Your ${cardCount} cards are confirmed.`;
   const intro = cardCount === 1 ? "We’ll write your note with a real pen and mail it in its own envelope."

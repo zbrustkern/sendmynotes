@@ -14,7 +14,6 @@ import { logIncident } from "./incident-logger";
 import { Order } from "./types";
 import { sendMetaCapiPurchaseEvent } from "./meta-conversions-api";
 import { recordServerTelemetry } from "./metrics-rollup";
-import { sendAddressDeferredEmail } from "./email-alerts";
 import { effectiveOrderEmail, savePaidOrderReminder } from "./checkout-contact";
 import { repairChangedOrder } from "./second-card/history-migration";
 import { recordPaymentCaptureFact, deriveCommercialKind } from "./financial-ledger";
@@ -567,6 +566,9 @@ export async function processPaidOrder(
           fulfillmentStatus: finalEmail ? "AWAITING_RECIPIENT_ADDRESS" : "CONTACT_RECOVERY_REQUIRED",
           stripePaymentId: paymentIntentId,
           customerEmail: finalEmail,
+          // Keep a stable receipt date for admin recovery and measurement write failures.
+          deferredPaymentVerifiedAt: existingOrder.purchaseMeasurement?.verifiedAt ?? observedAt,
+          ...(finalEmail && existingOrder.fulfillmentStatus === "CONTACT_RECOVERY_REQUIRED" ? { fulfillmentError: "" } : {}),
           updatedAt: Date.now(),
           ...(clientContext?.isTest !== undefined || clientContext?.paymentMode
             ? {
@@ -725,23 +727,8 @@ export async function processPaidOrder(
 
 
 
-  // Address Deferral Bypass: halt automatic Handwrytten dispatch, order is awaiting recipient address from magic link
-  if (order.status === "AWAITING_RECIPIENT_ADDRESS" || order.addressDeferred || (order as any).address_deferred) {
-    try {
-      const finalTo = effectiveOrderEmail(order, customerEmail);
-      if (finalTo) {
-        const addressEmail = await sendAddressDeferredEmail({
-          to: finalTo,
-          orderId,
-          viewToken: order.viewToken || "",
-          recipientName: `${order.recipientAddress?.firstName || ""} ${order.recipientAddress?.lastName || ""}`.trim() || "Recipient",
-        });
-        if (addressEmail.success) await updateOrderStatus(orderId, { addressDeferredEmailSentAt: Date.now() });
-      }
-    } catch (emailErr) {
-      console.warn("[OrderProcessor] Error sending address deferred magic link email:", emailErr);
-    }
-
+  // Payment entry points own receipt delivery after verification. Never send before the shared claim.
+  if (order.status === "AWAITING_RECIPIENT_ADDRESS" || order.addressDeferred || order.address_deferred) {
     return {
       success: true,
       status: "AWAITING_RECIPIENT_ADDRESS",
