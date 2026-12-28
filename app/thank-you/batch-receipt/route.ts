@@ -78,7 +78,7 @@ ${summary.mailingStatus ? `<p>${escapeHtml(summary.mailingStatus)}</p>` : ""}
   <dt>Total paid</dt><dd>$${(summary.capturedCents / 100).toFixed(2)} USD</dd>
   ${summary.refundedCents > 0 ? `<dt>Refunded</dt><dd>$${(summary.refundedCents / 100).toFixed(2)} USD</dd>` : ""}
 </dl>
-${summary.studioPath ? `<p><a href="${escapeHtml(summary.studioPath)}">Open your studio</a> with your existing project access.</p>` : ""}`);
+<p>Need help with your order? Email <a href="mailto:support@sendmynotes.com">support@sendmynotes.com</a> with the order reference above.</p>`);
 }
 
 export function GET() {

@@ -632,13 +632,10 @@ export function OrderTracker({ orderId }: { orderId: string }) {
               />
             </div>
             <div className="mt-4 pt-4 border-t border-stone-100 text-xs space-y-1 text-stone-600">
-              <p>
-                <strong>Inside Top:</strong> &ldquo;{order.printedMessage}&rdquo;
+              <strong>Your note</strong>
+              <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm">
+                {[order.printedMessage, order.handwrittenNote].filter(Boolean).join("\n") || "Blank inside"}
               </p>
-              <div className="text-indigo-800 font-medium">
-                <strong>Inside Right (Real Ink Handwriting):</strong>{" "}
-                <span>&ldquo;{(order.handwrittenNote || "").slice(0, 100)}...&rdquo;</span>
-              </div>
             </div>
           </div>
 

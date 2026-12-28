@@ -223,6 +223,13 @@ function InnerPaymentForm({
 
     try {
       if (!viewToken) throw new Error("Your private order return link is unavailable. Refresh checkout and try again.");
+      // Save edits before confirmation so webhooks and redirects see the same recipient.
+      const contact = await fetch("/api/checkout/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId, viewToken, customerEmail }),
+      });
+      if (!contact.ok) throw new Error("We couldn’t save your receipt email. Please check it before paying.");
       const access = await fetchOrderAccess(orderId, viewToken);
       const returnUrl = new URL(paymentReturnPath(orderId, access.returnTicket), window.location.origin).toString();
       markGoogleAdsCheckoutActive(orderId, viewToken);
@@ -230,7 +237,6 @@ function InnerPaymentForm({
         elements,
         confirmParams: {
           return_url: returnUrl,
-          receipt_email: customerEmail,
         },
         redirect: "if_required",
       });
@@ -282,6 +288,7 @@ function InnerPaymentForm({
         <input
           type="email"
           required
+          disabled={isProcessing}
           value={customerEmail}
           onChange={(e) => {
             onChangeCustomerEmail(e.target.value);

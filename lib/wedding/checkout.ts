@@ -820,7 +820,7 @@ async function retrieveOrCreate(b: Batch) {
       amount: b.quote.totalCents,
       currency: "usd",
       automatic_payment_methods: { enabled: true },
-      ...(b.buyerEmail ? { receipt_email: b.buyerEmail } : {}),
+      // The batch retains buyerEmail for our own receipt. Do not request a second email from Stripe.
       metadata: { weddingBatchId: b.id, weddingQuoteId: b.quote.id },
     },
     { idempotencyKey: "wedding-pay-" + b.id },

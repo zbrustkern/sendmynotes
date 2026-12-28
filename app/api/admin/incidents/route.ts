@@ -169,6 +169,7 @@ export async function POST(req: NextRequest) {
       }
       const { sendAddressDeferredEmail } = await import("@/lib/email-alerts");
       const result = await sendAddressDeferredEmail({
+        manualResend: true,
         to: targetEmail,
         orderId: order.id,
         viewToken: order.viewToken || "",

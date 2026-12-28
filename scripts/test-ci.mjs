@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 const reportSuites = readdirSync("tests").filter(name =>
   /^(second-card-|business-health-|dot-|social-).*\.test\.ts$/.test(name)
 ).sort();
+reportSuites.push("receipt-templates.test.ts", "order-access-email.test.ts");
 const env = Object.fromEntries(["PATH", "TMPDIR", "TMP", "TEMP", "LANG"].filter(key => process.env[key]).map(key => [key, process.env[key]]));
 function run(command, args) {
   const dir = mkdtempSync(join(tmpdir(), "smn-ci-"));

@@ -84,8 +84,9 @@ async function main() {
       const code = payload.text.match(/#receipt=([a-f0-9]{64})/)?.[1];
       assert.ok(code);
       assert.ok(payload.html.includes(origin + WEDDING_RECEIPT_PATH + "#receipt=" + code));
-      assert.ok(payload.html.includes('href="' + origin + scenario.path + '"'));
-      assert.ok(payload.text.includes(origin + scenario.path));
+      assert.ok(!payload.html.includes('href="' + origin + scenario.path + '"'));
+      assert.ok(!payload.text.includes(origin + scenario.path));
+      assert.equal((payload as { replyTo?: string }).replyTo, "support@sendmynotes.com");
       assert.ok(payload.text.includes(scenario.label));
       assert.doesNotMatch(payload.html + payload.text, /#wedding=|hidden-recipient|owner-do-not-expose|queued/i);
       assert.equal((await firestoreDb.collection("weddingInvites").get()).size, 0);
@@ -130,7 +131,7 @@ async function main() {
       assert.ok(html.includes("Test payment received"));
       assert.ok(html.includes(`<dd>${scenario.count}</dd>`));
       assert.ok(html.includes(`$${(scenario.amount / 100).toFixed(2)} USD`));
-      assert.ok(html.includes('href="' + scenario.path + '"'));
+      assert.ok(!html.includes('href="' + scenario.path + '"'));
       assert.doesNotMatch(html, /hidden-recipient|owner-do-not-expose|payer@example|#receipt=|projectId|buyerEmail/);
       assert.ok(!html.includes(code));
       if (scenario.profile === "corporate") assert.match(html, /Awaiting review/);

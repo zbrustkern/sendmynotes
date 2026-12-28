@@ -6,17 +6,19 @@ import { getSenderKey } from "../post-purchase/preferences";
 import { WEDDING_DAY } from "./domain";
 import type { StudioProfileId } from "./profiles";
 import {
-  WEDDING_RECEIPT_PATH,
   weddingReceiptHash,
   weddingReceiptSummaryWithRefunds,
   type WeddingReceiptAccess,
   type WeddingReceiptBatch,
   type WeddingReceiptSummary,
 } from "./receipt";
-import { weddingReceiptPaymentStatus } from "./receipt-status";
+import { escapeReceiptHtml, RECEIPT_REPLY_TO } from "../email/receipt";
+import { buildWeddingConfirmationEmailContent } from "./receipt-email";
+export { buildWeddingConfirmationEmailContent };
 import { WeddingError } from "./server";
 
 interface WeddingEmailPayload {
+  replyTo?: string;
   from: string;
   to: string[];
   subject: string;
@@ -59,74 +61,7 @@ const SEND_LEASE_MS = 5 * 60_000;
 // Resend retains an idempotency key for 24 hours. Leave an hour of margin.
 const RETRY_WINDOW_MS = 23 * 60 * 60_000;
 
-export function escapeWeddingEmailHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
-
-function formatCents(cents: number) {
-  return `$${(cents / 100).toFixed(2)} USD`;
-}
-
-export function buildWeddingConfirmationEmailContent(
-  summary: WeddingReceiptSummary,
-  appUrl: string,
-  code: string,
-): { subject: string; text: string; html: string } {
-  const title = `${summary.studioLabel} payment receipt`;
-  const cardLabel = `${summary.cardCount} ${summary.cardCount === 1 ? "card" : "cards"}`;
-  const payment = weddingReceiptPaymentStatus(summary.test);
-  const total = formatCents(summary.capturedCents);
-  const refund = summary.refundedCents > 0 ? `Refunded: ${formatCents(summary.refundedCents)}` : null;
-  const receiptUrl = `${appUrl}${WEDDING_RECEIPT_PATH}#receipt=${code}`;
-  const studioUrl = summary.studioPath ? appUrl + summary.studioPath : null;
-  const subject = `SendMyNotes · ${title} (#${summary.reference})`;
-  const ownerInstruction = "To reopen your project, use your original device, sign in with your linked account, or open the private recovery link you saved from your project.";
-  const text = [
-    title,
-    payment,
-    summary.mailingStatus,
-    `Order reference: #${summary.reference}`,
-    `Cards: ${cardLabel}`,
-    ...(summary.pricingDetails ?? []),
-    `Total paid: ${total}`,
-    refund,
-    "",
-    `View batch receipt: ${receiptUrl}`,
-    "If the receipt page asks for an access code, copy and paste this code:",
-    code,
-    "The code expires 30 days after it is issued.",
-    "",
-    studioUrl && `Open your studio: ${studioUrl}`,
-    studioUrl && ownerInstruction,
-  ].filter((line) => line !== null).join("\n");
-
-  const e = escapeWeddingEmailHtml;
-  const html = `<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
-<body style="background:#faf8f5;color:#292524;font-family:Arial,sans-serif;padding:16px">
-  <div style="background:white;max-width:520px;margin:auto;padding:24px;border:1px solid #e6e0d6;border-radius:12px">
-    <p>SendMyNotes</p>
-    <h1 style="font-family:Georgia,serif;font-size:24px">${e(title)}</h1>
-    <p><strong>${e(payment)}</strong></p>
-    ${summary.mailingStatus ? `<p>${e(summary.mailingStatus)}</p>` : ""}
-    <p>Order reference: #${e(summary.reference)}<br>Cards: ${e(cardLabel)}${(summary.pricingDetails ?? []).map(detail => "<br>" + e(detail)).join("")}<br>Total paid: ${e(total)}${refund ? `<br>${e(refund)}` : ""}</p>
-    <p><a href="${e(receiptUrl)}" style="display:inline-block;background:#1e4d3b;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none">View batch receipt</a></p>
-    <p>If the receipt page asks for an access code, copy and paste this code:</p>
-    <p style="font-family:monospace;overflow-wrap:anywhere"><code>${e(code)}</code></p>
-    <p>The code expires 30 days after it is issued.</p>
-    ${studioUrl ? `<p><a href="${e(studioUrl)}">Open your studio</a></p><p>${e(ownerInstruction)}</p>` : ""}
-  </div>
-</body>
-</html>`;
-
-  return { subject, text, html };
-}
+export const escapeWeddingEmailHtml = escapeReceiptHtml;
 
 const defaultSendEmail: WeddingEmailSender = async (payload, options) => {
   const client = await getResendClient();
@@ -234,7 +169,7 @@ export async function sendWeddingBatchConfirmationEmail(
   try {
     const content = buildWeddingConfirmationEmailContent(attempt.summary, attempt.appUrl, code);
     const response = await sender(
-      { from: attempt.from, to: [attempt.recipient], ...content },
+      { from: attempt.from, replyTo: RECEIPT_REPLY_TO, to: [attempt.recipient], ...content },
       { idempotencyKey: `wedding-batch-receipt/${batchId}` },
     );
     if (!response.error && response.data?.id) id = response.data.id;

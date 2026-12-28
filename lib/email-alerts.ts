@@ -238,6 +238,7 @@ SendMyNotes | sendmynotes.com
 }
 
 export interface SendAddressDeferredEmailParams {
+  manualResend?: boolean;
   to: string;
   orderId: string;
   viewToken: string;
@@ -248,6 +249,7 @@ export interface SendAddressDeferredEmailParams {
  * Dispatches an automated transactional email with a magic link to complete a deferred recipient address.
  */
 export async function sendAddressDeferredEmail({
+  manualResend,
   to,
   orderId,
   viewToken,
@@ -276,6 +278,7 @@ export async function sendAddressDeferredEmail({
   } as any);
 
   return sendDeferredAddressReceiptEmail({
+    manualResend,
     order,
     customerEmail: to,
   });
