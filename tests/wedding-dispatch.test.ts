@@ -378,9 +378,10 @@ async function main() {
       const lastPiCreate = intentCreateParams.at(-1)!;
       assert.deepEqual(lastPiCreate.automatic_payment_methods, { enabled: true });
       assert.equal(lastPiCreate.payment_method_types, undefined);
-      assert.equal(lastPiCreate.receipt_email, "couple@example.com");
+      assert.equal("receipt_email" in lastPiCreate, false);
 
       const batchDocBefore = (await weddingBatchRef(batchId).get()).data()!;
+      assert.equal(batchDocBefore.buyerEmail, "couple@example.com");
       assert.equal(batchDocBefore.attribution?.utmCampaign, "wedding_q4");
       assert.equal(batchDocBefore.attribution?.fbclid, "fb.1.12345");
       assert.equal(batchDocBefore.paymentMode, "live");

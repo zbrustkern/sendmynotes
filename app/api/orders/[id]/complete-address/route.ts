@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getOrderById, updateOrderStatus } from "@/lib/firebase-admin";
 import { processPaidOrder } from "@/lib/order-processor";
 import { US_STATES } from "@/components/v3/Step3EnvelopeAddressing";
-import { sendOrderPenningReceiptEmail } from "@/lib/email/transactional";
+import { sendAddressReceivedEmail } from "@/lib/email/transactional";
 import { normalizeCountryCode } from "@/lib/mailing-destinations";
 
 export async function POST(
@@ -94,26 +94,20 @@ export async function POST(
       }
     );
 
-    // Scenario B: Automated confirmation when deferred address is completed
-    try {
-      const finalEmail = order.customerEmail;
-      if (finalEmail) {
-        console.log(`[Complete Address] Dispatching Scenario B confirmation email to ${finalEmail}...`);
-        await sendOrderPenningReceiptEmail({
-          order: {
-            ...order,
-            recipientAddress: updatedRecipient,
-            addressDeferred: false,
-            address_deferred: false,
-          },
-          customerEmail: finalEmail,
+    // Address completion is an update to the original paid order, never a new receipt.
+    if (order.customerEmail && order.contactEmailChoice !== "omitted" && process.env.STAGING_REVIEW_ONLY !== "true") {
+      try {
+        const current = await getOrderById(id);
+        const delivery = await sendAddressReceivedEmail({
+          order: current ?? order, customerEmail: order.customerEmail,
         });
-        await updateOrderStatus(id, {
-          addressCompletedEmailSentAt: Date.now(),
-        } as any);
+        await updateOrderStatus(id, delivery.success
+          ? { addressCompletedEmailSentAt: Date.now(), addressCompletedEmailStatus: "sent" }
+          : { addressCompletedEmailStatus: "failed" });
+        if (!delivery.success) console.warn("[Complete Address] Address email delivery failed.");
+      } catch {
+        console.warn("[Complete Address] Could not complete address email delivery.");
       }
-    } catch (emailErr) {
-      console.warn("[Complete Address] Notice dispatching penning confirmation email:", emailErr);
     }
 
     return NextResponse.json({

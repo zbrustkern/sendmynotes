@@ -16,6 +16,8 @@ export interface WeddingReceiptBatch {
   studioProfile?: MeasuredStudio | null;
   paymentMode?: string;
   paymentIntentId?: string | null;
+  settledAt?: number;
+  internationalCount?: number;
   capturedCents?: number;
   refundedCents?: number;
   pricingHold?: import("../large-order").PricingHold;
@@ -39,6 +41,8 @@ export interface WeddingReceiptSummary {
   reference: string;
   studioLabel: string;
   studioPath: string | null;
+  settledAt?: number;
+  international?: boolean;
   cardCount: number;
   capturedCents: number;
   pricingDetails?: string[];
@@ -91,6 +95,8 @@ export function weddingReceiptSummary(
     studioLabel: profile ? studioProfile(profile).label : "Card batch",
     studioPath: profile ? studioProfile(profile).path : null,
     cardCount,
+    ...(batch.settledAt ? { settledAt: batch.settledAt } : {}),
+    international: (batch.internationalCount ?? 0) > 0 || (batch.quote?.mailingCents ?? 0) > 0,
     capturedCents,
     pricingDetails: weddingPricingDetails(batch.quote, capturedCents),
     refundedCents,

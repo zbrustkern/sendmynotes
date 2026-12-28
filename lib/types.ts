@@ -118,6 +118,8 @@ export interface Order extends SocialCheckoutFields {
   operationId?: string;
   receiptEmailSentAt?: number;
   addressDeferredEmailSentAt?: number;
+  addressCompletedEmailSentAt?: number;
+  addressCompletedEmailStatus?: "sent" | "failed";
   receiptEmailDeliveryStatus?: "pending" | "sent" | "failed";
   receiptEmailDeliveryStartedAt?: number;
   receiptEmailDeliveryError?: string;

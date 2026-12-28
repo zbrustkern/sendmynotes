@@ -56,7 +56,7 @@ async function main() {
   assert.ok(deferredPayload.text.includes(expectedAddressUrl), "the deferred address action remains distinct");
   assert.ok(deferredPayload.html.includes(expectedAddressUrl), "the HTML address action remains distinct");
   assert.doesNotMatch(deferredPayload.text + deferredPayload.html, /complete-address\?token=/, "new address links keep their token outside request URLs");
-  assert.ok(deferredPayload.text.indexOf("NEXT STEP — ADD MAILING ADDRESS") < deferredPayload.text.indexOf("VIEW MY ORDER"));
+  assert.ok(deferredPayload.text.indexOf("Add mailing address") < deferredPayload.text.indexOf("View my order"));
   assert.equal(deferredPayload.subject.includes(readToken), false);
   assert.equal(deferredPayload.text.includes("pi_secret_should_not_appear_in_private_link"), false);
 
@@ -66,7 +66,7 @@ async function main() {
   const standardPayload = standardCapture.messages[0];
   assert.ok(standardPayload.text.includes(expectedPrivateUrl), "standard text receipt has the private read link");
   assert.ok(standardPayload.html.includes(expectedPrivateUrl), "standard HTML receipt has the private read link");
-  assert.ok(standardPayload.text.includes("VIEW MY ORDER"));
+  assert.ok(standardPayload.text.includes("View my order"));
   assert.ok(standardPayload.html.includes("View my order"));
   assert.equal(standardPayload.text.includes(checkoutToken), false, "standard read links do not expose the checkout credential");
 

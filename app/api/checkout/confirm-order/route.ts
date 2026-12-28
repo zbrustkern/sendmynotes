@@ -306,11 +306,11 @@ export async function POST(req: NextRequest) {
             claim.status === "AWAITING_RECIPIENT_ADDRESS"
           );
           try {
-            if (isAddressDeferred) {
-              await sendDeferredAddressReceiptEmail({ order: claim, customerEmail: resolvedEmail });
-            } else {
-              await sendOrderPenningReceiptEmail({ order: claim, customerEmail: resolvedEmail });
-            }
+            const customerEmail = effectiveOrderEmail(claim, resolvedEmail);
+            const sent = isAddressDeferred
+              ? await sendDeferredAddressReceiptEmail({ order: claim, customerEmail })
+              : await sendOrderPenningReceiptEmail({ order: claim, customerEmail });
+            if (!sent.success) throw new Error(sent.error || "Receipt delivery failed.");
             await finishReceiptEmailDelivery(orderId, isAddressDeferred);
           } catch (sendErr: unknown) {
             const sendMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
