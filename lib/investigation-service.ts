@@ -15,6 +15,7 @@
  * - lib/contracts/admin-overhaul.ts
  */
 
+import { ownedBySupplierQueue } from "./handwrytten-wait";
 import { firestoreDb, sanitizeFirestoreData } from "./firebase-admin";
 import { readBoundedCollection, readBoundedQuery, boundedCoverage } from "./bounded-admin-read";
 import { AdminGlobalScope, toGlobalReportScope } from "./admin-scope";
@@ -549,6 +550,14 @@ export async function evaluateFulfillmentRetryGate(orderId: string): Promise<Ful
   }
 
   const order = orderDoc.data() as Order;
+
+  if (ownedBySupplierQueue(order)) {
+    return {
+      allowed: false, reason: "already_submitted_or_locked",
+      message: order.fulfillmentStatus === "SUPPLIER_WAIT" ? "Order is waiting for its supplier slot." : "Check the order and payment before resolving the hold.",
+      safeToRetry: false, requiresReadSyncFirst: false, orderStatus: order.status, suggestedAction: "reconcile_order",
+    };
+  }
 
   // 1. Check if supplier order ID already exists (DUPLICATE CARD PREVENTION)
   if (order.handwryttenOrderId) {

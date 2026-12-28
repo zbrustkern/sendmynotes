@@ -1,3 +1,4 @@
+import { ownedBySupplierQueue } from "@/lib/handwrytten-wait";
 import { constantTimeStringEqual } from "@/lib/order-access-credentials";
 import { recordAcceptedAccountOrder } from "@/lib/account/order-association";
 import { NextRequest, NextResponse } from "next/server";
@@ -81,7 +82,7 @@ export async function POST(req: NextRequest) {
         // this endpoint. In particular, an ambiguous outcome must never be
         // treated as a retryable free checkout.
         const supplierAccepted = existingOrder.fulfillmentStatus === "ADMIN_COMP_SUPPLIER_ACCEPTED";
-        if (["PROCESSING_HANDWRYTTEN", "MAILED", "AWAITING_RECIPIENT_ADDRESS", "DISPATCH_UNCERTAIN"].includes(existingOrder.status) || supplierAccepted) {
+        if (["PROCESSING_HANDWRYTTEN", "MAILED", "AWAITING_RECIPIENT_ADDRESS", "DISPATCH_UNCERTAIN"].includes(existingOrder.status) || supplierAccepted || ownedBySupplierQueue(existingOrder)) {
           return {
             alreadyProcessed: true,
             order: existingOrder,
@@ -267,7 +268,7 @@ export async function POST(req: NextRequest) {
         updateStatus: updateOrderStatus,
         logIncident,
       });
-      if (dispatch.kind === "queued") return privateJson({ success: true, orderId, status: "QUEUED_FOR_FULFILLMENT", warning: "Order accepted and queued while supplier submission is paused." });
+      if (dispatch.kind === "queued") return privateJson({ success: true, orderId, status: "QUEUED_FOR_FULFILLMENT", warning: "Order accepted and queued for fulfillment." });
       if (dispatch.kind === "uncertain") return privateJson({ success: false, orderId, status: "DISPATCH_UNCERTAIN", error: "Supplier submission outcome is uncertain. We will not submit it again until it is reconciled." }, { status: 409 });
       fulfillment = { success: true, order_id: dispatch.orderId };
     }

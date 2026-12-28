@@ -64,6 +64,11 @@ export async function submitFreeOrderToSupplier(
     return { kind: 'uncertain' };
   }
 
+  if (result.paced) {
+    const { queueSupplierOrder } = await import("./handwrytten-wait");
+    await queueSupplierOrder(order.id, "promo", result.paced);
+    return { kind: "queued" };
+  }
   if (!result.success) {
     const message = result.error || 'Supplier submission outcome is unconfirmed.';
     await dependencies.updateStatus(order.id, { status: 'DISPATCH_UNCERTAIN', fulfillmentError: message });

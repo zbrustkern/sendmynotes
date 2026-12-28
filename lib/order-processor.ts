@@ -1,3 +1,4 @@
+import { ownedBySupplierQueue, queueSupplierOrder } from "./handwrytten-wait";
 import { createPricingHold } from "./large-order";
 import { servicePricingHold } from "./large-order-worker";
 import { recordAcceptedAccountOrder } from "@/lib/account/order-association";
@@ -214,6 +215,7 @@ export async function processPaidOrder(
   if (authorityOrder.stripePaymentId && authorityOrder.stripePaymentId !== paymentIntentId) {
     return { success: false, status: "PAYMENT_VERIFICATION_FAILED", error: "PaymentIntent identifier does not match the PaymentIntent bound to this order." };
   }
+  if (ownedBySupplierQueue(authorityOrder)) return { success: true, status: authorityOrder.status, alreadyProcessed: true };
   const authorityCountry = normalizeCountryCode(authorityOrder.recipientAddress?.country) || (authorityOrder.recipientAddress?.country ? null : "US");
   const alreadySubmitted = ["PROCESSING_HANDWRYTTEN", "MAILED", "AWAITING_RECIPIENT_ADDRESS", "DISPATCH_UNCERTAIN"].includes(authorityOrder.status) || authorityOrder.fulfillmentStatus === "INTERNATIONAL_PREVIEW_HOLD";
 
@@ -544,6 +546,7 @@ export async function processPaidOrder(
       }
 
       if (
+        ownedBySupplierQueue(existingOrder) ||
         existingOrder.status === "DISPATCHING" ||
         existingOrder.status === "DISPATCH_UNCERTAIN" ||
         existingOrder.status === "PROCESSING_HANDWRYTTEN" ||
@@ -784,7 +787,7 @@ export async function processPaidOrder(
   const recipientCountry = normalizeCountryCode(order.recipientAddress?.country) || (order.recipientAddress?.country ? null : "US");
   const isInternationalOrder = recipientCountry && recipientCountry !== "US";
 
-  let fulfillment: { success: boolean; order_id?: string; error?: string; details?: unknown };
+  let fulfillment: Awaited<ReturnType<typeof fulfillHandwryttenOrder>>;
 
   if (!isTestModePayment && await isOperationalControlPaused("fulfillment")) {
     await updateOrderStatus(orderId, {
@@ -819,6 +822,10 @@ export async function processPaidOrder(
     });
   }
 
+  if (fulfillment.paced) {
+    await queueSupplierOrder(orderId, "paid", fulfillment.paced);
+    return { success: true, status: "QUEUED_FOR_FULFILLMENT" };
+  }
   if (!fulfillment.success) {
     const rawError = fulfillment.error || "";
     console.error(`[OrderProcessor] Handwrytten dispatch queued/failed for Order ${orderId}:`, rawError);
@@ -890,6 +897,16 @@ export async function processPaidOrder(
       : {}),
   } as any);
 
+  await afterPaidDispatch(orderId, order, fulfillment, isTestModePayment, customerEmail, clientContext);
+  return {
+    success: true,
+    status: "PROCESSING_HANDWRYTTEN",
+    handwryttenOrderId: fulfillment.order_id,
+  };
+}
+
+export async function afterPaidDispatch(orderId: string, order: Order, fulfillment: { order_id?: string },
+  isTestModePayment: boolean, customerEmail?: string, clientContext?: ProcessOrderOptions) {
   // 7. Auto-resolve any prior incidents for this order
   try {
     await resolveIncidentsForOrder(
@@ -957,18 +974,13 @@ export async function processPaidOrder(
   }
 
   console.log(`[OrderProcessor] Order ${orderId} successfully dispatched! HW ID: ${fulfillment.order_id}`);
-
-  return {
-    success: true,
-    status: "PROCESSING_HANDWRYTTEN",
-    handwryttenOrderId: fulfillment.order_id,
-  };
 }
 
 /** Dispatches an explicitly accepted, fully comped admin order without creating a payment. */
 export async function processAdminCompOrder(orderId: string, fulfillmentAdapter: typeof fulfillHandwryttenOrder = fulfillHandwryttenOrder): Promise<ProcessPaidOrderResult> {
   const existing = await getOrderById(orderId);
   if (!existing) return { success: false, status: "NOT_FOUND", error: "Order not found." };
+  if (ownedBySupplierQueue(existing)) return { success: true, status: existing.status, alreadyProcessed: true };
   if (existing.origin !== "ADMIN_COMP" || !existing.adminCompQuote ||
       !isAdminCompQuoteSnapshotValid(existing.adminCompQuote) || existing.adminCompQuoteId !== existing.adminCompQuote.quoteId ||
       existing.adminCompQuote.customerPayableCents !== 0) {
@@ -997,7 +1009,7 @@ export async function processAdminCompOrder(orderId: string, fulfillmentAdapter:
           current.adminCompQuoteId !== current.adminCompQuote.quoteId) throw new Error("Only a verified zero-balance admin comp can be dispatched.");
       if (current.fulfillmentStatus === "ADMIN_COMP_REVIEW_HOLD" || current.isInternationalPreview) throw new Error("Staging-held or international preview admin orders cannot be dispatched after a configuration change.");
       if (current.addressDeferred || current.address_deferred) throw new Error("Address-deferred admin orders cannot be dispatched.");
-      if (["DISPATCHING", "PROCESSING_HANDWRYTTEN", "MAILED", "AWAITING_RECIPIENT_ADDRESS", "DISPATCH_UNCERTAIN"].includes(current.status)) {
+      if (ownedBySupplierQueue(current) || ["DISPATCHING", "PROCESSING_HANDWRYTTEN", "MAILED", "AWAITING_RECIPIENT_ADDRESS", "DISPATCH_UNCERTAIN"].includes(current.status)) {
         throw new DuplicateDispatchError(current.status, current.handwryttenOrderId);
       }
       const country = normalizeCountryCode(current.recipientAddress?.country) || (current.recipientAddress?.country ? null : "US");
@@ -1032,6 +1044,10 @@ export async function processAdminCompOrder(orderId: string, fulfillmentAdapter:
     const message = error instanceof Error ? error.message : "Supplier submission outcome is unconfirmed.";
     await updateOrderStatus(orderId, { status: "DISPATCH_UNCERTAIN", adminCompLifecycle: "failed", fulfillmentError: message } as any);
     return { success: false, status: "DISPATCH_UNCERTAIN", error: message };
+  }
+  if (fulfillment.paced) {
+    await queueSupplierOrder(orderId, "comp", fulfillment.paced);
+    return { success: true, status: "QUEUED_FOR_FULFILLMENT" };
   }
   if (!fulfillment.success) {
     await updateOrderStatus(orderId, { status: "DISPATCH_UNCERTAIN", adminCompLifecycle: "failed", fulfillmentError: fulfillment.error || "Supplier outcome unconfirmed." } as any);

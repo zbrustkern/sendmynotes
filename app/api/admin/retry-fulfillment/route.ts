@@ -1,6 +1,8 @@
+import { supplierBusy } from "@/lib/handwrytten-pacing";
+import { ownedBySupplierQueue } from "@/lib/handwrytten-wait";
 import { NextRequest, NextResponse } from "next/server";
 import {
-  getOrderById,
+  getOrderById, firestoreDb, getOrdersCollection,
   updateOrderStatus,
   getSystemIncidentsCollection,
   resolveIncidentsForOrder,
@@ -54,6 +56,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "International preview orders are held from supplier fulfillment." }, { status: 423 });
     }
 
+    if (ownedBySupplierQueue(order)) {
+      return NextResponse.json({ error: "This order is already waiting for fulfillment or review." }, { status: 409 });
+    }
+    if (await supplierBusy()) {
+      return NextResponse.json({ error: "Supplier cooldown in progress. No order submitted. Retry after three minutes." },
+        { status: 429, headers: { "Retry-After": "180" } });
+    }
     // 2. If operator provided an updated or corrected address, apply it before gating
     let recipientToUse = order.recipientAddress;
     if (updatedRecipientAddress && typeof updatedRecipientAddress === "object") {
@@ -117,10 +126,15 @@ export async function POST(req: NextRequest) {
     }
 
     // Lock order into DISPATCHING to prevent concurrent submission races
-    await updateOrderStatus(orderId, {
-      status: "DISPATCHING",
-      dispatchStartedAt: Date.now(),
+    const claimed = await firestoreDb.runTransaction(async tx => {
+      const ref = getOrdersCollection().doc(orderId);
+      const current = (await tx.get(ref)).data() as typeof order | undefined;
+      if (!current || current.status !== order.status || current.handwryttenOrderId ||
+          ownedBySupplierQueue(current) || ["DISPATCHING", "DISPATCH_UNCERTAIN", "MAILED", "PROCESSING_HANDWRYTTEN"].includes(current.status)) return false;
+      tx.update(ref, { status: "DISPATCHING", dispatchStartedAt: Date.now(), updatedAt: Date.now() });
+      return true;
     });
+    if (!claimed) return NextResponse.json({ error: "Order changed. Refresh before retrying." }, { status: 409 });
 
     console.log(
       `[Admin] Pre-check passed. Retrying Handwrytten fulfillment for order: ${orderId} (idempotency: ${
@@ -129,6 +143,7 @@ export async function POST(req: NextRequest) {
     );
 
     const fulfillment = await fulfillHandwryttenOrder({
+      orderId,
       imageUrl: order.frontImageUrl,
       ...(order.uploadMaster ? {uploadMaster: order.uploadMaster} : {}),
       printedGreeting: order.printedMessage,
@@ -139,10 +154,15 @@ export async function POST(req: NextRequest) {
       scheduledSendDate: order.scheduledSendDate,
     });
 
+    if (fulfillment.paced) {
+      await updateOrderStatus(orderId, { status: order.status, fulfillmentError: "Supplier cooldown. No order submitted." });
+      return NextResponse.json({ error: "Supplier cooldown in progress. Retry after three minutes." },
+        { status: 429, headers: { "Retry-After": "180" } });
+    }
     if (!fulfillment.success) {
       console.error(`[Admin] Retry fulfillment failed for ${orderId}:`, fulfillment.error);
       await updateOrderStatus(orderId, {
-        status: "QUEUED_FOR_FULFILLMENT",
+        status: "DISPATCH_UNCERTAIN",
         fulfillmentError: fulfillment.error || "Retry fulfillment failed",
       });
       return NextResponse.json(

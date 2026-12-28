@@ -290,6 +290,8 @@ export interface HandwryttenOrderParams {
 }
 
 export interface HandwryttenOrderResult {
+  /** Local pacing only. The supplier order endpoint has never been called for this attempt. */
+  paced?: { cardId: string; fingerprint: string };
   success: boolean;
   order_id?: string;
   error?: string;

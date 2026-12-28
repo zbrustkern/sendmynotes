@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { withSafeTestHarness } from "../lib/testing/safe-harness";
-import { firestoreDb, getOrdersCollection } from "../lib/firebase-admin";
+import { firestoreDb, getOrdersCollection, isFirestoreMock } from "../lib/firebase-admin";
 import { recordPaymentCaptureFact } from "../lib/financial-ledger";
 import { dispatchMultiSendChildren, listMultiSendDeliveries, preparePaidMultiSend, resumeHeldMultiSend, runMultiSendWorkerPass } from "../lib/multi-send/orders";
 import { reconcileMultiSendRefund, refundMultiSendDelivery } from "../lib/multi-send/refunds";
@@ -174,6 +174,11 @@ async function main() {
     assert.equal(systemicChildren[0].attempts, 2, "recovery creates a new fenced attempt for the unsent child");
     assert.equal(systemicChildren[1].state, "PENDING", "other pending sibling remains isolated for the next bounded worker tick");
 
+    assert.ok(isFirestoreMock);
+    const waitingParent = await addBatch("batch-waiting");
+    assert.equal((await dispatchMultiSendChildren(waitingParent.id)).pending, 2);
+    assert.deepEqual((await listMultiSendDeliveries(waitingParent.id)).map(d => d.attempts), [0,0]);
+    await firestoreDb.collection("system_config").doc("handwrytten_submission").delete();
     const ambiguousBillingParent = await addBatch("batch-ambiguous-billing", ["PENDING", "PENDING"]);
     const billingResult = await dispatchMultiSendChildren(ambiguousBillingParent.id, 2, { submit: async (params, cardId) => submitPreparedHandwryttenOrder(params, cardId, async () => new Response(JSON.stringify({ status: "error", message: "billing balance" }), { status: 402, headers: { "content-type": "application/json" } })) });
     assert.equal(billingResult.uncertain, 1, "billing HTTP response pauses system but keeps post-request outcome uncertain");

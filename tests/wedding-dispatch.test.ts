@@ -781,6 +781,52 @@ async function main() {
       await resumeWeddingDispatch({ reason: "Ready", actor: "founder" });
     }
 
+    // The same paid three-card checkout traverses the real pacing transport.
+    {
+      const {actor, selection} = await seedProject(3, false, true);
+      const buyer = {buyerEmail:"couple@example.com"};
+      const {quote} = await quoteAfterReview(actor, selection, undefined, undefined, buyer);
+      const {batchId} = await quoteAfterReview(actor, selection, quote.id, undefined, buyer) as {batchId:string};
+      const ref = weddingBatchRef(batchId);
+      await advanceWeddingPreparation(actor,batchId);
+      await issueWeddingIntent(actor,batchId);
+      const pi = intents.get((await ref.get()).data()!.paymentIntentId)!;
+      pi.status = "succeeded"; pi.amount_received = pi.amount;
+      await confirmWeddingPayment(actor,batchId);
+      const fact = (await db.collection(FINANCIAL_FACTS_COLLECTION).doc("fact_cap_" + pi.id).get()).data()!;
+      assert.deepEqual([fact.amountCents,fact.commercialKind,fact.livemode],[2700,"founder_test",true]);
+      const original = Date.now;
+      let clock = original();
+      Date.now = () => clock;
+      try {
+        await db.collection("system_config").doc("handwrytten_submission").delete();
+        const calls: number[] = [];
+        const pass = () => runWeddingDispatchPass({targetBatchId:batchId}, {
+          prepareCard: async () => ({success:true as const,cardId:"shared",environment:"live" as const}),
+          fetchImpl: async () => {
+            calls.push(clock);
+            return Response.json({status:"ok",order_id:"fake_" + calls.length});
+          },
+        });
+        const lostRace = await runWeddingDispatchPass({targetBatchId:batchId}, {
+          prepareCard: async () => ({success:true as const,cardId:"shared",environment:"live" as const}),
+          submitOrder: async () => ({success:false, paced:{cardId:"shared",fingerprint:"fixture"}}),
+        });
+        assert.equal(lostRace.dispatched,0);
+        assert.equal((await ref.collection("deliveries").doc("H001").get()).data()?.attempts,0);
+        assert.equal((await pass()).accepted,1);
+        clock += 179999;
+        assert.equal((await pass()).dispatched,0);
+        assert.deepEqual((await ref.collection("deliveries").orderBy("ordinal").get()).docs.map(d=>d.data().attempts), [1,0,0]);
+        clock++;
+        assert.equal((await pass()).accepted,1);
+        clock += 180000;
+        assert.equal((await pass()).accepted,1);
+        assert.deepEqual(calls.map(t => t - calls[0]), [0,180000,360000]);
+        assert.equal((await pass()).dispatched,0);
+      } finally { Date.now = original; }
+    }
+
     // The three-card founder regression starts at checkout and exercises the
     // real claim and quarantine code with a fake payment and supplier.
     {

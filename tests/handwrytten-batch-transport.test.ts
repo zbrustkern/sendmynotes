@@ -14,11 +14,17 @@ async function main() {
     delete process.env.HANDWRYTTEN_TEST_MODE;
     delete process.env.STAGING_REVIEW_ONLY;
     const response = (status: number, body?: unknown) => new Response(body === undefined ? "unreadable" : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-    const call = (status: number, body?: unknown) => submitPreparedHandwryttenOrder(params, "shared-card", async (_url, init) => {
-      const payload = JSON.parse(String(init?.body));
-      assert.equal(payload.message, "Exact frozen note");
-      return response(status, body);
-    });
+    const { firestoreDb, isFirestoreMock } = await import("../lib/firebase-admin");
+    assert.ok(isFirestoreMock);
+    const resetClock = () => firestoreDb.collection("system_config").doc("handwrytten_submission").delete();
+    const call = async (status: number, body?: unknown) => {
+      await resetClock(); // Independent transport classification fixtures.
+      return submitPreparedHandwryttenOrder(params, "shared-card", async (_url, init) => {
+        const payload = JSON.parse(String(init?.body));
+        assert.equal(payload.message, "Exact frozen note");
+        return response(status, body);
+      });
+    };
 
     const auth = await call(401, undefined);
     assert.equal(auth.details?.providerSystemicFailure, true);
@@ -62,6 +68,7 @@ async function main() {
     assert.equal(accepted.order_id, "hw_transport_accepted");
 
     const secret = "PRIVATE recipient address token exception";
+    await resetClock();
     const thrown = await submitPreparedHandwryttenOrder(params, "shared-card", async () => { throw new Error(secret); });
     assert.equal((thrown.details?.diagnostic as any)?.reason, "network_error");
     for (const result of [thrown, await call(429, {message: secret}), await call(200), await call(500, {message: secret})]) {

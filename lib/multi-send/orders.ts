@@ -1,3 +1,4 @@
+import { supplierBusy } from "../handwrytten-pacing";
 import { pricingHoldActive } from "../large-order";
 import { serviceDuePricingHolds } from "../large-order-worker";
 import { firestoreDb, getOrderById, getOrdersCollection, updateOrderStatus } from "../firebase-admin";
@@ -173,6 +174,7 @@ async function dispatchMultiSendChildrenLocked(orderId: string, limit = 5, optio
     });
   }
   for (const child of children.filter((entry) => entry.state === "PENDING").slice(0, Math.max(1, Math.min(limit, 10)))) {
+    if (!options.submit && await supplierBusy()) break;
     if (options.lock && options.workerId) {
       const ownsLease = await firestoreDb.runTransaction(async (tx: any) => {
         const snap = await tx.get(options.lock); const lease = snap.data() as any;
@@ -201,6 +203,16 @@ async function dispatchMultiSendChildrenLocked(orderId: string, limit = 5, optio
     let result;
     try { result = await submit(params, order.multiSend.preparedCardId); }
     catch (error) { result = { success: false, error: `Supplier outcome uncertain: ${error instanceof Error ? error.message : "submission threw"}` }; }
+    if (result.paced) {
+      await firestoreDb.runTransaction(async tx => {
+        const live = (await tx.get(ref)).data();
+        if (live?.state !== "DISPATCHING" || live.dispatchAttemptId !== attemptId ||
+            live.stateVersion !== child.stateVersion + 1) return;
+        tx.update(ref, { state: "PENDING", attempts: child.attempts, dispatchAttemptId: null,
+          dispatchStartedAt: null, stateVersion: child.stateVersion + 2, updatedAt: Date.now() });
+      });
+      break;
+    }
     if (result.success && result.order_id) {
       const updated = await firestoreDb.runTransaction(async (tx: any) => {
         const snap = await tx.get(ref); if (!snap.exists) return false; const current = snap.data() as Delivery;

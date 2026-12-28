@@ -2,6 +2,16 @@
 
 Covers Wedding, Kids, Group and seasonal studio batches. The founder owns supplier escalation and decides any remedy per envelope.
 
+## Supplier spacing and waiting orders
+
+Handwrytten support recommended two to three minutes between submissions after a processor duplicate check. SendMyNotes reserves one Firestore slot per environment for all card orders. The first eligible order can go immediately. The next waits at least 180 seconds after the response headers or request failure. A crashed worker leaves a five-minute reservation. Never clear the clock to speed up a batch. Other integrations or direct orders on the same supplier account do not share this clock.
+
+- Studio and legacy batch workers keep unsent children pending. A wait does not consume an attempt. Artwork preparation and status reads can continue.
+- Personal paid, promotional and zero-balance Admin cards can enter `SUPPLIER_WAIT`. Only locally blocked submissions get an entry in `handwryttenPending`. The normal wedding reconciliation job checks the oldest entry. Staging, supplier test mode and review-only sweeps cannot drain this queue. Manual Admin retries during cooldown return HTTP 429 and require another operator action.
+- Investigate a stalled queue by checking the scheduler, pause controls, supplier configuration and `system_config/handwrytten_submission.nextAt` read-only. A changed payload, missing authority or conflicting financial evidence requires review. Never replay checkout or insert a queue record to recover a card. Reconcile ambiguous outcomes separately.
+- Before a live rollout, keep old instances from submitting during cutover and allow a full cooldown after the last prior submission. Check scheduler cadence and any concurrent sends outside this application. A five-minute job can typically start about 12 cards per hour without contention. A three-minute minimum permits at most 20 per hour over time. These are capacity estimates. Leave orders on hold if the delay would miss the requested send date.
+- Before reverting to a build without pacing, pause sends, reconcile waiting and in-flight cards and retain job records. Older workers cannot service the new queue.
+
 ## When a response is missing
 
 1. Open **Admin → Wedding Batches → Studio fulfillment review**. Check the last full scan and refresh if stale. The review queue includes older batches. It can show a failure even if the latest 40 batches look healthy. Check both the incident and its separate notification status. A suppressed staging alert is expected.

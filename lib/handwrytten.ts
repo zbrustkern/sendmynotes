@@ -1,3 +1,4 @@
+import { postSupplierOrder, orderFingerprint } from "./handwrytten-pacing";
 import { createHash, randomUUID } from "node:crypto";
 import { readOrderUploadMaster } from "./upload/order-master";
 import fs from "fs";
@@ -418,16 +419,10 @@ export async function fulfillHandwryttenOrder(
       return { success: false, error: error instanceof Error ? error.message : "Unsupported supplier destination." };
     }
 
-    const orderRes = await fetch("https://api.handwrytten.com/v2/orders/singleStepOrder", {
-      method: "POST",
-      headers: {
-        Authorization: apiKey,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(orderPayload),
-    });
-
+    const orderRes = await postSupplierOrder(orderPayload, apiKey, fetch);
+    if (!orderRes) return { success: false, paced: {
+      cardId: String(customCardId), fingerprint: orderFingerprint(orderPayload),
+    } };
     const orderData = await orderRes.json();
     if (!orderRes.ok || orderData.status === "error" || !orderData.order_id) {
       console.error("[Handwrytten] Order dispatch error:", orderData);
@@ -637,10 +632,11 @@ export async function submitPreparedHandwryttenOrder(
   if (!apiKey) return { success: false, error: "Supplier credentials are unavailable; no recipient was submitted.", details: { diagnostic: diagnostic("credentials_missing"), providerSystemicFailure: true, providerOutcome: "not_sent" } };
   const isTestMode = allowTestMode && process.env.HANDWRYTTEN_TEST_MODE === "true";
   let payload: Record<string, unknown>;
-  try { payload = buildSingleStepOrderPayload({ ...params, exactMessage: true }, cardId, isTestMode); }
+  try { payload = buildSingleStepOrderPayload({ ...params, exactMessage: params.exactMessage ?? true }, cardId, isTestMode); }
   catch (error) { return { success: false, error: "Supplier payload validation failed.", details: { diagnostic: diagnostic("validation_failed"), providerRejected: true, providerOutcome: "not_sent" } }; }
   try {
-    const response = await fetchImpl("https://api.handwrytten.com/v2/orders/singleStepOrder", { method: "POST", headers: { Authorization: apiKey, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20_000) });
+    const response = await postSupplierOrder(payload, apiKey, fetchImpl);
+    if (!response) return { success: false, paced: { cardId, fingerprint: orderFingerprint(payload) } };
     // These exact authorization responses reject the request before order creation.
     // Do not use body text to infer that billing/auth failures were not submitted.
     if (response.status === 401 || response.status === 403) return { success: false, error: "Supplier authentication or authorization failed; dispatch paused.", details: { diagnostic: diagnostic("authentication_denied", response.status), providerSystemicFailure: true, providerOutcome: "not_sent", providerStatusCode: response.status } };

@@ -1,3 +1,4 @@
+import { serviceSupplierQueue } from "@/lib/handwrytten-wait";
 import { sweepWeddingReviews } from "@/lib/wedding/review";
 import { NextRequest, NextResponse } from "next/server";
 import { weddingSchedulerAuthorized } from "@/lib/wedding/scheduler-auth";
@@ -24,6 +25,8 @@ export async function POST(req: NextRequest) {
   const reviews = await sweepWeddingReviews().catch(() => null);
   if (req.nextUrl.searchParams.has("reviewOnly"))
     return NextResponse.json({ reviews }, { status: !reviews || reviews.failed ? 503 : 200, headers });
+  // Personal sends share the scheduled wake-up only. A review-only sweep never sends.
+  const queueFailed = await serviceSupplierQueue().then(() => false, () => true);
   if (!resolveWeddingPaymentRuntime())
     return NextResponse.json(
       { error: "Wedding payment runtime is unavailable." },
@@ -37,8 +40,8 @@ export async function POST(req: NextRequest) {
     const dispatch = await runWeddingDispatchPass();
     const statusSync = await syncWeddingDeliveryStatuses();
     return NextResponse.json(
-      { batches, refunds, dispatch, statusSync, reviews },
-      { headers },
+      { batches, refunds, dispatch, statusSync, reviews, queueFailed },
+      { status: queueFailed ? 503 : 200, headers },
     );
   } catch {
     return NextResponse.json(

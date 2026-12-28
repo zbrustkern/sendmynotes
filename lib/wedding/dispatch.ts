@@ -1,3 +1,4 @@
+import { supplierBusy } from "../handwrytten-pacing";
 import { flagReview } from "./review-queue";
 import { weddingPricingDetails } from "./receipt";
 import { WEDDING_CHECKOUT_LIMIT } from "../wedding-pricing";
@@ -878,6 +879,7 @@ export async function runWeddingDispatchPass(
       }
 
       await expireStaleDeliveries(db, batchId, now);
+      if (!deps.submitOrder && await supplierBusy()) continue;
 
       const prep = await prepareBatchSharedCard(batchId, eligibility.allowTestMode, deps);
       if (!prep.ok) {
@@ -895,7 +897,7 @@ export async function runWeddingDispatchPass(
         const b = parent.data();
         if (!b || control.data()?.paused || !["queued", "dispatching", "partial"].includes(b.dispatchStatus) ||
           b.preparationState !== "ready" || pricingHoldActive(b.pricingHold, now())) return false;
-        tx.update(ref, { dispatchTurn: Number(b.dispatchTurn || 0) + 1, dispatchStatus: "dispatching", updatedAt: now() });
+        tx.update(ref, { dispatchStatus: "dispatching", updatedAt: now() });
         return true;
       });
       if (!activated) continue;
@@ -930,10 +932,11 @@ export async function runWeddingDispatchPass(
 
     // Fair round-robin across active batches, bounded by maxCards per cron tick.
     let roundMadeProgress = !systemicPause && activeBatches.length > 0;
-    while (totalDispatched < maxCards && roundMadeProgress && !systemicPause) {
+    rounds: while (totalDispatched < maxCards && roundMadeProgress && !systemicPause) {
       roundMadeProgress = false;
       for (const active of activeBatches) {
         if (totalDispatched >= maxCards || systemicPause) break;
+        if (!deps.submitOrder && await supplierBusy()) break rounds;
         const nextRow = active.pendingQueue.shift();
         if (!nextRow) continue;
         roundMadeProgress = true;
@@ -999,6 +1002,7 @@ export async function runWeddingDispatchPass(
           }
 
           const nextVersion = Number(current.stateVersion || 0) + 1;
+          tx.update(bRef, { dispatchTurn: Number(parent.dispatchTurn || 0) + 1 });
           const nextAttempts = Number(current.attempts || 0) + 1;
           const atTime = now();
           tx.update(delRef, {
@@ -1016,6 +1020,8 @@ export async function runWeddingDispatchPass(
           return {
             ok: true as const,
             card: cardDoc.card,
+            priorState: st,
+            priorDueAt: current.dueAt ?? null,
             claimedVersion: nextVersion,
             attempts: nextAttempts,
           };
@@ -1084,6 +1090,20 @@ export async function runWeddingDispatchPass(
           };
         }
 
+        if (result.paced) {
+          // Lost the supplier slot between preflight and submission. Undo only our
+          // own claim, keeping the version and fencing counters monotonic.
+          await db.runTransaction(async tx => {
+            const live = (await tx.get(delRef)).data();
+            if (live?.state !== "dispatching" || live.dispatchAttemptId !== attemptId ||
+                live.stateVersion !== claimed.claimedVersion) return;
+            tx.update(delRef, { state: claimed.priorState, status: claimed.priorState,
+              attempts: claimed.attempts - 1, dueAt: claimed.priorDueAt, dispatchAttemptId: null,
+              dispatchStartedAt: null, leaseExpiresAt: null, stateVersion: claimed.claimedVersion + 1, updatedAt: now() });
+          });
+          totalDispatched--;
+          break rounds;
+        }
         if (result.success && result.order_id) {
           const hhRef = db
             .collection("weddingProjects")
