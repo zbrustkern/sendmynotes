@@ -11,18 +11,18 @@ import { Sheet } from "./Sheet";
 import { CardFrontPreview } from "../CardFrontPreview";
 
 // Personal occasions supported per builder plan §3 & seasonal relevance
-export const PERSONAL_OCCASIONS = [
-  "All",
-  "Christmas & Holidays",
-  "Birthday",
+const EVERYDAY_OCCASIONS = [
   "Thank You",
+  "Birthday",
   "Thinking of You",
+  "Love & Romance",
   "Congratulations",
   "Anniversary",
   "Just Because",
   "Sympathy & Support",
-  "Love & Romance",
 ] as const;
+
+export const PERSONAL_OCCASIONS = ["All", ...EVERYDAY_OCCASIONS, "Christmas & Holidays"] as const;
 
 export type PersonalOccasion = (typeof PERSONAL_OCCASIONS)[number];
 
@@ -189,28 +189,20 @@ export function EntryCardStep({
     // TODO: trackEvent('landing_viewed', { occasion: activeOccasion });
   }, []);
 
-  // Filter cards by selected occasion, prioritizing timely seasonal cards and excluding off-season cards
   const filteredPresets = useMemo(() => {
-    // Current season: Holiday/Winter. Exclude off-season Spring/Easter and passed Halloween from customer catalog
-    const seasonalActive = CARD_PRESETS.filter(
-      (p) => p.occasion !== "Easter & Spring" && p.occasion !== "Halloween"
-    );
-    if (activeOccasion === "All") {
-      // Feature two timely holiday cards up top to signal the season without drowning out core everyday occasions
-      const holidayCards = seasonalActive.filter(
-        (p) => p.occasion === "Christmas & Holidays"
-      );
-      const coreOccasions = seasonalActive.filter(
-        (p) => p.occasion !== "Christmas & Holidays"
-      );
-
-      const featuredHoliday = holidayCards.slice(0, 2);
-      const remainingHoliday = holidayCards.slice(2);
-
-      // 2 holiday cards up top -> core everyday occasions -> remaining holiday cards
-      return [...featuredHoliday, ...coreOccasions, ...remainingHoliday];
+    if (activeOccasion !== "All") {
+      return CARD_PRESETS.filter(p => p.occasion === activeOccasion);
     }
-    return seasonalActive.filter((p) => p.occasion === activeOccasion);
+    // Show one example per everyday occasion before repeating any category.
+    // Keep Christmas designs accessible at the end and via dedicated links.
+    const groups = EVERYDAY_OCCASIONS.map(occasion =>
+      CARD_PRESETS.filter(p => p.occasion === occasion)
+    );
+    return [
+      ...groups.flatMap(group => group.slice(0, 1)),
+      ...groups.flatMap(group => group.slice(1)),
+      ...CARD_PRESETS.filter(p => p.occasion === "Christmas & Holidays"),
+    ];
   }, [activeOccasion]);
 
   const invitationAfterIndex = Math.min(5, filteredPresets.length) - 1;
@@ -248,7 +240,6 @@ export function EntryCardStep({
 
       <p className="mb-3 text-xs text-stone-600">
         Allow 1–2 business days for preparation and typically 2–7 more for U.S. mail.
-        {activeOccasion === "Christmas & Holidays" && <strong> Your greeting may arrive after Christmas.</strong>}
       </p>
       {/* 2. OCCASION FILTER CHIPS */}
       <section className="mb-3" aria-label="Filter cards by occasion">

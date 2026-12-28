@@ -12,22 +12,22 @@ export function generateMetadata(): Metadata {
 }
 
 const HUB_STUDIOS = [
-  { id: "corporate" as const, title: "Christmas thank‑yous", cta: "Start Christmas thank-yous", holiday: true },
   {
     id: "wedding" as const,
     title: "Wedding thank\u2011yous",
     cta: "Start wedding thank-yous",
   },
   {
-    id: "corporate" as const,
-    title: "Group cards",
-    cta: "Start group cards",
-  },
-  {
     id: "kids" as const,
     title: "Kids’ birthday thank\u2011yous",
     cta: "Start birthday thank-yous",
   },
+  {
+    id: "corporate" as const,
+    title: "Group cards",
+    cta: "Start group cards",
+  },
+  { id: "corporate" as const, title: "Christmas thank‑yous", cta: "Start Christmas thank-yous", holiday: true },
 ];
 
 export default function ThankYouPage() {
