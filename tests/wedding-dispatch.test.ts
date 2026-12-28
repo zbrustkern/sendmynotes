@@ -862,6 +862,24 @@ async function main() {
       assert.deepEqual(calls,["H001","H002","H003"]);
       assert.equal((await ref.get()).data()?.dispatchStatus,"checking");
       assert.equal((await listWeddingReviews()).rows.find(r=>r.batchId===batchId)?.affected,2);
+
+      // A real frozen fixture must pass the private reissue preview without
+      // releasing anything, even when a legacy attempt has no diagnostic.
+      const {reissueAction} = await import("../lib/wedding/reconciliation");
+      const {weddingReviewDetail} = await import("../lib/wedding/review");
+      Object.assign(process.env,{K_REVISION:"fixture",STUDIO_REISSUE_ENABLED:"true",ADMIN_AUTHORIZED_EMAILS:"admin@example.invalid"});
+      await db.collection("operational_controls").doc("studio_reissue").set({enabled:true,revision:"fixture"});
+      const delivery = ref.collection("deliveries").doc("H002");
+      await delivery.update({diagnostic:null});
+      const cards = (await weddingReviewDetail(batchId)).cards;
+      assert(!cards[0].reissue);
+      assert.equal((await reissueAction({...cards[1].reissue,key:randomUUID(),action:"preview",
+        evidence:"supplier_confirmed_no_order_or_charge",reference:"TEST-001"},"admin@example.invalid")).status,"preview");
+      assert.equal((await db.collection("studioReissueQueue").get()).size,0);
+      assert.equal((await delivery.get()).data()?.state,"quarantined");
+      delete process.env.STUDIO_REISSUE_ENABLED;
+      delete process.env.K_REVISION;
+      delete process.env.ADMIN_AUTHORIZED_EMAILS;
     }
 
     // Worker safeguards use only frozen synthetic cards and injected supplier responses.

@@ -1,3 +1,4 @@
+import { claimReissue, queuedReissues, hasFinancialConflict } from "./reconciliation";
 import { supplierBusy } from "../handwrytten-pacing";
 import { flagReview } from "./review-queue";
 import { weddingPricingDetails } from "./receipt";
@@ -748,7 +749,7 @@ export interface WeddingDispatchPassResult {
 }
 
 export async function runWeddingDispatchPass(
-  options: { targetBatchId?: string; maxCardsPerPass?: number; maxParents?: number } = {},
+  options: { targetBatchId?: string; maxCardsPerPass?: number; maxParents?: number; scheduledReissues?: boolean } = {},
   deps: WeddingDispatchDeps = {},
 ): Promise<WeddingDispatchPassResult> {
   const db = deps.db || firestoreDb;
@@ -851,9 +852,18 @@ export async function runWeddingDispatchPass(
       preparedCardId: string;
       allowTestMode: boolean;
       pendingQueue: Array<Record<string, unknown>>;
+      reissue?: Awaited<ReturnType<typeof queuedReissues>>[number];
     };
     const activeBatches: ActiveBatch[] = [];
 
+    // Only the scheduled worker may consume a one-card authorization. Checking
+    // parents are intentionally outside the normal pending-delivery query.
+    if (options.scheduledReissues && !options.targetBatchId) {
+      for (const item of await queuedReissues(db)) {
+        activeBatches.push({ id:item.batchId, batch:{}, preparedCardId:"", allowTestMode:false,
+          pendingQueue:[{householdId:item.householdId}], reissue:item });
+      }
+    }
     for (const batch of candidateBatches) {
       if (pricingHoldActive(batch.pricingHold as PricingHold | undefined, at)) continue;
       const batchId = String(batch.id);
@@ -963,6 +973,7 @@ export async function runWeddingDispatchPass(
         const attemptId = `${active.id}_${householdId}_${now()}_${Math.random().toString(36).slice(2, 6)}`;
 
         const claimed = await db.runTransaction(async (tx) => {
+          if (active.reissue) return claimReissue(db, tx, active.reissue, attemptId, now(), LEASE_MS);
           const [dSnap, cSnap, parentSnap, controlSnap] = await Promise.all([tx.get(delRef), tx.get(cardRef), tx.get(bRef), tx.get(controlRef(db))]);
           const parent = parentSnap.data();
           if (!parent || controlSnap.data()?.paused || parent.status !== "held" ||
@@ -1029,6 +1040,11 @@ export async function runWeddingDispatchPass(
 
         if (!claimed.ok) continue;
 
+        if ("parent" in claimed) {
+          active.batch = claimed.parent;
+          active.preparedCardId = claimed.parent.preparedCardId;
+          touchedBatches.add(active.id);
+        }
         totalDispatched++;
         const card = claimed.card;
         const noteFit = analyzeHandwryttenFit(
@@ -1049,9 +1065,9 @@ export async function runWeddingDispatchPass(
               return;
             }
             tx.update(delRef, {
-              state: "rejected",
-              status: "rejected",
-              outcome: "rejected",
+              state: active.reissue ? "quarantined" : "rejected",
+              status: active.reissue ? "quarantined" : "rejected",
+              outcome: active.reissue ? "unknown" : "rejected",
               error: "Card message failed physical pen validation.",
               diagnostic: supplierDiagnostic("delivery", "validation_failed", now(), null, claimed.attempts, now()),
               dueAt: null,
@@ -1060,7 +1076,7 @@ export async function runWeddingDispatchPass(
               updatedAt: now(),
             });
           });
-          rejected++;
+          if (active.reissue) quarantined++; else rejected++;
           touchedBatches.add(active.id);
           continue;
         }
@@ -1099,7 +1115,10 @@ export async function runWeddingDispatchPass(
                 live.stateVersion !== claimed.claimedVersion) return;
             tx.update(delRef, { state: claimed.priorState, status: claimed.priorState,
               attempts: claimed.attempts - 1, dueAt: claimed.priorDueAt, dispatchAttemptId: null,
-              dispatchStartedAt: null, leaseExpiresAt: null, stateVersion: claimed.claimedVersion + 1, updatedAt: now() });
+              dispatchStartedAt: "priorStartedAt" in claimed ? claimed.priorStartedAt : null,
+              leaseExpiresAt: null, stateVersion: claimed.claimedVersion + 1, updatedAt: now() });
+            if (active.reissue) tx.update(db.collection("studioReissueHistory").doc(active.reissue.key),
+              { status:"paced_without_submission", closedAt:now() });
           });
           totalDispatched--;
           break rounds;
@@ -1121,6 +1140,8 @@ export async function runWeddingDispatchPass(
             ) {
               if (current) {
                 const at = now();
+                if (active.reissue) tx.update(db.collection("studioReissueHistory").doc(active.reissue.key),
+                  {status:"late_acceptance",closedAt:at});
                 await flagReview(tx, bRef, householdId, claimed.claimedVersion, at);
                 tx.update(delRef, { state: "quarantined", status: "quarantined", dueAt: null, leaseExpiresAt: null,
                   lateAcceptedOrderId: result.order_id, lateAcceptedAttemptVersion: claimed.claimedVersion,
@@ -1131,10 +1152,32 @@ export async function runWeddingDispatchPass(
               return false;
             }
             const atTime = now();
-            const refundConflict = Boolean(cardSnap.data()?.refundStatus) ||
+            const refundConflict = (active.reissue && await hasFinancialConflict(db,tx,String(active.batch.paymentIntentId))) ||
+              Boolean(cardSnap.data()?.refundStatus) ||
               Number(parentSnap.data()?.refundReservedCents || 0) > 0 ||
               Number(parentSnap.data()?.refundedCents || 0) > Number(active.batch.refundedCents || 0);
-            if (refundConflict) await flagReview(tx, bRef, householdId, claimed.claimedVersion, atTime);
+            if (active.reissue) {
+              const supplierId = String(result.order_id);
+              const owner = db.collection("studioReissueSupplierIds").doc(digest(supplierId));
+              const [prior, related, personal] = await Promise.all([tx.get(owner),
+                tx.get(db.collectionGroup("deliveries").where("supplierOrderId","==",supplierId).limit(1)),
+                tx.get(db.collection("orders").where("handwryttenOrderId","==",supplierId).limit(1))]);
+              if (prior.exists || !related.empty || !personal.empty || !hhSnap.exists ||
+                  hhSnap.data()?.handwryttenOrderId || hhSnap.data()?.paidBatchId !== active.id ||
+                  current.supplierOrderId || current.lateAcceptedOrderId) {
+                await flagReview(tx,bRef,householdId,claimed.claimedVersion,atTime);
+                tx.update(db.collection("studioReissueHistory").doc(active.reissue.key),
+                  {status:"ownership_conflict",closedAt:atTime});
+                tx.update(delRef,{state:"quarantined",status:"quarantined",outcome:"unknown",leaseExpiresAt:null,
+                  lateAcceptedOrderId:supplierId, stateVersion:claimed.claimedVersion+1,updatedAt:atTime,
+                  error:"Supplier acceptance needs an ownership review."});
+                return false;
+              }
+              tx.create(owner,{batchId:active.id,householdId,attemptId});
+              tx.update(db.collection("studioReissueHistory").doc(active.reissue.key),
+                {status:"accepted",acceptedAt:atTime,refundConflict:Boolean(refundConflict)});
+            }
+            if (refundConflict || active.reissue) await flagReview(tx, bRef, householdId, claimed.claimedVersion, atTime);
             tx.update(delRef, {
               state: "accepted",
               status: "accepted",
@@ -1155,7 +1198,7 @@ export async function runWeddingDispatchPass(
             }
             return true;
           });
-          if (finalized) accepted++;
+          if (finalized) accepted++; else if (active.reissue) quarantined++;
         } else {
           const details = (result.details || {}) as Record<string, unknown>;
           const rawStatus = details.providerStatusCode;
@@ -1173,7 +1216,10 @@ export async function runWeddingDispatchPass(
           let outcome: "rejected" | "unknown" | null = "unknown";
           let nextDueAt: number | null = null;
 
-          if (systemic && knownNotSent) {
+          // No error can turn a consumed reissue into ordinary retry work.
+          if (active.reissue) {
+            nextState = "quarantined";
+          } else if (systemic && knownNotSent) {
             nextState = "pending";
             outcome = null;
             nextDueAt = now();
@@ -1210,6 +1256,8 @@ export async function runWeddingDispatchPass(
             ) {
               return false;
             }
+            if (active.reissue) tx.update(db.collection("studioReissueHistory").doc(active.reissue.key),
+              {status:"unconfirmed",closedAt:now()});
             if (nextState === "quarantined") await flagReview(tx, bRef, householdId, claimed.claimedVersion, now());
             tx.update(delRef, {
               diagnostic: safeDiagnostic(details.diagnostic || { statusCode }, "delivery", "unknown_response", claimed.attempts, Number(current.dispatchStartedAt || now()), now()),

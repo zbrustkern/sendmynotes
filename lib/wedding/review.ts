@@ -1,3 +1,4 @@
+import { reissuesAvailable } from "./reconciliation";
 import { createHash, randomUUID } from "node:crypto";
 import { firestoreDb as db } from "../firebase-admin";
 import { supplierDiagnostic } from "../handwrytten";
@@ -39,7 +40,7 @@ async function inspectBatch(id: string, now: number) {
         });
         expired++;
       }
-      if (stale || d.refundConflict === true || state === "quarantined" || (preparation && ["pending", "held", "retry"].includes(state))) {
+      if (stale || (state === "dispatching" && d.reissueAttempt === true) || d.refundConflict === true || state === "quarantined" || (preparation && ["pending", "held", "retry"].includes(state))) {
         affected++;
         oldest = Math.min(oldest, time(stale ? d.dispatchStartedAt : d.updatedAt, time(b.settledAt, now)));
       }
@@ -165,8 +166,10 @@ function diagnosis(value: FirebaseFirestore.DocumentData | undefined) {
 
 export async function weddingReviewDetail(id: string) {
   const ref = db.collection("weddingBatches").doc(id);
-  const [parent, children] = await Promise.all([
-    ref.get(), ref.collection("deliveries").select("ordinal","state","status","diagnostic","attempts","refundConflict").limit(WEDDING_CHECKOUT_LIMIT+1).get(),
+  const [parent, children, enabled] = await Promise.all([
+    ref.get(), ref.collection("deliveries").select("ordinal","state","status","diagnostic","attempts","refundConflict",
+      "fence","stateVersion","supplierOrderId","lateAcceptedOrderId","reissuePending","reissueExpiresAt").limit(WEDDING_CHECKOUT_LIMIT+1).get(),
+    reissuesAvailable(),
   ]);
   if (!parent.exists || children.docs.length > WEDDING_CHECKOUT_LIMIT) throw Error("Review unavailable");
   const b = parent.data()!;
@@ -175,6 +178,9 @@ export async function weddingReviewDetail(id: string) {
     cards:children.docs.map(doc => {
       const d = doc.data(), status = d.state ?? d.status;
       return {
+        ...(enabled && status === "quarantined" && !d.refundConflict && !d.supplierOrderId && !d.lateAcceptedOrderId
+          ? {reissue:{batchId:id,householdId:doc.id,stateVersion:d.stateVersion,fence:d.fence,
+              ordinal:d.ordinal,attempts:d.attempts},pending:d.reissuePending ?? null,expiresAt:d.reissueExpiresAt ?? null} : {}),
         ordinal:Number(d.ordinal) || 0, attempts:Number(d.attempts) || 0,
         status:["held","pending","retry","accepted","mailed","refunded","dispatching","quarantined","rejected"].includes(status) ? String(status) : "unknown",
         diagnostic:d.refundConflict === true ? "Refund conflict · review both records" : diagnosis(d.diagnostic),

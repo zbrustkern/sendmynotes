@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
       runWeddingReconciliation(),
       reconcilePendingWeddingRefunds(),
     ]);
-    const dispatch = await runWeddingDispatchPass();
+    const dispatch = await runWeddingDispatchPass({ scheduledReissues: true });
     const statusSync = await syncWeddingDeliveryStatuses();
     return NextResponse.json(
       { batches, refunds, dispatch, statusSync, reviews, queueFailed },
