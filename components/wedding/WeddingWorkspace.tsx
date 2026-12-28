@@ -4,7 +4,7 @@ import { readSocialAttribution } from "@/lib/stats/social-client";
 import Link from "next/link";
 import {entryProfile, studioProfileId, studioProfile, type GroupOccasion, type StudioProfileId} from '@/lib/wedding/profiles';
 import { untouchedSample, untouchedEmptyProject } from "@/lib/wedding/examples";
-import { StudioExample, MailedPrices } from "./StudioExample";
+import { StudioExample, MailedPrices, WeddingIntroduction, WEDDING_EXAMPLE_QUANTITY } from "./StudioExample";
 import { SampleTour, samplePreview } from "./SampleTour";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -95,7 +95,7 @@ export function WeddingWorkspace({
       sentTo?: string;
       warning?: string;
     } | null>(null),
-    [estimate, setEstimate] = useState(String(landing.sampleSize)),
+    [estimate, setEstimate] = useState(String(profile === "wedding" ? WEDDING_EXAMPLE_QUANTITY : landing.sampleSize)),
     [intl, setIntl] = useState("0");
   const studio = state && !newStart ? entryProfile(profile,state.project.occasion) : landing;
   const { loading: authLoading } = useAuth();
@@ -718,7 +718,10 @@ export function WeddingWorkspace({
       </details>}
       {loading ? (
         <section className="wed-landing">
-          <div><h1>{landing.heading}</h1><p role="status">Opening your project…</p></div>
+          <div>
+            {profile === "wedding" ? <WeddingIntroduction /> : <h1>{landing.heading}</h1>}
+            <p role="status">{profile === "wedding" ? "Checking for a saved project…" : "Opening your project…"}</p>
+          </div>
         </section>
       ) : tourId === "preview" ? (
         <SampleTour state={samplePreview(profile,occasion)} action={landing.start} busy={busy}
@@ -732,10 +735,10 @@ export function WeddingWorkspace({
             {" "}<button type="button" onClick={resumeCurrentProject}>Continue saved project</button></div>}
           <section className="wed-landing">
             <div>
-              <h1>{studio.heading}</h1>
-              <p>
-                {studio.description}
-              </p>
+              {profile === "wedding" ? <WeddingIntroduction /> : <>
+                <h1>{studio.heading}</h1>
+                <p>{studio.description}</p>
+              </>}
               <div className="wed-cta-stack">
                 <div className="wed-actions">
                   <button

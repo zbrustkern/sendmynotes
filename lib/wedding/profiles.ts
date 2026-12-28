@@ -65,8 +65,8 @@ export const STUDIO_PROFILES = {
   },
   wedding: {
     label: 'Wedding thank-yous', path: '/thank-you/wedding', heading: 'Your wedding thank\u2011yous, written in real pen and ink.',
-    description: 'Upload your wedding photo, import your guest and gift list, and personalize each note. We address, stamp and mail the cards for you.',
-    hubSummary: 'Upload your wedding photo, import your guest and gift list, and write together with your partner.',
+    description: 'Choose a design or use your wedding photo. Write a different note for each guest. We address, stamp and mail every card.',
+    hubSummary: 'Thank a few people or your whole guest list. Choose a design or use your wedding photo, and write together with your partner.',
     supportEmail: 'support@sendmynotes.com',
     start: 'Start my thank-you cards', artwork: 'wedding photo', artworkLabel: 'Upload your wedding photo', list: 'guest and gift list', recipient: 'guest', collaborator: 'partner', detail: 'Gift or gesture', sampleSize: 100,
     defaultBody: 'Your kindness means so much to us as we begin this new chapter. We wanted to send you a personal thank-you and let you know how much we appreciate you.', defaultSignOff: 'With love,',

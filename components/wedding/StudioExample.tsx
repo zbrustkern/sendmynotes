@@ -48,13 +48,26 @@ export function StudioExample({profile,occasion}: {profile:StudioProfileId;occas
   </figure>;
 }
 
+// The price example and editable estimate are independent of the 100-guest tour.
+export const WEDDING_EXAMPLE_QUANTITY = 5;
+
+export function WeddingIntroduction() {
+  const wedding = entryProfile("wedding");
+  const total = quoteWeddingBatch(WEDDING_EXAMPLE_QUANTITY).subtotalCents;
+  return <>
+    <h1>{wedding.heading}</h1>
+    <p>{wedding.description}</p>
+    <p><strong>{WEDDING_EXAMPLE_QUANTITY} cards for {dollars(total)}</strong> including U.S. mailing and tax. You can send just one.</p>
+  </>;
+}
+
 export function MailedPrices({profile,quantity}: {profile: StudioProfileId;quantity:number}) {
   const counts = profile === "kids" ? [5,8,12,20] : [quantity];
   return <div className="wed-pricing-bar" aria-label="Domestic mailing prices">
-    <strong>{STUDIO_RATE_COPY}</strong>
-    <div className="wed-example-prices">{counts.map(n=>
+    <strong>{STUDIO_RATE_COPY}</strong>{" "}
+    {profile !== "wedding" && <div className="wed-example-prices">{counts.map(n=>
       <span key={n}>{n} {profile === "kids" ? "guests" : "cards"} <strong className="wed-price">{dollars(quoteWeddingBatch(n).subtotalCents)}</strong></span>
-    )}</div>
+    )}</div>}
     <span className="wed-meta">Up to 250 cards per order · Addressing and tax included.</span>{" "}
     <span className="wed-meta">Allow 1–2 business days for preparation. Domestic USPS delivery typically takes another 2–7 business days.</span>
   </div>;
