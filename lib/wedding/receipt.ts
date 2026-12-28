@@ -109,6 +109,15 @@ export async function weddingReceiptSummaryWithRefunds(
   tx?: FirebaseFirestore.Transaction,
 ): Promise<WeddingReceiptSummary | null> {
   const summary = weddingReceiptSummary(batchId, batch, profile);
+  if (summary && summary.mailingStatus && batch.dispatchStatus === "complete") {
+    const rows = db.collection("weddingBatches").doc(batchId).collection("deliveries")
+      .select("state", "status").limit(summary.cardCount + 1);
+    const snapshot = await (tx ? tx.get(rows) : rows.get());
+    const states = snapshot.docs.map(doc => doc.data().state ?? doc.data().status);
+    if (states.length === summary.cardCount && states.every(s => s === "accepted" || s === "mailed")) {
+      summary.mailingStatus = weddingReceiptMailingStatus("complete", states.every(s => s === "mailed") ? "mailed" : "accepted");
+    }
+  }
   const intentId = batch.paymentIntentId;
   if (!summary || typeof intentId !== "string" || !/^pi_[A-Za-z0-9_-]{1,156}$/.test(intentId)) return summary;
 

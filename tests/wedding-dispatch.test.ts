@@ -252,7 +252,7 @@ async function main() {
   };
   setStripeClientFactoryForTests(() => sdk as unknown as Stripe);
 
-  async function seedProject(count: number, withUploadCover = false) {
+  async function seedProject(count: number, withUploadCover = false, domesticOnly = false) {
     const projectId = `wp_${randomUUID()}`;
     const sessionId = randomUUID();
     const actor: WeddingActor = {
@@ -332,7 +332,7 @@ async function main() {
         envelopeName: `Guest ${i} Household`,
         firstName: `Guest${i}`,
         lastName: "Family",
-        address: i === count && count >= 3
+        address: !domesticOnly && i === count && count >= 3
           ? { address1: "10 Downing St", address2: "", city: "London", state: "", country: "GB", zip: "SW1A 2AA" }
           : { ...address, address1: `${100 + i} Oak Lane` },
         addressConfirmed: true,
@@ -753,6 +753,19 @@ async function main() {
       const d4After401 = (await weddingBatchRef(batchId).collection("deliveries").doc("H004").get()).data()!;
       assert.equal(d4After401.state, "pending", "HTTP 401 known not_sent keeps card pending");
 
+      // A zero-match retry cannot write even under global pause.
+      const parentBefore = (await weddingBatchRef(batchId).get()).data();
+      assert.equal((await retryRejectedWeddingCards(batchId, "founder", ["H001"])).retriedCount, 0);
+      assert.deepEqual((await weddingBatchRef(batchId).get()).data(), parentBefore);
+      await assert.rejects(retryRejectedWeddingCards(batchId, "founder"), /hold or pause/);
+      await resumeWeddingDispatch({ reason: "Test retry release", actor: "founder" });
+      await weddingBatchRef(batchId).update({ dispatchStatus: "held" });
+      await assert.rejects(retryRejectedWeddingCards(batchId, "founder"), /hold or pause/);
+      await weddingBatchRef(batchId).update({ dispatchStatus: "partial" });
+      assert.equal(d1.diagnostic.reason, "lease_expired");
+      assert.equal(d3.diagnostic.stage, "delivery");
+      assert.ok(!JSON.stringify(d3).includes("Insufficient balance"));
+
       // retryRejectedWeddingCards resets ONLY rejected (H002), never quarantined (H001, H003)
       const retried = await retryRejectedWeddingCards(batchId, "founder");
       assert.equal(retried.retriedCount, 1);
@@ -765,6 +778,110 @@ async function main() {
       await pauseWeddingDispatch({ reason: "Verify pause", actor: "founder" });
       assert.equal((await getWeddingDispatchControl()).paused, true);
       await resumeWeddingDispatch({ reason: "Ready", actor: "founder" });
+    }
+
+    // The three-card founder regression starts at checkout and exercises the
+    // real claim and quarantine code with a fake payment and supplier.
+    {
+      const {actor, selection} = await seedProject(3, false, true);
+      const buyer = {buyerEmail:"couple@example.com"};
+      const {quote} = await quoteAfterReview(actor, selection, undefined, undefined, buyer);
+      const {batchId} = await quoteAfterReview(actor, selection, quote.id, undefined, buyer) as {batchId:string};
+      const ref = weddingBatchRef(batchId);
+      await advanceWeddingPreparation(actor,batchId);
+      await issueWeddingIntent(actor,batchId);
+      const pi = intents.get((await ref.get()).data()!.paymentIntentId)!;
+      pi.status = "succeeded"; pi.amount_received = pi.amount;
+      await confirmWeddingPayment(actor,batchId);
+      const fact = (await db.collection(FINANCIAL_FACTS_COLLECTION).doc("fact_cap_" + pi.id).get()).data()!;
+      assert.deepEqual([fact.amountCents,fact.commercialKind,fact.livemode],[2700,"founder_test",true]);
+      const calls:string[] = [];
+      const deps = {
+        prepareCard:async () => ({success:true as const,cardId:"shared",environment:"live" as const}),
+        submitOrder:async (params:{orderId?:string}) => {
+          calls.push(params.orderId!.slice(-4));
+          if (calls.length === 1) return {success:true,order_id:"fixture_a"};
+          if (calls.length === 2) return {success:false,error:"unconfirmed",details:{providerOutcome:"unknown"}};
+          throw Error("fixture interruption");
+        },
+      };
+      await runWeddingDispatchPass({targetBatchId:batchId},deps);
+      const {sweepWeddingReviews,listWeddingReviews} = await import("../lib/wedding/review");
+      for (let i=0;i<2;i++) {
+        await sweepWeddingReviews();
+        assert.equal((await retryRejectedWeddingCards(batchId,"tester")).retriedCount,0);
+        await runWeddingDispatchPass({targetBatchId:batchId},deps);
+      }
+      assert.deepEqual(calls,["H001","H002","H003"]);
+      assert.equal((await ref.get()).data()?.dispatchStatus,"checking");
+      assert.equal((await listWeddingReviews()).rows.find(r=>r.batchId===batchId)?.affected,2);
+    }
+
+    // Worker safeguards use only frozen synthetic cards and injected supplier responses.
+    for (const scenario of ["reserved", "pending", "failed", "late", "snapshot", "missing_snapshot", "prep", "network", "refund_race", "sync_hold", "dispatch_hold"]) {
+      const { actor, selection } = await seedProject(1);
+      const { quote } = await quoteAfterReview(actor, selection);
+      const reserved = await quoteAfterReview(actor, selection, quote.id);
+      const batchId = (reserved as {batchId: string}).batchId;
+      await advanceWeddingPreparation(actor, batchId);
+      await issueWeddingIntent(actor, batchId);
+      const ref = weddingBatchRef(batchId);
+      const pi = intents.get((await ref.get()).data()!.paymentIntentId)!;
+      pi.status = "succeeded"; pi.amount_received = pi.amount;
+      await confirmWeddingPayment(actor, batchId);
+      const delivery = ref.collection("deliveries").doc("H001");
+      if (["reserved", "pending", "failed"].includes(scenario)) await ref.collection("cards").doc("H001").update({refundStatus: scenario});
+      if (scenario === "snapshot") await delivery.update({contentHash: "invalid"});
+      if (scenario === "missing_snapshot") {
+        await ref.update({preparedCardId: "fixture_shared", preparationState: "ready", preparedOrientation: (await ref.get()).data()?.coverOrientation || "portrait"});
+        await ref.collection("cards").doc("H001").delete();
+      }
+      let calls = 0;
+      await runWeddingDispatchPass({targetBatchId: batchId}, {
+        prepareCard: async () => {
+          if (scenario === "prep") throw new Error("SECRET exception recipient address");
+          return {success: true, cardId: "fixture_shared", environment: "live"};
+        },
+        submitOrder: async () => {
+          calls++;
+          if (scenario === "network") throw new Error("SECRET exception recipient address");
+          if (scenario === "refund_race") await ref.collection("cards").doc("H001").update({refundStatus: "reserved"});
+          if (scenario === "late") await delivery.update({state: "quarantined", status: "quarantined", stateVersion: 99});
+          if (scenario === "dispatch_hold") await ref.update({dispatchStatus: "held", dispatchEligibleAt: null});
+          return {success: true, order_id: "fixture_accepted"};
+        },
+      });
+      const d = (await delivery.get()).data()!;
+      if (["reserved", "pending", "failed"].includes(scenario)) {
+        assert.equal(calls, 0); assert.equal(d.state, "pending");
+      } else if (["late", "snapshot", "missing_snapshot", "prep", "network"].includes(scenario)) {
+        assert.equal((await db.collection("weddingFulfillmentReviews").doc(batchId).get()).data()?.dirty, true);
+        if (scenario === "prep") {
+          const b = (await ref.get()).data()!;
+          assert.equal(b.preparationState, "uncertain");
+          assert.equal(b.preparationDiagnostic.stage, "preparation_other");
+          assert.ok(!JSON.stringify(b).includes("SECRET"));
+        } else {
+          assert.equal(d.state, "quarantined");
+          assert.equal(d.diagnostic.reason, scenario === "late" ? "late_acceptance" : scenario === "network" ? "network_error" : "snapshot_mismatch");
+          if (scenario === "late") assert.equal(d.lateAcceptedOrderId, "fixture_accepted");
+          assert.ok(!JSON.stringify(d).includes("SECRET"));
+        }
+      } else if (scenario === "refund_race") {
+        assert.equal(d.state, "accepted");
+        assert.equal(d.supplierOrderId, "fixture_accepted");
+        assert.equal(d.refundConflict, true);
+        assert.equal((await db.collection("weddingFulfillmentReviews").doc(batchId).get()).data()?.dirty, true);
+      } else if (scenario === "dispatch_hold") {
+        assert.equal((await ref.get()).data()?.dispatchStatus, "held");
+      } else if (scenario === "sync_hold") {
+        await syncWeddingDeliveryStatuses({batchId}, {fetchStatus: async () => {
+          await ref.update({dispatchStatus: "held", dispatchEligibleAt: null});
+          return {success: true, status: "mailed"};
+        }});
+        assert.equal((await delivery.get()).data()?.state, "mailed");
+        assert.equal((await ref.get()).data()?.dispatchStatus, "held");
+      }
     }
 
     // 6. Webhook and Cron livemode / runtime checks

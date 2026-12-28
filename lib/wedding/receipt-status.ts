@@ -3,7 +3,7 @@ export function weddingReceiptPaymentStatus(test: boolean) {
   return test ? "Test payment received" : "Payment received";
 }
 
-export function weddingReceiptMailingStatus(status: unknown): string | null {
+export function weddingReceiptMailingStatus(status: unknown, progress?: "accepted" | "mailed"): string | null {
   switch (status) {
     case "pricing_hold": return "Queued for preparation";
     case "staging_review": return "Awaiting staging review";
@@ -14,7 +14,10 @@ export function weddingReceiptMailingStatus(status: unknown): string | null {
     case "checking": return "Checking mailing status";
     case "partial": return "Mailing in progress or incomplete";
     case "held": return "Mailing on hold";
-    case "complete": return "Mailing processing complete";
+    case "complete":
+      if (progress === "mailed") return "All cards marked mailed";
+      if (progress === "accepted") return "Accepted by our mailing partner";
+      return "Checking mailing status";
     default: return null;
   }
 }

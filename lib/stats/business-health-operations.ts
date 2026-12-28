@@ -10,7 +10,7 @@ const openStates = ["PENDING", "DISPATCHING", "DISPATCH_UNCERTAIN", "REJECTED", 
 const sharedFields = ["pricingHold.until", "pricingHold.count", "status", "paymentMode", "isTest", "isFounderTest", "founderTest", "createdAt", "updatedAt", "completedAt", "dueAt", "isComp"];
 const orderFields = [...sharedFields, "scheduledSendDate", "dispatchStartedAt", "fulfillmentStatus", "adminCompLifecycle", "isInternationalPreview",
   "multiSend.kind", "multiSend.version", "multiSend.manifestComplete", "purchaseMeasurement.itemCount"];
-const batchFields = [...sharedFields, "dispatchStatus", "dispatchEligibleAt", "capturedCents", "settledAt", "completedCount", "quote.count"];
+const batchFields = [...sharedFields, "preparationState", "isInternationalPreview", "fulfillmentStatus", "adminCompLifecycle", "dispatchStatus", "dispatchEligibleAt", "capturedCents", "settledAt", "completedCount", "quote.count"];
 const childFields = ["status", "state", "createdAt", "updatedAt", "dispatchStartedAt", "leaseExpiresAt", "dueAt", "holdReason"];
 const states = ["rejected", "uncertain", "refund_pending", "missing_manifest", "authorized_hold", "awaiting_address", "scheduled", "overdue", "active"] as const;
 type State = typeof states[number];
@@ -36,8 +36,13 @@ const count = (value: unknown): value is number => typeof value === "number" && 
 function multiSend(p: Data) {
   return p.multiSend?.kind === "parent" || (typeof p.fulfillmentStatus === "string" && p.fulfillmentStatus.startsWith("MULTI_SEND_"));
 }
-function ignored(p: Data) {
-  return p.isTest === true || p.isFounderTest === true || p.founderTest === true || p.isInternationalPreview === true ||
+function ignored(p: Data, studio = false) {
+  // A founder purchase can still put physical mail into production. This
+  // snapshot uses only the paid parent projection, never for authorizing work.
+  const founder = p.isFounderTest === true || p.founderTest === true;
+  const paidStudio = studio && p.paymentMode === "live" && Number.isSafeInteger(p.capturedCents) &&
+    p.capturedCents > 0 && validTime(p.settledAt);
+  return p.isTest === true || (founder && !paidStudio) || p.isInternationalPreview === true ||
     ["stripe_test", "local_mock", "test"].includes(p.paymentMode) || p.dispatchStatus === "staging_review" ||
     p.adminCompLifecycle === "review_only_held" || ["STAGING_TEST_PAYMENT_HELD", "ADMIN_COMP_REVIEW_HOLD", "INTERNATIONAL_PREVIEW_HOLD"].includes(p.fulfillmentStatus);
 }
@@ -60,6 +65,7 @@ function classify(p: Data, d: Data, refund: boolean, paused: boolean, now: numbe
   const started = d.dispatchStartedAt ?? p.dispatchStartedAt;
   const expired = validTime(d.leaseExpiresAt) ? d.leaseExpiresAt <= now : !validTime(started) || now - started > 300000;
   if (["DISPATCH_UNCERTAIN", "quarantined"].includes(state) || ["DISPATCH_UNCERTAIN", "reconciliation"].includes(p.status) ||
+      (p.preparationState === "uncertain" && ["held", "pending", "retry"].includes(state)) ||
       d.holdReason === "destination_review" || (dispatching && expired) ||
       ["MULTI_SEND_PREPARATION_UNCERTAIN", "CONTACT_RECOVERY_REQUIRED", "OFFER_RECONCILIATION_REQUIRED", "PRICE_RECONFIRMATION_REQUIRED"].includes(p.fulfillmentStatus)) return "uncertain";
   if (refund || state === "REFUND_PENDING") return "refund_pending";
@@ -107,8 +113,8 @@ function summarize(parents: Rows, children: Rows, jobs: Rows, paused: {ordinary:
   let oldest: number | null = null;
   let unknownAge = false;
   for (const [parent,p] of parents) {
-    if (ignored(p) || p.status === "PAYMENT_VERIFICATION_FAILED") continue;
     const studio = parent.startsWith("weddingBatches/");
+    if (ignored(p, studio) || p.status === "PAYMENT_VERIFICATION_FAILED") continue;
     const rows = byParent.get(parent) ?? new Map<string,Data>();
     const multi = multiSend(p) || rows.size > 0;
     const complete = studio ? p.dispatchStatus === "complete" : p.fulfillmentStatus === "MULTI_SEND_COMPLETE";
@@ -280,8 +286,8 @@ async function snapshot(db: Firestore, tx: Transaction, asOf: Date, deadlineMs: 
     try {
       let checked = 0;
       for(const [path,p] of parents) {
-        if (ignored(p)) continue;
         const studio = path.startsWith("weddingBatches/");
+        if (ignored(p, studio)) continue;
         if (studio ? p.dispatchStatus === "complete" || !(p.status === "held" || batchStatuses.includes(p.dispatchStatus) || p.capturedCents > 0 || p.isComp || validTime(p.settledAt)) :
           p.fulfillmentStatus === "MULTI_SEND_COMPLETE" || !multiSend(p)) continue;
         if (++checked > 250) throw new Gap("cap");
@@ -295,7 +301,7 @@ async function snapshot(db: Firestore, tx: Transaction, asOf: Date, deadlineMs: 
   else for (const [path,job] of jobs) {
     const child = refundChild(job);
     const parent = child && parents.get(childParent(child)!);
-    if (job.batchFounderTest === true || ["stripe_test","local_mock"].includes(job.batchPaymentMode) || (parent && ignored(parent))) {
+    if (["stripe_test","local_mock","test"].includes(job.batchPaymentMode) || (parent && ignored(job.batchFounderTest ? {...parent, founderTest:true} : parent, true))) {
       jobs.delete(path);
       continue;
     }

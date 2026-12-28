@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { submitPreparedHandwryttenOrder } from "../lib/handwrytten";
+import { prepareHandwryttenCustomCard, submitPreparedHandwryttenOrder } from "../lib/handwrytten";
 import { withSafeTestHarness } from "../lib/testing/safe-harness";
 
 const params: any = {
@@ -60,6 +60,45 @@ async function main() {
     const accepted = await call(200, { status: "ok", order_id: "hw_transport_accepted" });
     assert.equal(accepted.success, true);
     assert.equal(accepted.order_id, "hw_transport_accepted");
+
+    const secret = "PRIVATE recipient address token exception";
+    const thrown = await submitPreparedHandwryttenOrder(params, "shared-card", async () => { throw new Error(secret); });
+    assert.equal((thrown.details?.diagnostic as any)?.reason, "network_error");
+    for (const result of [thrown, await call(429, {message: secret}), await call(200), await call(500, {message: secret})]) {
+      const d = result.details?.diagnostic as any;
+      assert.equal(d.version, 1);
+      assert.equal(d.stage, "delivery");
+      assert.equal(d.attempt, 1);
+      assert.ok(d.durationMs >= 0);
+      assert.equal(d.providerRequestId, null);
+      assert.ok(!JSON.stringify(result).includes(secret));
+      assert.notEqual(result.details?.retryable, true);
+    }
+    process.env.HANDWRYTTEN_BACKPLATE_IMAGE_ID = "999";
+    const prepParams = { orderId: "prep-fixture", imageUrl: "", rawCoverBytes: { bytes: Buffer.from("fixture") } };
+    for (const stage of ["logo_upload", "card_creation"] as const) {
+      for (const kind of ["network", "unreadable", "unknown", "missing", "auth", "billing"] as const) {
+        let count = 0;
+        const result = await prepareHandwryttenCustomCard(prepParams, async () => {
+          count++;
+          if (stage === "card_creation" && count === 1) return response(200, {status: "ok", id: 1});
+          if (kind === "network") throw new Error(secret);
+          if (kind === "unreadable") return response(200);
+          if (kind === "missing") return response(200, {status: "ok"});
+          return response(kind === "auth" ? 401 : kind === "billing" ? 402 : 500, {status: "error", message: secret});
+        });
+        assert.equal(result.success, false);
+        if (!result.success) {
+          assert.equal(result.diagnostic?.stage, stage);
+          assert.equal(result.diagnostic?.reason, {network: "network_error", unreadable: "unreadable_response", unknown: "unknown_response", missing: "missing_id", auth: "authentication_denied", billing: "billing_ambiguous"}[kind]);
+          assert.equal(result.systemic, kind === "auth" || kind === "billing");
+        }
+        assert.ok(!JSON.stringify(result).includes(secret));
+      }
+    }
+    const invalidPrep = await prepareHandwryttenCustomCard({...prepParams, rawCoverBytes: {bytes: Buffer.alloc(0)}}, async () => { throw new Error("must not call"); });
+    assert.equal(invalidPrep.success, false);
+    if (!invalidPrep.success) assert.equal(invalidPrep.diagnostic?.stage, "preparation_other");
 
     delete process.env.HANDWRYTTEN_API_KEY;
     let networkCalls = 0;

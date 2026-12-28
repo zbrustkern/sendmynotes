@@ -1,3 +1,4 @@
+import { sweepWeddingReviews } from "@/lib/wedding/review";
 import { NextRequest, NextResponse } from "next/server";
 import { weddingSchedulerAuthorized } from "@/lib/wedding/scheduler-auth";
 import {
@@ -20,6 +21,9 @@ export async function POST(req: NextRequest) {
       { error: "Unauthorized." },
       { status: 401, headers },
     );
+  const reviews = await sweepWeddingReviews().catch(() => null);
+  if (req.nextUrl.searchParams.has("reviewOnly"))
+    return NextResponse.json({ reviews }, { status: !reviews || reviews.failed ? 503 : 200, headers });
   if (!resolveWeddingPaymentRuntime())
     return NextResponse.json(
       { error: "Wedding payment runtime is unavailable." },
@@ -33,7 +37,7 @@ export async function POST(req: NextRequest) {
     const dispatch = await runWeddingDispatchPass();
     const statusSync = await syncWeddingDeliveryStatuses();
     return NextResponse.json(
-      { batches, refunds, dispatch, statusSync },
+      { batches, refunds, dispatch, statusSync, reviews },
       { headers },
     );
   } catch {

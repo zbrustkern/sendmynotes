@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readOrderUploadMaster } from "./upload/order-master";
 import fs from "fs";
 import path from "path";
@@ -87,7 +87,13 @@ export async function getOrCreateBackplateImageId(
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
   orientation?: FoldedOrientation,
+  onFailure?: (diagnostic: SupplierDiagnostic) => void,
 ): Promise<number | null> {
+  const startedAt = Date.now();
+  let statusCode: number | null = null;
+  let stage: SupplierDiagnosticStage = "preparation_other";
+  let reason: SupplierDiagnosticReason = "preparation_failed";
+  const failed = () => { onFailure?.(supplierDiagnostic(stage, reason, startedAt, statusCode)); return null; };
   const legacy = orientation === undefined;
   if (legacy) {
     const configured = Number(process.env.HANDWRYTTEN_BACKPLATE_IMAGE_ID);
@@ -112,12 +118,22 @@ export async function getOrCreateBackplateImageId(
     const formData = new FormData();
     formData.append("file", new Blob([new Uint8Array(fileBytes)], { type: "image/png" }), filename);
     formData.append("type", "logo");
+    stage = "logo_upload"; reason = "network_error";
     const res = await fetchImpl("https://api.handwrytten.com/v2/cards/uploadCustomLogo", {
       method: "POST", headers: { Authorization: apiKey }, body: formData, signal: AbortSignal.timeout(20_000),
     });
+    statusCode = res.status; reason = "unreadable_response";
+    if ([401, 402, 403].includes(statusCode)) {
+      reason = statusCode === 402 ? "billing_ambiguous" : "authentication_denied";
+      return failed();
+    }
     const data = await res.json();
-    const id = Number(data.id);
-    if (!res.ok || data.status !== "ok" || !Number.isSafeInteger(id) || id <= 0) return null;
+    const id = Number(data?.id);
+    if (!res.ok || data?.status !== "ok" || !Number.isSafeInteger(id) || id <= 0) {
+      reason = statusCode === 401 || statusCode === 403 ? "authentication_denied" : statusCode === 402 ? "billing_ambiguous" :
+        hasExplicitSupplierSystemicFailure(data?.message) ? "systemic_ambiguous" : res.ok && data?.status === "ok" ? "missing_id" : "unknown_response";
+      return failed();
+    }
     try {
       await setSystemConfig(key, { backplateImageId: id, updatedAt: Date.now() });
     } catch {
@@ -125,7 +141,7 @@ export async function getOrCreateBackplateImageId(
     }
     return id;
   } catch {
-    return null;
+    return failed();
   }
 }
 
@@ -435,6 +451,30 @@ export async function fulfillHandwryttenOrder(
   }
 }
 
+export type SupplierDiagnosticStage = "preparation_other" | "logo_upload" | "card_creation" | "delivery";
+export type SupplierDiagnosticReason = "environment_blocked" | "credentials_missing" | "validation_failed" | "authentication_denied" | "billing_ambiguous" | "systemic_ambiguous" | "unreadable_response" | "missing_id" | "unknown_response" | "network_error" | "preparation_failed" | "lease_expired" | "snapshot_mismatch" | "late_acceptance";
+export interface SupplierDiagnostic {
+  version: 1;
+  stage: SupplierDiagnosticStage;
+  reason: SupplierDiagnosticReason;
+  statusCode: number | null;
+  attempt: number;
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  correlationId: string;
+  providerRequestId: null;
+}
+
+/** Only locally generated tokens and bounded enums belong in operator diagnostics. */
+export function supplierDiagnostic(stage: SupplierDiagnosticStage, reason: SupplierDiagnosticReason,
+  startedAt = Date.now(), statusCode: number | null = null, attempt = 1, finishedAt = Date.now()): SupplierDiagnostic {
+  return { version: 1, stage, reason,
+    statusCode: Number.isInteger(statusCode) && statusCode! >= 100 && statusCode! <= 599 ? statusCode : null,
+    attempt, startedAt: new Date(startedAt).toISOString(), finishedAt: new Date(finishedAt).toISOString(),
+    durationMs: Math.max(0, finishedAt - startedAt), correlationId: randomUUID(), providerRequestId: null };
+}
+
 export interface PrepareHandwryttenCustomCardParams
   extends Pick<HandwryttenOrderParams, "imageUrl" | "uploadMaster" | "orderId" | "orientation"> {
   rawCoverBytes?: {
@@ -450,7 +490,12 @@ export interface PrepareHandwryttenCustomCardParams
 export async function prepareHandwryttenCustomCard(
   params: PrepareHandwryttenCustomCardParams,
   fetchImpl: typeof fetch = fetch
-): Promise<{ success: true; cardId: string; environment: "test" | "live" } | { success: false; error: string }> {
+): Promise<{ success: true; cardId: string; environment: "test" | "live" } | { success: false; error: string; diagnostic?: SupplierDiagnostic; systemic?: boolean }> {
+  const startedAt = Date.now();
+  let stage: SupplierDiagnosticStage = "preparation_other";
+  let statusCode: number | null = null;
+  let reason: SupplierDiagnosticReason = "preparation_failed";
+  const failed = (why: SupplierDiagnosticReason, systemic = false) => ({ success: false as const, error: "Shared card preparation requires operator review.", diagnostic: supplierDiagnostic(stage, why, startedAt, statusCode), systemic });
   const allowTestMode = params.allowTestMode === true;
   const stagingTestDispatch =
     allowTestMode &&
@@ -458,21 +503,21 @@ export async function prepareHandwryttenCustomCard(
     process.env.HANDWRYTTEN_TEST_MODE === "true";
 
   if (process.env.STAGING_REVIEW_ONLY === "true" && !stagingTestDispatch) {
-    return { success: false, error: "Physical fulfillment is disabled in staging review." };
+    return failed("environment_blocked");
   }
   if (process.env.STAGING_REVIEW_ONLY === "true" && process.env.HANDWRYTTEN_TEST_MODE !== "true") {
-    return { success: false, error: "Staging test dispatch requires HANDWRYTTEN_TEST_MODE=true." };
+    return failed("environment_blocked");
   }
 
   const apiKey = process.env.HANDWRYTTEN_API_KEY || process.env["handwrytten-api-key"];
   const isTestMode = allowTestMode && process.env.HANDWRYTTEN_TEST_MODE === "true";
   if (!apiKey || (!allowTestMode && process.env.HANDWRYTTEN_TEST_MODE === "true")) {
-    return { success: false, error: "Batch card preparation requires configured live supplier credentials and live mode." };
-  }
-  if (!params.uploadMaster && !params.rawCoverBytes) {
-    validateCoverImagePathOrUrl(params.imageUrl);
+    return failed(!apiKey ? "credentials_missing" : "environment_blocked");
   }
   try {
+    if (!params.uploadMaster && !params.rawCoverBytes) {
+      validateCoverImagePathOrUrl(params.imageUrl);
+    }
     let bytes: ArrayBuffer;
     let mime = "image/jpeg";
     let fileName = "cover.jpg";
@@ -514,22 +559,44 @@ export async function prepareHandwryttenCustomCard(
       const raw = fs.readFileSync(localPath); bytes = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
       mime = localPath.endsWith(".png") ? "image/png" : "image/jpeg"; fileName = path.basename(localPath);
     } else {
+      reason = "network_error";
       const response = await fetchImpl(params.imageUrl, { signal: AbortSignal.timeout(15000) });
+      statusCode = response.status;
+      reason = "preparation_failed";
       if (!response.ok) throw new Error(`Failed to download cover image (${response.status})`);
       bytes = await response.arrayBuffer();
     }
     if (bytes.byteLength > 15 * 1024 * 1024) throw new Error("Cover image exceeds 15MB size limit");
     const form = new FormData(); form.append("file", new Blob([bytes], { type: mime }), fileName); form.append("type", "cover");
+    stage = "logo_upload"; statusCode = null; reason = "network_error";
     const upload = await fetchImpl("https://api.handwrytten.com/v2/cards/uploadCustomLogo", { method: "POST", headers: { Authorization: apiKey }, body: form, signal: AbortSignal.timeout(20_000) });
+    statusCode = upload.status; reason = "unreadable_response";
+    if ([401, 402, 403].includes(statusCode)) return failed(statusCode === 402 ? "billing_ambiguous" : "authentication_denied", true);
     const uploaded: any = await upload.json();
-    if (!upload.ok || uploaded.status !== "ok" || !uploaded.id) throw new Error(uploaded.message || "Failed to upload shared card artwork");
-    const backId = await getOrCreateBackplateImageId(apiKey, fetchImpl, params.orientation);
+    if (!upload.ok || uploaded?.status !== "ok" || !uploaded?.id) {
+      const systemic = hasExplicitSupplierSystemicFailure(uploaded?.message);
+      return failed(systemic ? "systemic_ambiguous" : upload.ok && uploaded?.status === "ok" ? "missing_id" : "unknown_response", systemic);
+    }
+    stage = "preparation_other"; statusCode = null; reason = "preparation_failed";
+    let backFailure: SupplierDiagnostic | undefined;
+    const backId = await getOrCreateBackplateImageId(apiKey, fetchImpl, params.orientation, d => { backFailure = d; });
+    if (params.orientation && !backId) {
+      const diagnostic = backFailure || supplierDiagnostic("preparation_other", "preparation_failed", startedAt);
+      return { success: false, error: "Shared card preparation requires operator review.", diagnostic,
+        systemic: ["authentication_denied", "billing_ambiguous", "systemic_ambiguous"].includes(diagnostic.reason) };
+    }
+    stage = "card_creation"; reason = "network_error";
     const card = await fetchImpl("https://api.handwrytten.com/v2/cards/createCustomCard", { method: "POST", headers: { Authorization: apiKey, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(customCardPayload(`SendMyNotes-${params.orderId}`, uploaded.id, backId, params.orientation)), signal: AbortSignal.timeout(20_000) });
+    statusCode = card.status; reason = "unreadable_response";
+    if ([401, 402, 403].includes(statusCode)) return failed(statusCode === 402 ? "billing_ambiguous" : "authentication_denied", true);
     const data: any = await card.json();
-    if (!card.ok || data.status !== "ok" || !data.card_id) throw new Error(data.message || "Failed to create shared custom card");
+    if (!card.ok || data?.status !== "ok" || !data?.card_id) {
+      const systemic = hasExplicitSupplierSystemicFailure(data?.message);
+      return failed(systemic ? "systemic_ambiguous" : card.ok && data?.status === "ok" ? "missing_id" : "unknown_response", systemic);
+    }
     return { success: true, cardId: String(data.card_id), environment: isTestMode ? "test" : "live" };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : "Card preparation failed" };
+    return failed(reason);
   }
 }
 
@@ -549,6 +616,8 @@ export async function submitPreparedHandwryttenOrder(
   fetchImpl: typeof fetch = fetch,
   options: { allowTestMode?: boolean } = {}
 ): Promise<HandwryttenOrderResult> {
+  const startedAt = Date.now();
+  const diagnostic = (reason: SupplierDiagnosticReason, statusCode: number | null = null) => supplierDiagnostic("delivery", reason, startedAt, statusCode);
   const allowTestMode = options.allowTestMode === true;
   const stagingTestDispatch =
     allowTestMode &&
@@ -556,40 +625,40 @@ export async function submitPreparedHandwryttenOrder(
     process.env.HANDWRYTTEN_TEST_MODE === "true";
 
   if (process.env.STAGING_REVIEW_ONLY === "true" && !stagingTestDispatch) {
-    return { success: false, error: "Live batch dispatch is disabled in staging or supplier test mode.", details: { providerSystemicFailure: true, providerOutcome: "not_sent" } };
+    return { success: false, error: "Live batch dispatch is disabled in staging or supplier test mode.", details: { diagnostic: diagnostic("environment_blocked"), providerSystemicFailure: true, providerOutcome: "not_sent" } };
   }
   if (process.env.STAGING_REVIEW_ONLY === "true" && process.env.HANDWRYTTEN_TEST_MODE !== "true") {
-    return { success: false, error: "Staging test dispatch requires HANDWRYTTEN_TEST_MODE=true.", details: { providerSystemicFailure: true, providerOutcome: "not_sent" } };
+    return { success: false, error: "Staging test dispatch requires HANDWRYTTEN_TEST_MODE=true.", details: { diagnostic: diagnostic("environment_blocked"), providerSystemicFailure: true, providerOutcome: "not_sent" } };
   }
   if (!allowTestMode && process.env.HANDWRYTTEN_TEST_MODE === "true") {
-    return { success: false, error: "Live batch dispatch is disabled in staging or supplier test mode.", details: { providerSystemicFailure: true, providerOutcome: "not_sent" } };
+    return { success: false, error: "Live batch dispatch is disabled in staging or supplier test mode.", details: { diagnostic: diagnostic("environment_blocked"), providerSystemicFailure: true, providerOutcome: "not_sent" } };
   }
   const apiKey = process.env.HANDWRYTTEN_API_KEY || process.env["handwrytten-api-key"];
-  if (!apiKey) return { success: false, error: "Supplier credentials are unavailable; no recipient was submitted.", details: { providerSystemicFailure: true, providerOutcome: "not_sent" } };
+  if (!apiKey) return { success: false, error: "Supplier credentials are unavailable; no recipient was submitted.", details: { diagnostic: diagnostic("credentials_missing"), providerSystemicFailure: true, providerOutcome: "not_sent" } };
   const isTestMode = allowTestMode && process.env.HANDWRYTTEN_TEST_MODE === "true";
   let payload: Record<string, unknown>;
   try { payload = buildSingleStepOrderPayload({ ...params, exactMessage: true }, cardId, isTestMode); }
-  catch (error) { return { success: false, error: error instanceof Error ? error.message : "Unsupported supplier destination.", details: { providerRejected: true, providerOutcome: "not_sent" } }; }
+  catch (error) { return { success: false, error: "Supplier payload validation failed.", details: { diagnostic: diagnostic("validation_failed"), providerRejected: true, providerOutcome: "not_sent" } }; }
   try {
     const response = await fetchImpl("https://api.handwrytten.com/v2/orders/singleStepOrder", { method: "POST", headers: { Authorization: apiKey, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20_000) });
     // These exact authorization responses reject the request before order creation.
     // Do not use body text to infer that billing/auth failures were not submitted.
-    if (response.status === 401 || response.status === 403) return { success: false, error: "Supplier authentication or authorization failed; dispatch paused.", details: { providerSystemicFailure: true, providerOutcome: "not_sent", providerStatusCode: response.status } };
+    if (response.status === 401 || response.status === 403) return { success: false, error: "Supplier authentication or authorization failed; dispatch paused.", details: { diagnostic: diagnostic("authentication_denied", response.status), providerSystemicFailure: true, providerOutcome: "not_sent", providerStatusCode: response.status } };
     // Billing status is systemic, but without a documented order-creation guarantee
     // the result remains ambiguous and must not be retried automatically.
-    if (response.status === 402) return { success: false, error: "Supplier billing response requires account review; request outcome is unconfirmed.", details: { providerSystemicFailure: true, providerOutcome: "unknown", providerStatusCode: response.status } };
+    if (response.status === 402) return { success: false, error: "Supplier billing response requires account review; request outcome is unconfirmed.", details: { diagnostic: diagnostic("billing_ambiguous", response.status), providerSystemicFailure: true, providerOutcome: "unknown", providerStatusCode: response.status } };
     let data: any;
     try { data = await response.json(); }
-    catch { return { success: false, error: "Supplier response was unreadable; request outcome is unconfirmed.", details: { providerOutcome: "unknown", providerStatusCode: response.status } }; }
+    catch { return { success: false, error: "Supplier response was unreadable; request outcome is unconfirmed.", details: { diagnostic: diagnostic("unreadable_response", response.status), providerOutcome: "unknown", providerStatusCode: response.status } }; }
     if (!response.ok || !data?.order_id || data.status === "error") {
       const errorText = typeof data?.message === "string" ? data.message : typeof data?.error === "string" ? data.error : "";
       const systemic = data?.status === "error" && hasExplicitSupplierSystemicFailure(errorText);
-      return { success: false, error: systemic ? "Supplier account billing or authentication issue requires review; request outcome is unconfirmed." : "Supplier response did not establish acceptance or non-submission.", details: { ...(systemic ? { providerSystemicFailure: true } : {}), providerOutcome: "unknown", providerStatusCode: response.status } };
+      return { success: false, error: systemic ? "Supplier account billing or authentication issue requires review; request outcome is unconfirmed." : "Supplier response did not establish acceptance or non-submission.", details: { diagnostic: diagnostic(systemic ? "systemic_ambiguous" : response.ok && data?.status !== "error" && !data?.order_id ? "missing_id" : "unknown_response", response.status), ...(systemic ? { providerSystemicFailure: true } : {}), providerOutcome: "unknown", providerStatusCode: response.status } };
     }
-    return { success: true, order_id: String(data.order_id), details: data };
+    return { success: true, order_id: String(data.order_id), details: { providerStatusCode: response.status } };
   } catch (error) {
     // Any exception after crossing the request boundary is ambiguous.
-    return { success: false, error: `Supplier outcome uncertain: ${error instanceof Error ? error.message : "request failed"}` };
+    return { success: false, error: "Supplier request failed; outcome is unconfirmed.", details: { providerOutcome: "unknown", diagnostic: diagnostic("network_error") } };
   }
 }
 

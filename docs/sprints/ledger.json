@@ -587,6 +587,17 @@
       "release_target": "staging",
       "acceptance_status": "staging_review_pending_no_spend",
       "evidence": "docs/sprints/evidence/SPRINT-0049/REVIEW.md"
+    },
+    {
+      "id": "SPRINT-0051",
+      "title": "Find and resolve missing studio envelopes without sending duplicates",
+      "path": "docs/sprints/SPRINT-0051.md",
+      "status": "in_progress",
+      "updated_at": "2026-12-28",
+      "planning_base": "0b6ad05",
+      "release_target": "staging",
+      "acceptance_status": "part_a_staging_review_pending_part_b_gated",
+      "evidence": "docs/sprints/evidence/SPRINT-0051/REVIEW.md"
     }
   ]
 }

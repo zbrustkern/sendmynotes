@@ -49,6 +49,7 @@ class MockDocRef<T = unknown> {
     return this._id;
   }
   get parent() { return this._collection; }
+  get path(): string { return this._collection.path + "/" + this._id; }
   collection(name: string): MockCollection { return this._collection.childCollection(this._id, name); }
   async get(): Promise<MockDocumentSnapshot<T>> {
     const data = this._collection.store.get(this._id);
@@ -183,6 +184,7 @@ export class MockCollection<T = Record<string, unknown>> {
 
   private children = new Map<string, MockCollection>();
   constructor(private firestore?: MockFirestore, private collectionPath = "") {}
+  get path(): string { return this.collectionPath; }
   childCollection(documentId: string, name: string): MockCollection {
     if (!name || name.includes("/") || documentId.includes("/")) throw new Error("Invalid nested collection identity.");
     const path = `${this.collectionPath}/${documentId}/${name}`;
@@ -204,6 +206,7 @@ export class MockCollection<T = Record<string, unknown>> {
   where(field: string, op: string, value: unknown) { return new MockQuery<T>(this).where(field, op, value); }
   orderBy(field: string, direction: "asc" | "desc" = "asc") { return new MockQuery<T>(this).orderBy(field, direction); }
   startAfter(cursor: string | MockDocumentSnapshot<T> | { id?: string; data?: () => T | undefined }) { return new MockQuery<T>(this).startAfter(cursor); }
+  select(...fields: string[]) { return new MockQuery<T>(this).select(...fields); }
   limit(n: number) { return new MockQuery<T>(this).limit(n); }
   count() { return new MockQuery<T>(this).count(); }
   async get(): Promise<MockQuerySnapshot<T>> { return new MockQuery<T>(this).get(); }

@@ -1,3 +1,4 @@
+import { listWeddingReviews, weddingReviewDetail } from "@/lib/wedding/review";
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedAdminActor } from "@/lib/admin-auth";
 import { isSameOrigin } from "@/lib/upload/http";
@@ -30,6 +31,13 @@ export async function GET(req: NextRequest) {
     );
   }
   try {
+    if (req.nextUrl.searchParams.has("reviews")) {
+      const after = req.nextUrl.searchParams.get("after");
+      const id = req.nextUrl.searchParams.get("batchId");
+      if (id) return NextResponse.json(await weddingReviewDetail(safeId(id)), {headers});
+      return NextResponse.json({ ...await listWeddingReviews(after ? safeId(after) : undefined),
+        sampleAvailable: process.env.STAGING_REVIEW_ONLY === "true" }, {headers});
+    }
     const planProject = req.nextUrl.searchParams.get("pricePlanProject");
     if (planProject) return NextResponse.json(await inspectProjectPricePlan(safeId(planProject), Number(req.nextUrl.searchParams.get("unitCents"))), {headers});
     const batchIdParam = req.nextUrl.searchParams.get("batchId");

@@ -94,7 +94,7 @@ export const resend: Resend = new Proxy({} as Resend, {
   get(_target, prop) {
     if (prop === "emails") {
       return {
-        send: async (payload: any) => {
+        send: async (payload: any, options?: { idempotencyKey?: string }) => {
           if (process.env.STAGING_REVIEW_ONLY === "true") return { data: null, error: { name: "staging_review_only", message: "Email delivery is disabled in staging review." } };
           const client = await getResendClient();
           if (!client) {
@@ -115,7 +115,7 @@ export const resend: Resend = new Proxy({} as Resend, {
               error: null,
             };
           }
-          return client.emails.send(payload);
+          return client.emails.send(payload, options);
         },
       };
     }

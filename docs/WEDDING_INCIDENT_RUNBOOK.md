@@ -1,39 +1,27 @@
-# Wedding Thank-You Portal — Operator Incident Runbook
+# Studio fulfillment incident runbook
 
-**Primary Operator:** Zeke (`zeke@sendmynotes.com`)  
-**Production Dispatch Mode:** `WEDDING_DISPATCH_MODE="auto"` (fenced per-envelope Handwrytten dispatch)
+Covers Wedding, Kids, Group and seasonal studio batches. The founder owns supplier escalation and decides any remedy per envelope.
 
----
+## When a response is missing
 
-## Important Distinction: Stopping New Sales vs Pausing Active Dispatch
+1. Open **Admin → Wedding Batches → Studio fulfillment review**. Check the last full scan and refresh if stale. The review queue includes older batches. It can show a failure even if the latest 40 batches look healthy. Check both the incident and its separate notification status. A suppressed staging alert is expected.
+2. Record the batch reference, card ordinal, attempt, state and time privately. Never paste names, addresses, receipt links, raw responses or screenshots of customer data into tickets or alerts. A prepared cover or completed manifest does not establish supplier acceptance.
+3. Keep `quarantined` cards blocked. `dispatching` means the call may still be in flight. An expired lease triggers review even under pause. Missing dashboard entries, a timeout and an ambiguous billing response cannot prove absence. A legacy case may have no diagnostic.
+4. Ask the supplier for the outcome of each attempt, including any order ID, pending work and charge. Preserve their reply privately. If an ID appears late or a refund conflicts with acceptance, escalate without changing the frozen proof. An accepted order may be upcoming. Only explicit mailing status supports a mailed label. Neither status proves delivery.
+5. There is no manual attachment or reissue control in this release. Never use batch release, a dispatch pass or global resume to test an uncertain outcome. Retry applies to rejected cards only. Confirm rejection and address the cause before considering it. Keep accepted or mailed cards out of remedies for missing siblings.
+6. Acknowledging an alert does not clear the queue. It reconciles against the actual delivery records. A failed notification can retry independently. If delivery is unconfigured, inspect Admin directly and check the operator alert setting.
 
-- Setting `WEDDING_CHECKOUT_ENABLED="false"` in `apphosting.yaml` **only stops new purchases**. Already-paid wedding batches continue dispatching automatically unless dispatch itself is paused.
-- To immediately halt fulfillment of already-paid pending envelopes, use the **Pause Dispatch** control in `/admin` (Wedding Batches panel) or set `WEDDING_DISPATCH_MODE="manual_release"`.
+## Controls and refunds
 
----
+**Pause Dispatch is global across studios.** Use it for a systemic failure. It cannot undo a submission already in flight. Turning checkout off stops new purchases. Manual release affects queue eligibility and does not cancel active work. Before resuming, review every affected batch, unresolved financial facts and existing holds.
 
-## Incident Playbook
+A refund changes money, never the supplier's mailing decision. For an authorized refund, check the original line and Stripe evidence, confirm the card twice, and reconcile the existing idempotent request if the outcome is unclear. Block reservation for dispatching, quarantined and conflicting records. Reserved, pending and failed requests are distinct from succeeded refunds. Preserve any existing accepted or mailed state.
 
-### 1. Partial Batch Failure or Systemic Supplier Error
-1. **Pause active dispatch:** Open `/admin` → Wedding Batches and click **Pause Dispatch** on the affected batch (or globally pause wedding dispatch) so remaining `PENDING` envelopes do not keep retrying into a supplier outage.
-2. **Inspect per-envelope states:** Review each household envelope inside `/admin`:
-   - `ACCEPTED` / `MAILED`: Already submitted to Handwrytten with a supplier order ID — **never resubmit**.
-   - `PENDING`: Not yet sent to Handwrytten; safe to release later once the supplier or address issue is resolved.
-   - `REJECTED`: Handwrytten rejected the address/payload; fix the address with the buyer or issue a partial refund for that card.
-   - `DISPATCH_UNCERTAIN` / `DISPATCHING`: Supplier response timed out or failed ambiguously — **do not blindly resend**.
-3. **Contact the buyer (`zeke@sendmynotes.com`):** Notify the buyer email recorded on the batch with the exact count of cards accepted/mailed vs paused, and provide their project recovery link so they can view live per-card status.
+## Monitoring and rollback
 
-### 2. Uncertain Supplier Outcome (`DISPATCH_UNCERTAIN`)
-1. Check Handwrytten’s dashboard/orders using the batch’s deterministic client reference / recipient name & date to verify whether Handwrytten actually created the card.
-2. **If Handwrytten accepted it:** Record the confirmed supplier order ID via the admin reconciliation control so the envelope transitions to `ACCEPTED` without duplicate mailing.
-3. **If Handwrytten has no record of it:** Re-queue only that envelope once confirmed absent, or refund that single envelope.
+The scheduler checks dirty signals, open reviews and a page of historical batches before its normal work. The scheduler-authenticated `?reviewOnly=1` mode runs just the review pass. It may quarantine an expired lease and record or notify an incident. It cannot call the payment, receipt, preparation or dispatch workers. Never run the normal reconciliation or fulfillment scripts as an audit. Direct browser database access is denied.
 
-### 3. Single-Card or Partial-Batch Refund
-1. Use the signed admin refund endpoint (`POST /api/admin/wedding/refund` or the `/admin` Wedding Batches refund control) with a deterministic `idempotencyKey`.
-2. Verify the refunded envelope moves to `REFUNDED` while all other accepted/pending envelopes and purchased tier ordinals remain intact.
-3. Confirm Stripe issued the exact frozen line amount (including any $5 international surcharge on an international envelope) and notify the buyer.
-
----
+If monitoring fails or duplicates alerts, stop promotion. Restore the last approved compatible build, retain review records and check affected envelopes manually. Verify holds, no new dispatch and the prior environment flags. Never delete evidence to reset alert delivery.
 
 ## Production Cron Authentication Map
 

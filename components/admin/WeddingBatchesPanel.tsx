@@ -1,5 +1,6 @@
 "use client";
 
+import { StudioReviewQueue } from "./StudioReviewQueue";
 import { SupplierClaimLink } from "./SupplierClaimLink";
 import { PricingHoldNotice } from "./PricingHoldNotice";
 import { FamilyControl } from "./FamilyControl";
@@ -177,6 +178,7 @@ export function WeddingBatchesPanel() {
     if (!window.confirm(`Issue a Stripe refund for card ${householdId} in batch ${batchId}?`)) {
       return;
     }
+    if (!window.confirm("Confirm this refund. It cannot stop or recall a card already submitted to the mailing partner.")) return;
     const key = `refund_${batchId}_${householdId}`;
     setBusyKey(key);
     setError(null);
@@ -186,7 +188,7 @@ export function WeddingBatchesPanel() {
       const res = await fetch("/api/admin/wedding/refund", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ batchId, householdId, idempotencyKey }),
+        body: JSON.stringify({ batchId, householdId, idempotencyKey, confirmRefund: true }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Refund failed.");
@@ -302,6 +304,8 @@ export function WeddingBatchesPanel() {
           {notice}
         </div>
       )}
+
+      {!loading && <StudioReviewQueue />}
 
       {loading && batches.length === 0 ? (
         <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center text-sm text-stone-500 flex items-center justify-center gap-2">
@@ -479,7 +483,7 @@ export function WeddingBatchesPanel() {
                             </div>
 
                             <div className="flex items-center gap-2 shrink-0">
-                              {!d.refundStatus && b.status === "held" && (
+                              {!d.refundStatus && ["pending", "held", "retry", "rejected", "accepted", "mailed"].includes(d.state) && b.status === "held" && (
                                 <button
                                   type="button"
                                   disabled={busyKey !== null}

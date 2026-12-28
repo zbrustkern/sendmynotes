@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
       nestedOrder?.order_id;
 
     // Log sanitized metadata only (never log full payload to avoid customer PII leaks)
-    console.log("[Handwrytten Webhook] Received webhook event for HW ID:", rawOrderId ? String(rawOrderId) : "unknown");
+    console.log("[Handwrytten Webhook] Received webhook event.");
 
     if (!rawOrderId) {
       console.warn("[Handwrytten Webhook] Received event without identifiable order_id");
@@ -115,7 +115,13 @@ export async function POST(req: NextRequest) {
 
     // Batch supplier IDs belong to child delivery records. Update only the
     // matched child and derive the parent summary from its frozen manifest.
-    const deliverySnapshot = await firestoreDb.collectionGroup("deliveries").where("supplierOrderId", "==", hwOrderId).limit(1).get();
+    if (!hwOrderId) return NextResponse.json({ received: true, warning: "Missing supplier ID." });
+    const [deliverySnapshot, snapshot] = await Promise.all([
+      firestoreDb.collectionGroup("deliveries").where("supplierOrderId", "==", hwOrderId).limit(2).get(),
+      getOrdersCollection().where("handwryttenOrderId", "==", hwOrderId).limit(2).get(),
+    ]);
+    if (deliverySnapshot.docs.length + snapshot.docs.length > 1)
+      return NextResponse.json({ received: true, warning: "Ambiguous supplier ownership. Review required." });
     if (!deliverySnapshot.empty) {
       if (!webhookSecret) return NextResponse.json({ error: "Batch delivery webhook authentication is not configured." }, { status: 503 });
       const urlToken = req.nextUrl.searchParams.get("token") || req.nextUrl.searchParams.get("secret");
@@ -124,12 +130,12 @@ export async function POST(req: NextRequest) {
       const deliveryDoc = deliverySnapshot.docs[0];
       const delivery = deliveryDoc.data() as any;
       const parentRef = deliveryDoc.ref.parent.parent;
-      if (!parentRef || delivery.parentOrderId !== parentRef.id) return NextResponse.json({ received: true, warning: "Batch delivery parent could not be verified." });
+      if (!parentRef || !/^orders\/[^/]+\/deliveries\/[^/]+$/.test(deliveryDoc.ref.path) || delivery.parentOrderId !== parentRef.id) return NextResponse.json({ received: true, warning: "Batch delivery parent could not be verified." });
       const mailed = ["mailed", "sent", "shipped", "complete", "completed", "done"].includes(rawStatus);
       const transitioned = await firestoreDb.runTransaction(async (tx: any) => {
         const currentSnap = await tx.get(deliveryDoc.ref); if (!currentSnap.exists) return false;
         const current = currentSnap.data() as any;
-        if (current.supplierOrderId !== hwOrderId || !["ACCEPTED", "MAILED", "DISPATCH_UNCERTAIN"].includes(current.state)) return false;
+        if (current.parentOrderId !== parentRef.id || current.supplierOrderId !== hwOrderId || !["ACCEPTED", "MAILED", "DISPATCH_UNCERTAIN"].includes(current.state)) return false;
         tx.update(deliveryDoc.ref, { state: mailed ? "MAILED" : current.state, handwryttenStatus: rawStatus, ...(payload.tracking_number ? { trackingNumber: String(payload.tracking_number) } : {}), ...(payload.tracking_url ? { trackingUrl: String(payload.tracking_url) } : {}), ...(payload.date_sent || payload.mailed_date ? { mailedAt: String(payload.date_sent || payload.mailed_date) } : {}), stateVersion: Number(current.stateVersion || 0) + 1, updatedAt: Date.now() }); return true;
       });
       if (!transitioned) return NextResponse.json({ received: true, warning: "Delivery state changed or is not supplier-status-syncable." });
@@ -142,10 +148,6 @@ export async function POST(req: NextRequest) {
     }
 
     // Query matching SendMyNotes order from Firestore
-    const snapshot = await getOrdersCollection()
-      .where("handwryttenOrderId", "==", hwOrderId)
-      .limit(1)
-      .get();
 
     if (snapshot.empty) {
       console.warn(

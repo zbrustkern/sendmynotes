@@ -52,12 +52,20 @@ export async function reserveWeddingRefund(
     card = batch.collection("cards").doc(householdId);
   const id = "wr_" + digest([batchId, householdId, key]);
   return firestoreDb.runTransaction(async (tx) => {
-    const [parentSnap, childSnap, requestSnap] = await Promise.all([
+    const [parentSnap, childSnap, requestSnap, deliverySnap] = await Promise.all([
       tx.get(batch),
       tx.get(card),
       tx.get(jobRef(id)),
+      tx.get(batch.collection("deliveries").doc(householdId)),
     ]);
     if (requestSnap.exists) return requestSnap.data() as RefundJob;
+    const delivery = deliverySnap.data();
+    // Sharing this transaction with the worker claim prevents a refund from
+    // overtaking an in-flight submission. Older pre-dispatch cards may lack a row.
+    if (delivery && (!["pending", "held", "retry", "rejected", "accepted", "mailed"].includes(delivery.state ?? delivery.status) ||
+        ["quarantined", "dispatching"].includes(delivery.status) || delivery.refundConflict || delivery.lateAcceptedOrderId)) {
+      throw new WeddingCheckoutError("Resolve the supplier outcome before requesting a refund.", 409);
+    }
     const b = parentSnap.data(),
       child = childSnap.data(),
       line = child?.line as WeddingQuoteLine | undefined;

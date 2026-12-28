@@ -15,6 +15,8 @@ export async function POST(req: NextRequest) {
     );
   try {
     const body = await readWeddingBody(req, 2048);
+    if (body.confirmRefund !== true)
+      return NextResponse.json({ error: "Confirm the refund separately. It cannot recall mail." }, { status: 409 });
     const receipt = await refundWeddingCard(
       safeId(body.batchId),
       safeId(body.householdId),

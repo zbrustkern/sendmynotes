@@ -1,3 +1,4 @@
+import { flagReview } from "./review-queue";
 import { weddingPricingDetails } from "./receipt";
 import { WEDDING_CHECKOUT_LIMIT } from "../wedding-pricing";
 import { pricingHoldActive, type PricingHold } from "../large-order";
@@ -5,6 +6,9 @@ import { serviceDuePricingHolds } from "../large-order-worker";
 import { firestoreDb, isFirestoreMock } from "../firebase-admin";
 import { FINANCIAL_FACTS_COLLECTION } from "../financial-ledger";
 import {
+  supplierDiagnostic,
+  type SupplierDiagnostic,
+  type SupplierDiagnosticReason,
   fetchHandwryttenOrderStatus,
   prepareHandwryttenCustomCard,
   submitPreparedHandwryttenOrder,
@@ -541,6 +545,31 @@ export async function enqueueWeddingBatchDispatch(
   });
 }
 
+function safeDiagnostic(raw: unknown, stage: SupplierDiagnostic["stage"], reason: SupplierDiagnosticReason,
+  attempt: number, startedAt: number, at: number): SupplierDiagnostic {
+  const d = raw as Partial<SupplierDiagnostic> | undefined;
+  const stages = ["preparation_other", "logo_upload", "card_creation", "delivery"];
+  const reasons = ["environment_blocked", "credentials_missing", "validation_failed", "authentication_denied", "billing_ambiguous", "systemic_ambiguous", "unreadable_response", "missing_id", "unknown_response", "network_error", "preparation_failed", "lease_expired", "snapshot_mismatch", "late_acceptance"];
+  return supplierDiagnostic(d && stages.includes(d.stage!) ? d.stage! : stage,
+    d && reasons.includes(d.reason!) ? d.reason! : reason, startedAt,
+    typeof d?.statusCode === "number" ? d.statusCode : null, attempt, at);
+}
+
+// Read the parent, controls and children together so a newer hold or decision wins.
+async function recomputeBatch(db: FirebaseFirestore.Firestore, ref: FirebaseFirestore.DocumentReference,
+  now: () => number, systemicFailure = false) {
+  await db.runTransaction(async tx => {
+    const [parent, deliveries, control] = await Promise.all([tx.get(ref),
+      tx.get(ref.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1)), tx.get(controlRef(db))]);
+    const b = parent.data();
+    if (!b || !["queued", "dispatching", "partial", "checking", "complete"].includes(b.dispatchStatus) ||
+      b.preparationState === "uncertain" || pricingHoldActive(b.pricingHold, now())) return;
+    const derived = deriveBatchStatus(deliveries.docs.map(d => d.data()),
+      { systemicFailure, paused: control.data()?.paused === true });
+    tx.update(ref, { ...derived, updatedAt: now() });
+  });
+}
+
 async function prepareBatchSharedCard(
   batchId: string,
   allowTestMode: boolean,
@@ -561,19 +590,26 @@ async function prepareBatchSharedCard(
     if (b.preparationState === "preparing" || b.preparationState === "uncertain") {
       return { state: "uncertain" as const };
     }
-    tx.update(ref, { preparationState: "preparing", updatedAt: now() });
-    return { state: "claimed" as const, batch: b };
+    const attempt = Number(b.preparationAttempts || 0) + 1;
+    tx.update(ref, { preparationState: "preparing", preparationAttempts: attempt, preparationStartedAt: now(), updatedAt: now() });
+    return { state: "claimed" as const, batch: b, attempt };
   });
 
+  const startedAt = now();
+  const markUncertain = async (diagnostic?: SupplierDiagnostic) => db.runTransaction(async tx => {
+    const fresh = (await tx.get(ref)).data();
+    if (!fresh) return;
+    const at = now();
+    const attempt = Number(fresh.preparationAttempts || 0);
+    await flagReview(tx, ref, null, attempt, at);
+    tx.update(ref, { preparationState: "uncertain", dispatchStatus: "paused", dispatchPausedAt: at,
+      dispatchEligibleAt: null, dispatchError: "Shared card preparation requires operator review.",
+      preparationDiagnostic: safeDiagnostic(diagnostic || fresh.preparationDiagnostic, "preparation_other", "preparation_failed", attempt, startedAt, at), updatedAt: at });
+  });
   if (claim.state === "ready") return { ok: true, cardId: claim.cardId };
   if (claim.state === "missing") return { ok: false, error: "Batch not found." };
   if (claim.state === "uncertain") {
-    await ref.update({
-      dispatchStatus: "paused",
-      dispatchEligibleAt: null,
-      dispatchError: "Shared card preparation outcome requires operator review before retry.",
-      updatedAt: now(),
-    });
+    await markUncertain();
     return { ok: false, error: "Shared card preparation requires operator review." };
   }
 
@@ -585,7 +621,7 @@ async function prepareBatchSharedCard(
     const orientation = batch.coverOrientation;
     if (orientation !== undefined && orientation !== "portrait" && orientation !== "landscape") throw new Error("Invalid frozen card format.");
     const artPin = batch.artPin as { id: string; sha256: string; storageKey: string } | null | undefined;
-    let prepResult: { success: true; cardId: string; environment: "test" | "live" } | { success: false; error: string };
+    let prepResult: Awaited<ReturnType<typeof prepareHandwryttenCustomCard>>;
 
     if (artPin) {
       const storageEnv =
@@ -631,18 +667,9 @@ async function prepareBatchSharedCard(
     }
 
     if (!prepResult.success) {
-      const errText = prepResult.error || "Failed to prepare Handwrytten custom card.";
-      const systemic = /\b(401|402|403|unauthorized|forbidden|insufficient|balance|billing|invalid.*key)\b/i.test(
-        errText,
-      );
-      await ref.update({
-        preparationState: "uncertain",
-        dispatchStatus: "paused",
-        dispatchPausedAt: now(),
-        dispatchEligibleAt: null,
-        dispatchError: errText,
-        updatedAt: now(),
-      });
+      const errText = "Shared card preparation requires operator review.";
+      const systemic = prepResult.systemic === true;
+      await markUncertain(prepResult.diagnostic);
       if (systemic) {
         await pauseWeddingDispatch(
           { reason: `Systemic Handwrytten card preparation failure on ${batchId}: ${errText}`, actor: "wedding-dispatch-worker" },
@@ -667,17 +694,9 @@ async function prepareBatchSharedCard(
       updatedAt: now(),
     });
     return { ok: true, cardId: prepResult.cardId };
-  } catch (error) {
-    const errText = error instanceof Error ? error.message : String(error);
-    await ref.update({
-      preparationState: "uncertain",
-      dispatchStatus: "paused",
-      dispatchPausedAt: now(),
-      dispatchEligibleAt: null,
-      dispatchError: errText,
-      updatedAt: now(),
-    });
-    return { ok: false, error: errText };
+  } catch {
+    await markUncertain();
+    return { ok: false, error: "Shared card preparation requires operator review." };
   }
 }
 
@@ -698,8 +717,11 @@ async function expireStaleDeliveries(
       const freshSnap = await tx.get(doc.ref);
       const fresh = freshSnap.data() as Record<string, unknown> | undefined;
       if (!fresh || normalizeDeliveryState(fresh) !== "dispatching") return;
+      if (Number(fresh.leaseExpiresAt || (Number(fresh.dispatchStartedAt || 0) + LEASE_MS)) > at) return;
       if (fresh.dispatchAttemptId !== d.dispatchAttemptId || fresh.stateVersion !== d.stateVersion) return;
+      await flagReview(tx, ref, doc.id, Number(fresh.stateVersion || 0), at);
       tx.update(doc.ref, {
+        diagnostic: supplierDiagnostic("delivery", "lease_expired", Number(fresh.dispatchStartedAt || at), null, Number(fresh.attempts || 0), at),
         state: "quarantined",
         status: "quarantined",
         outcome: "unknown",
@@ -867,11 +889,16 @@ export async function runWeddingDispatchPass(
       }
 
       const freshBatch = ((await batchRef(db, batchId).get()).data() as Record<string, unknown>) || batch;
-      await batchRef(db, batchId).update({
-        dispatchTurn: Number(freshBatch.dispatchTurn || 0) + 1,
-        dispatchStatus: "dispatching",
-        updatedAt: now(),
+      const activated = await db.runTransaction(async tx => {
+        const ref = batchRef(db, batchId);
+        const [parent, control] = await Promise.all([tx.get(ref), tx.get(controlRef(db))]);
+        const b = parent.data();
+        if (!b || control.data()?.paused || !["queued", "dispatching", "partial"].includes(b.dispatchStatus) ||
+          b.preparationState !== "ready" || pricingHoldActive(b.pricingHold, now())) return false;
+        tx.update(ref, { dispatchTurn: Number(b.dispatchTurn || 0) + 1, dispatchStatus: "dispatching", updatedAt: now() });
+        return true;
       });
+      if (!activated) continue;
       touchedBatches.add(batchId);
 
       const delSnap = await batchRef(db, batchId).collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get();
@@ -933,13 +960,20 @@ export async function runWeddingDispatchPass(
         const attemptId = `${active.id}_${householdId}_${now()}_${Math.random().toString(36).slice(2, 6)}`;
 
         const claimed = await db.runTransaction(async (tx) => {
-          const [dSnap, cSnap] = await Promise.all([tx.get(delRef), tx.get(cardRef)]);
-          if (!dSnap.exists || !cSnap.exists) return { ok: false as const, reason: "missing" };
+          const [dSnap, cSnap, parentSnap, controlSnap] = await Promise.all([tx.get(delRef), tx.get(cardRef), tx.get(bRef), tx.get(controlRef(db))]);
+          const parent = parentSnap.data();
+          if (!parent || controlSnap.data()?.paused || parent.status !== "held" ||
+            !["queued", "dispatching", "partial"].includes(parent.dispatchStatus) ||
+            pricingHoldActive(parent.pricingHold, now()) || parent.preparationState !== "ready" ||
+            parent.preparedCardId !== active.preparedCardId || !isBatchEligibleForHandwryttenDispatch(parent, deps).eligible ||
+            parent.refundReservedCents > 0 || parent.refundedCents >= parent.capturedCents) return { ok: false as const, reason: "parent_blocked" };
+          if (!dSnap.exists) return { ok: false as const, reason: "missing" };
           const current = dSnap.data() as Record<string, unknown>;
-          const cardDoc = cSnap.data() as { card?: any; refundStatus?: string | null };
+          const cardDoc = (cSnap.data() || {}) as { card?: any; refundStatus?: string | null };
           const st = normalizeDeliveryState(current);
           if (st !== "pending" && st !== "retry") return { ok: false as const, reason: "state_changed" };
           if (cardDoc.refundStatus) {
+            if (cardDoc.refundStatus !== "succeeded") return { ok: false as const, reason: "refund_unsettled" };
             tx.update(delRef, {
               state: "refunded",
               status: "refunded",
@@ -950,7 +984,9 @@ export async function runWeddingDispatchPass(
             return { ok: false as const, reason: "refunded" };
           }
           if (!cardDoc.card || digest(cardDoc.card) !== current.contentHash) {
+            await flagReview(tx, bRef, householdId, Number(current.stateVersion || 0), now());
             tx.update(delRef, {
+              diagnostic: supplierDiagnostic("delivery", "snapshot_mismatch", now(), null, Number(current.attempts || 0), now()),
               state: "quarantined",
               status: "quarantined",
               outcome: "unknown",
@@ -1010,7 +1046,8 @@ export async function runWeddingDispatchPass(
               state: "rejected",
               status: "rejected",
               outcome: "rejected",
-              error: noteFit.issues[0] || "Card message contains unsupported characters for physical pens.",
+              error: "Card message failed physical pen validation.",
+              diagnostic: supplierDiagnostic("delivery", "validation_failed", now(), null, claimed.attempts, now()),
               dueAt: null,
               leaseExpiresAt: null,
               stateVersion: claimed.claimedVersion + 1,
@@ -1042,7 +1079,8 @@ export async function runWeddingDispatchPass(
         } catch (err) {
           result = {
             success: false,
-            error: `Supplier outcome uncertain: ${err instanceof Error ? err.message : "request threw"}`,
+            error: "Supplier outcome is unconfirmed.",
+            details: { diagnostic: supplierDiagnostic("delivery", "network_error", now(), null, claimed.attempts, now()) },
           };
         }
 
@@ -1053,7 +1091,7 @@ export async function runWeddingDispatchPass(
             .collection("households")
             .doc(householdId);
           const finalized = await db.runTransaction(async (tx) => {
-            const [snap, hhSnap] = await Promise.all([tx.get(delRef), tx.get(hhRef)]);
+            const [snap, hhSnap, cardSnap, parentSnap] = await Promise.all([tx.get(delRef), tx.get(hhRef), tx.get(cardRef), tx.get(bRef)]);
             const current = snap.data() as Record<string, unknown> | undefined;
             if (
               !current ||
@@ -1061,14 +1099,28 @@ export async function runWeddingDispatchPass(
               current.dispatchAttemptId !== attemptId ||
               current.stateVersion !== claimed.claimedVersion
             ) {
+              if (current) {
+                const at = now();
+                await flagReview(tx, bRef, householdId, claimed.claimedVersion, at);
+                tx.update(delRef, { state: "quarantined", status: "quarantined", dueAt: null, leaseExpiresAt: null,
+                  lateAcceptedOrderId: result.order_id, lateAcceptedAttemptVersion: claimed.claimedVersion,
+                  diagnostic: supplierDiagnostic("delivery", "late_acceptance", Number(current.dispatchStartedAt || at), null, claimed.attempts, at),
+                  error: "Late supplier acceptance conflicts with the current delivery state; operator review required.",
+                  stateVersion: Number(current.stateVersion || 0) + 1, updatedAt: at });
+              }
               return false;
             }
             const atTime = now();
+            const refundConflict = Boolean(cardSnap.data()?.refundStatus) ||
+              Number(parentSnap.data()?.refundReservedCents || 0) > 0 ||
+              Number(parentSnap.data()?.refundedCents || 0) > Number(active.batch.refundedCents || 0);
+            if (refundConflict) await flagReview(tx, bRef, householdId, claimed.claimedVersion, atTime);
             tx.update(delRef, {
               state: "accepted",
               status: "accepted",
               outcome: "accepted",
               supplierOrderId: result.order_id,
+              ...(refundConflict ? { refundConflict: true } : {}),
               error: null,
               dueAt: null,
               leaseExpiresAt: null,
@@ -1086,7 +1138,8 @@ export async function runWeddingDispatchPass(
           if (finalized) accepted++;
         } else {
           const details = (result.details || {}) as Record<string, unknown>;
-          const statusCode = Number(details.providerStatusCode || 0);
+          const rawStatus = details.providerStatusCode;
+          const statusCode = typeof rawStatus === "number" && Number.isInteger(rawStatus) && rawStatus >= 100 && rawStatus <= 599 ? rawStatus : 0;
           const systemic =
             details.providerSystemicFailure === true ||
             statusCode === 401 ||
@@ -1137,11 +1190,13 @@ export async function runWeddingDispatchPass(
             ) {
               return false;
             }
+            if (nextState === "quarantined") await flagReview(tx, bRef, householdId, claimed.claimedVersion, now());
             tx.update(delRef, {
+              diagnostic: safeDiagnostic(details.diagnostic || { statusCode }, "delivery", "unknown_response", claimed.attempts, Number(current.dispatchStartedAt || now()), now()),
               state: nextState,
               status: nextState,
               outcome,
-              error: result.error || "Supplier dispatch did not confirm acceptance.",
+              error: "Supplier dispatch did not confirm acceptance.",
               dueAt: nextDueAt,
               dispatchAttemptId: null,
               leaseExpiresAt: null,
@@ -1159,9 +1214,7 @@ export async function runWeddingDispatchPass(
 
           if (systemic) {
             systemicPause = true;
-            const reason =
-              result.error ||
-              `Systemic Handwrytten failure (HTTP ${statusCode || "unknown"}) paused wedding dispatch.`;
+            const reason = "Systemic supplier failure paused wedding dispatch; operator review required.";
             await pauseWeddingDispatch(
               { reason, actor: "wedding-dispatch-worker" },
               { db, now },
@@ -1186,22 +1239,7 @@ export async function runWeddingDispatchPass(
     }
 
     for (const batchId of touchedBatches) {
-      const bRef = batchRef(db, batchId);
-      const [bSnap, delSnap] = await Promise.all([
-        bRef.get(),
-        bRef.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get(),
-      ]);
-      const b = bSnap.data() as Record<string, unknown> | undefined;
-      if (!b || b.dispatchStatus === "paused") continue;
-      const derived = deriveBatchStatus(
-        delSnap.docs.map((d) => d.data()),
-        { systemicFailure: systemicPause },
-      );
-      await bRef.update({
-        dispatchStatus: derived.dispatchStatus,
-        dispatchEligibleAt: derived.dispatchEligibleAt,
-        updatedAt: now(),
-      });
+      await recomputeBatch(db, batchRef(db, batchId), now, systemicPause);
     }
 
     return {
@@ -1292,12 +1330,15 @@ export async function releaseWeddingBatch(
   }
 
   return db.runTransaction(async (tx) => {
-    const [bSnap, delSnap] = await Promise.all([
+    const [bSnap, delSnap, controlSnap] = await Promise.all([
       tx.get(ref),
       tx.get(ref.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1)),
+      tx.get(controlRef(db)),
     ]);
     const b = bSnap.data() as Record<string, unknown> | undefined;
     if (!b) throw new Error("Batch not found.");
+    if (controlSnap.data()?.paused || b.preparationState === "uncertain" || b.preparationState === "preparing")
+      throw new Error("Resolve dispatch pause or shared preparation before release.");
     if (pricingHoldActive(b.pricingHold as PricingHold | undefined, now())) throw new Error("Wait for the 24-hour pricing hold to end before release.");
     if (!["awaiting_release", "paused", "held"].includes(String(b.dispatchStatus || ""))) {
       throw new Error(`Batch cannot be released from dispatch status "${String(b.dispatchStatus || "unknown")}".`);
@@ -1357,16 +1398,23 @@ export async function retryRejectedWeddingCards(
   const filterSet = householdIds?.length ? new Set(householdIds.map(checkedId)) : null;
 
   return db.runTransaction(async (tx) => {
-    const [bSnap, delSnap, cardsSnap] = await Promise.all([
+    const [bSnap, delSnap, cardsSnap, controlSnap] = await Promise.all([
       tx.get(ref),
       tx.get(ref.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1)),
       tx.get(ref.collection("cards").limit(WEDDING_CHECKOUT_LIMIT + 1)),
+      tx.get(controlRef(db)),
     ]);
     const b = bSnap.data() as Record<string, unknown> | undefined;
     if (!b || b.status !== "held") {
       throw new Error("Settled wedding batch not found.");
     }
     const cardMap = new Map(cardsSnap.docs.map((c) => [c.id, c.data() as { refundStatus?: string | null }]));
+    const matches = delSnap.docs.filter(doc => normalizeDeliveryState(doc.data()) === "rejected" &&
+      !cardMap.get(doc.id)?.refundStatus && (!filterSet || filterSet.has(doc.id)));
+    if (!matches.length) return { batchId, retriedCount: 0, dispatchStatus: b.dispatchStatus as WeddingBatchDispatchStatus };
+    if (controlSnap.data()?.paused || !["queued", "partial", "complete"].includes(String(b.dispatchStatus)) ||
+      b.preparationState === "uncertain" || pricingHoldActive(b.pricingHold as PricingHold | undefined, now()) ||
+      Number(b.refundReservedCents || 0) > 0) throw new Error("Dispatch hold or pause must be resolved before retrying rejected cards.");
     const at = now();
     let retriedCount = 0;
     const simulatedDeliveries: Array<Record<string, unknown>> = [];
@@ -1550,19 +1598,7 @@ export async function syncWeddingDeliveryStatuses(
   }
 
   for (const batchId of updatedBatches) {
-    const bRef = batchRef(db, batchId);
-    const [bSnap, delSnap] = await Promise.all([
-      bRef.get(),
-      bRef.collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get(),
-    ]);
-    const b = bSnap.data() as Record<string, unknown> | undefined;
-    if (!b || b.dispatchStatus === "paused") continue;
-    const derived = deriveBatchStatus(delSnap.docs.map((d) => d.data()));
-    await bRef.update({
-      dispatchStatus: derived.dispatchStatus,
-      dispatchEligibleAt: derived.dispatchEligibleAt,
-      updatedAt: now(),
-    });
+    await recomputeBatch(db, batchRef(db, batchId), now);
   }
 
   return { checked, mailed, errors };

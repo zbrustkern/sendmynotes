@@ -245,3 +245,29 @@ test("pricing waits defer personal manifests only until release and preserve stu
   assert.equal(broken.operations_now.obligations?.rejected.cards, 1);
   assert.equal(broken.operations_now.obligations?.missing_manifest.cards, 10);
 });
+
+test("paid founder studios remain physical obligations, including jobs with only a parent reference", async () => {
+  const paid = {status:"held", founderTest:true, paymentMode:"live", capturedCents:2700, settledAt:old,
+    dispatchStatus:"checking", quote:{count:3}};
+  const data:Data = {
+    "orders/ordinary":{status:"FAILED",founderTest:true},
+    "weddingBatches/live":paid,
+    "weddingBatches/live/deliveries/a":{state:"accepted"},
+    "weddingBatches/live/deliveries/b":{state:"quarantined",updatedAt:old},
+    "weddingBatches/live/deliveries/c":{status:"quarantined",updatedAt:old},
+    "weddingRefunds/r":{batchId:"live",householdId:"a",status:"pending",createdAt:old},
+  };
+  for (const [i,change] of [{paymentMode:"stripe_test"},{paymentMode:"local_mock"},{dispatchStatus:"staging_review"},
+    {isTest:true},{settledAt:0},{capturedCents:0},{isInternationalPreview:true}].entries()) {
+    data["weddingBatches/x"+i]={...paid,...change};
+    data["weddingBatches/x"+i+"/deliveries/b"]={state:"quarantined"};
+    data["weddingRefunds/x"+i]={status:"pending",batchId:"x"+i,householdId:"b"};
+  }
+  const result = await fixture(data).run();
+  const o = result.operations_now;
+  assert.deepEqual(o.obligations?.uncertain,{parents:1,cards:2});
+  assert.deepEqual(o.obligations?.rejected,{parents:0,cards:0});
+  assert.deepEqual(o.refunds,{reserved:0,pending:1});
+  assert.equal(o.oldest_actionable_age_seconds,45*86400);
+  assert.equal(result.coverage.obligations.status,"complete");
+});

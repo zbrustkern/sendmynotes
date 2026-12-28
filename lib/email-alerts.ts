@@ -5,6 +5,7 @@ import { sendDeferredAddressReceiptEmail } from "./email/transactional";
 
 export interface SendAlertEmailParams {
   incident: SystemIncident;
+  idempotencyKey?: string;
   toEmail: string;
 }
 
@@ -15,6 +16,7 @@ export interface SendAlertEmailParams {
  */
 export async function sendIncidentAlertEmail({
   incident,
+  idempotencyKey,
   toEmail,
 }: SendAlertEmailParams): Promise<{ success: boolean; error?: string }> {
   if (!toEmail || !toEmail.includes("@")) {
@@ -102,10 +104,10 @@ ${adminUrl}
       subject,
       text: textBody,
       html: htmlBody,
-    });
+    }, idempotencyKey ? {idempotencyKey} : undefined);
 
     if (res.error) {
-      console.error("[Email Alert] Resend API error:", res.error);
+      console.error("[Email Alert] Resend API error.");
       return { success: false, error: res.error.message };
     }
 
@@ -117,11 +119,11 @@ ${adminUrl}
       };
     }
 
-    console.log(`[Email Alert] Sent successfully to ${toEmail} via Resend. ID: ${res.data?.id}`);
+    console.log("[Email Alert] Sent successfully via Resend.");
     return { success: true };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error("[Email Alert] Exception sending email:", msg);
+    console.error("[Email Alert] Exception sending email.");
     return { success: false, error: msg };
   }
 }

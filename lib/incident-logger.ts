@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { getSystemConfig, firestoreDb } from "./firebase-admin";
+import { getSystemConfig, firestoreDb, isFirestoreMock } from "./firebase-admin";
 import { SystemIncident } from "./types";
 
 export interface LogIncidentParams {
@@ -7,6 +7,7 @@ export interface LogIncidentParams {
   category?: "OPERATOR_ACTION" | "STUDIO_BILLING" | "CUSTOMER_RECOVERED" | "TRANSIENT";
   severity?: "error" | "warning" | "info";
   summary: string;
+  deferAlert?: boolean;
   technicalDetails?: string | unknown;
   metadata?: Record<string, unknown>;
 }
@@ -57,10 +58,25 @@ function deriveGroupKey(params: LogIncidentParams, safeSummary: string): string 
   return normalized.length >= 8 ? `${params.type}:${normalized}`.slice(0, 220) : undefined;
 }
 
-async function deliverAlert(incident: SystemIncident, toEmail: string) {
+async function deliverAlert(incident: SystemIncident, toEmail: string, idempotencyKey?: string) {
   if (injectedAlertSink) return injectedAlertSink.deliver({ incident, toEmail });
   const { sendIncidentAlertEmail } = await import("./email-alerts");
-  return sendIncidentAlertEmail({ incident, toEmail });
+  return sendIncidentAlertEmail({ incident, toEmail, idempotencyKey });
+}
+
+/** Queued studio alerts reuse the same provider key even after a worker crash. */
+export async function deliverReviewAlert(id: string) {
+  const ref = firestoreDb.collection("system_incidents").doc(id);
+  const incident = (await ref.get()).data() as (SystemIncident & { alertDelivery?: string }) | undefined;
+  if (!incident || incident.category !== "OPERATOR_ACTION" || incident.type !== "HANDWRYTTEN") return "failed";
+  if (incident.alertDelivery === "verified") return "verified";
+  if (process.env.STAGING_REVIEW_ONLY === "true" || (isFirestoreMock && !injectedAlertSink)) return "suppressed";
+  const config = await getSystemConfig<{alertEmail?: string}>("alerts");
+  if (!config?.alertEmail) return "unconfigured";
+  const result = await deliverAlert(incident, config.alertEmail, "studio-review-" + id);
+  const state = result.success ? "verified" : "failed";
+  await ref.update({alertDelivery: state, ...(result.success ? {alertDeliveredAt: Date.now()} : {})});
+  return state;
 }
 
 /** Store redacted diagnostics, coalesce repeated operation failures, and dispatch through the configured alert sink. */
@@ -137,6 +153,7 @@ export async function logIncident(params: LogIncidentParams): Promise<string> {
     await collection.doc(id).set(incident);
   }
 
+  if (params.deferAlert) return id;
   // Studio warnings are grouped in Admin. Keep them out of the error stream
   // and avoid looking up the global mail subscription on every browser retry.
   if (incident.severity === "warning" && groupingKey?.startsWith("SYSTEM:studio-v1/")) return id;
