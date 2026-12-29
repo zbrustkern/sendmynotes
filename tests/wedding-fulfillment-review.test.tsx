@@ -121,9 +121,12 @@ async function main() {
   await prep.collection("deliveries").doc("d").set({state:"pending"});
   for (let i=0;i<45;i++) await batches.doc("wb_recent_"+i).set({...parent,createdAt:now});
   const old = batches.doc("wb_z");
-  await old.set({...parent,createdAt:age});
+  await old.set({...parent,createdAt:age, projectId:"old_fixture"});
   await old.collection("deliveries").doc("blocked").set({state:"quarantined"});
-  await old.collection("deliveries").doc("a").set({state:"accepted",supplierOrderId:"older"});
+  await old.collection("deliveries").doc("a").set({householdId:"a",state:"accepted",supplierOrderId:"older"});
+  await db.collection("weddingProjects").doc("old_fixture").collection("households").doc("a").set({
+    paidBatchId:old.id,handwryttenOrderId:"older",dispatchStatus:"accepted",
+  });
   for(let i=0;i<9;i++) assert.equal((await sweepWeddingReviews()).failed,0);
   const page = await listWeddingReviews();
   assert.equal(page.rows.find(r=>r.batchId===big.id)?.affected,250);

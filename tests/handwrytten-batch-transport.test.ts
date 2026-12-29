@@ -16,7 +16,8 @@ async function main() {
     const response = (status: number, body?: unknown) => new Response(body === undefined ? "unreadable" : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     const { firestoreDb, isFirestoreMock } = await import("../lib/firebase-admin");
     assert.ok(isFirestoreMock);
-    const resetClock = () => firestoreDb.collection("system_config").doc("handwrytten_submission").delete();
+    const resetClock = () => Promise.all(["handwrytten_submission","operational_controls"].map(
+      id => firestoreDb.collection("system_config").doc(id).delete()));
     const call = async (status: number, body?: unknown) => {
       await resetClock(); // Independent transport classification fixtures.
       return submitPreparedHandwryttenOrder(params, "shared-card", async (_url, init) => {
@@ -81,6 +82,21 @@ async function main() {
       assert.ok(!JSON.stringify(result).includes(secret));
       assert.notEqual(result.details?.retryable, true);
     }
+    await resetClock();
+    const beforeLimit = Date.now();
+    const throttled = await submitPreparedHandwryttenOrder(params, "shared-card", async () =>
+      new Response("unreadable", { status:429, headers:{"Retry-After":"900"} }));
+    assert.equal(throttled.details?.providerOutcome,"unknown");
+    assert.equal(throttled.details?.providerSystemicFailure,true);
+    assert((await firestoreDb.collection("system_config").doc("handwrytten_submission").get()).data()?.nextAt >= beforeLimit + 900000);
+    await firestoreDb.collection("system_config").doc("handwrytten_submission").delete();
+    let blockedCalls = 0;
+    const held = await submitPreparedHandwryttenOrder(params,"shared-card",async () => {
+      blockedCalls++; throw Error("No HTTP expected");
+    });
+    assert(held.paced);
+    assert.equal(blockedCalls,0);
+    await resetClock();
     process.env.HANDWRYTTEN_BACKPLATE_IMAGE_ID = "999";
     const prepParams = { orderId: "prep-fixture", imageUrl: "", rawCoverBytes: { bytes: Buffer.from("fixture") } };
     for (const stage of ["logo_upload", "card_creation"] as const) {

@@ -66,7 +66,7 @@ export async function submitFreeOrderToSupplier(
 
   if (result.paced) {
     const { queueSupplierOrder } = await import("./handwrytten-wait");
-    await queueSupplierOrder(order.id, "promo", result.paced);
+    await queueSupplierOrder(order.id, "promo", result.paced, undefined, order.personalAttemptId);
     return { kind: "queued" };
   }
   if (!result.success) {

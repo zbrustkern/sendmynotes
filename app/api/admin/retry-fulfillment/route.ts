@@ -1,3 +1,4 @@
+import { personalClaim, finishPersonalClaim } from "@/lib/personal-dispatch";
 import { supplierBusy } from "@/lib/handwrytten-pacing";
 import { ownedBySupplierQueue } from "@/lib/handwrytten-wait";
 import { NextRequest, NextResponse } from "next/server";
@@ -126,12 +127,13 @@ export async function POST(req: NextRequest) {
     }
 
     // Lock order into DISPATCHING to prevent concurrent submission races
+    const claim = personalClaim();
     const claimed = await firestoreDb.runTransaction(async tx => {
       const ref = getOrdersCollection().doc(orderId);
       const current = (await tx.get(ref)).data() as typeof order | undefined;
       if (!current || current.status !== order.status || current.handwryttenOrderId ||
           ownedBySupplierQueue(current) || ["DISPATCHING", "DISPATCH_UNCERTAIN", "MAILED", "PROCESSING_HANDWRYTTEN"].includes(current.status)) return false;
-      tx.update(ref, { status: "DISPATCHING", dispatchStartedAt: Date.now(), updatedAt: Date.now() });
+      tx.update(ref, { status: "DISPATCHING", ...claim, updatedAt: Date.now() });
       return true;
     });
     if (!claimed) return NextResponse.json({ error: "Order changed. Refresh before retrying." }, { status: 409 });
@@ -155,13 +157,13 @@ export async function POST(req: NextRequest) {
     });
 
     if (fulfillment.paced) {
-      await updateOrderStatus(orderId, { status: order.status, fulfillmentError: "Supplier cooldown. No order submitted." });
+      await finishPersonalClaim(orderId, claim.personalAttemptId, { status: order.status, fulfillmentError: "Supplier cooldown. No order submitted." });
       return NextResponse.json({ error: "Supplier cooldown in progress. Retry after three minutes." },
         { status: 429, headers: { "Retry-After": "180" } });
     }
     if (!fulfillment.success) {
       console.error(`[Admin] Retry fulfillment failed for ${orderId}:`, fulfillment.error);
-      await updateOrderStatus(orderId, {
+      await finishPersonalClaim(orderId, claim.personalAttemptId, {
         status: "DISPATCH_UNCERTAIN",
         fulfillmentError: fulfillment.error || "Retry fulfillment failed",
       });
@@ -174,7 +176,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await updateOrderStatus(orderId, {
+    await finishPersonalClaim(orderId, claim.personalAttemptId, {
       status: "PROCESSING_HANDWRYTTEN",
       handwryttenOrderId: fulfillment.order_id,
       fulfillmentError: "",

@@ -82,7 +82,7 @@ async function runHandwryttenSyncTests() {
         status: 404,
         json: async () => ({
           status: "error",
-          message: "Order not found",
+          message: "Order not found PRIVATE",
         }),
       } as Response;
     };
@@ -90,8 +90,8 @@ async function runHandwryttenSyncTests() {
     const errorResult = await fetchHandwryttenOrderStatus("invalid_id_999");
     assert(errorResult.success === false, "Handles 404 error cleanly");
     assert(
-      errorResult.error === "Order not found",
-      `Preserves error message: ${errorResult.error}`
+      errorResult.error === "Status read failed (HTTP 404).",
+      `Returns status without raw provider body: ${errorResult.error}`
     );
 
   } finally {

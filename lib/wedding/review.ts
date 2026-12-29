@@ -47,11 +47,11 @@ async function inspectBatch(id: string, now: number) {
         });
         expired++;
       }
-      const conflict = d.refundConflict === true || !!d.lateAcceptedOrderId;
+      const conflict = d.refundConflict === true || !!d.lateAcceptedOrderId || d.statusReadState === "conflict";
       conflicted ||= conflict;
       if (stale || conflict || state === "quarantined") {
         const signal = createHash("sha256").update(JSON.stringify([
-          doc.id, d.fence, d.attempts, d.refundConflict === true, d.lateAcceptedOrderId ?? null,
+          doc.id, d.fence, d.attempts, d.refundConflict === true, d.lateAcceptedOrderId ?? null, ...(d.statusReadState === "conflict" ? ["ownership"] : []),
         ])).digest("hex");
         failures.push(signal);
         // Initialize old open tasks without re-alerting for the original incident.
@@ -195,7 +195,7 @@ export async function weddingReviewDetail(id: string) {
   const ref = db.collection("weddingBatches").doc(id);
   const [parent, children, enabled] = await Promise.all([
     ref.get(), ref.collection("deliveries").select("ordinal","state","status","diagnostic","attempts","refundConflict",
-      "fence","stateVersion","supplierOrderId","lateAcceptedOrderId","reissuePending","reissueExpiresAt").limit(WEDDING_CHECKOUT_LIMIT+1).get(),
+      "fence","stateVersion","supplierOrderId","statusReadState","lateAcceptedOrderId","reissuePending","reissueExpiresAt").limit(WEDDING_CHECKOUT_LIMIT+1).get(),
     reissuesAvailable(),
   ]);
   if (!parent.exists || children.docs.length > WEDDING_CHECKOUT_LIMIT) throw Error("Review unavailable");
@@ -210,7 +210,7 @@ export async function weddingReviewDetail(id: string) {
               ordinal:d.ordinal,attempts:d.attempts},pending:d.reissuePending ?? null,expiresAt:d.reissueExpiresAt ?? null} : {}),
         ordinal:Number(d.ordinal) || 0, attempts:Number(d.attempts) || 0,
         status:["held","pending","retry","accepted","mailed","refunded","dispatching","quarantined","rejected"].includes(status) ? String(status) : "unknown",
-        diagnostic:d.refundConflict === true ? "Refund conflict · review both records" : d.lateAcceptedOrderId ? "Supplier acceptance conflict · verify before proceeding" : diagnosis(d.diagnostic),
+        diagnostic:d.statusReadState === "conflict" ? "Verify supplier ownership and payment before proceeding" : d.refundConflict === true ? "Refund conflict · review both records" : d.lateAcceptedOrderId ? "Supplier acceptance conflict · verify before proceeding" : diagnosis(d.diagnostic),
       };
     }).sort((a,b) => a.ordinal - b.ordinal),
   };

@@ -125,7 +125,7 @@ async function main() {
   // Separate fixture after the permanent late-acceptance block.
   await delivery.set({...header,contentHash:digest(card),state:"quarantined",status:"quarantined",outcome:"unknown",dispatchStartedAt:old,updatedAt:old});
   await sweep();
-  for (const code of [401,402,403]) {
+  for (const code of [401,402,403,429]) {
     const before=alerts.length;
     const approved=await approve("AUTH-"+code);
     const outcome=await runWeddingDispatchPass({scheduledReissues:true},{
@@ -137,6 +137,9 @@ async function main() {
     await count(before+1);
     await assert.rejects(reissueAction(approved,actor));
     await assert.rejects(approve("AUTH-"+code));
+    const shared = db.collection("system_config").doc("operational_controls");
+    assert.equal((await shared.get()).data()?.fulfillment?.paused, true);
+    await shared.set({fulfillment:{paused:false,version:2}});
     await resumeWeddingDispatch({actor,reason:"synthetic recovery"});
     await parent.update({dispatchStatus:"checking"});
     await slot.delete();

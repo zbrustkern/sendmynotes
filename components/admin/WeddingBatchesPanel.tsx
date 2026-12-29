@@ -1,5 +1,6 @@
 "use client";
 
+import { FulfillmentProgress } from "./FulfillmentProgress";
 import { StudioReviewQueue } from "./StudioReviewQueue";
 import { SupplierClaimLink } from "./SupplierClaimLink";
 import { PricingHoldNotice } from "./PricingHoldNotice";
@@ -33,6 +34,7 @@ type DeliveryCounts = {
 };
 
 type BatchRow = {
+  health?: React.ComponentProps<typeof FulfillmentProgress>["health"];
   batchId: string;
   projectId: string;
   status: string;
@@ -61,6 +63,7 @@ type DeliveryDetail = {
   attempts: number;
   supplierOrderId: string | null;
   supplierStatus: string | null;
+  statusReadError?: string | null;
   trackingNumber: string | null;
   error: string | null;
   envelopeName: string;
@@ -114,6 +117,8 @@ export function WeddingBatchesPanel() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
+  const [sharedPause, setSharedPause] = useState<boolean | null>(null);
+  const [coverageIncomplete, setCoverageIncomplete] = useState(true);
   const [detailByBatch, setDetailByBatch] = useState<Record<string, BatchDetail>>({});
 
   const loadBatches = useCallback(async () => {
@@ -123,10 +128,14 @@ export function WeddingBatchesPanel() {
       const res = await fetch("/api/admin/wedding/batches", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load wedding batches.");
+      setSharedPause(data.sharedPause === true);
+      setCoverageIncomplete(data.coverageIncomplete !== false);
       setBatches(data.batches || []);
       setDispatchMode(data.dispatchMode || "manual_release");
       setGlobalControl(data.globalControl || null);
     } catch (err) {
+      setSharedPause(null);
+      setCoverageIncomplete(true);
       setError(err instanceof Error ? err.message : "Failed to load wedding batches.");
     } finally {
       setLoading(false);
@@ -162,7 +171,11 @@ export function WeddingBatchesPanel() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Action failed.");
-      setNotice(successMsg);
+      if (data.sync) {
+        const r = data.sync;
+        const warning = r.budgetExhausted || r.coverage?.degraded ? " Coverage incomplete. Check again later." : "";
+        setNotice(`Checked ${r.checked} · ${r.mailed} newly mailed · ${r.errors} failed lookups · ${r.conflicts} conflicts.${warning}`);
+      } else setNotice(successMsg);
       await loadBatches();
       if (refreshDetailFor) {
         await loadDetail(refreshDetailFor);
@@ -216,15 +229,17 @@ export function WeddingBatchesPanel() {
             {globalControl?.paused ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border bg-rose-100 text-rose-900 border-rose-300">
                 <AlertTriangle className="w-3 h-3" />
-                Global Dispatch Paused
+                Studio dispatch paused
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border bg-emerald-50 text-emerald-800 border-emerald-200">
                 <CheckCircle2 className="w-3 h-3" />
-                Dispatch Active
+                {sharedPause === null ? "Checking dispatch" : sharedPause ? "Shared supplier pause" : "Studio dispatch enabled"}
               </span>
             )}
           </div>
+          {sharedPause && <p className="text-xs text-rose-800">All supplier submissions paused. Check Fulfillment controls before resuming.</p>}
+          {coverageIncomplete && <p className="text-xs text-amber-900">Mailing status coverage is incomplete or has not run recently. Check individual batches.</p>}
           <p className="text-xs text-stone-500">
             Single-cover upload per batch, fenced per-card Handwrytten dispatch, and per-card Stripe refunds.
           </p>
@@ -354,12 +369,21 @@ export function WeddingBatchesPanel() {
                       {b.buyerEmail && <span>Buyer: {b.buyerEmail}</span>}
                     </div>
                     <PricingHoldNotice hold={b.pricingHold} />
+                    <FulfillmentProgress health={b.health} />
                     {b.dispatchError && (
                       <p className="text-xs text-rose-700 font-medium">{b.dispatchError}</p>
                     )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {b.counts.accepted > 0 && (
+                      <button type="button" disabled={busyKey !== null}
+                        onClick={() => void runAction("sync_" + b.batchId, { action:"sync_status", batchId:b.batchId },
+                          "Checked mailing status.", isExpanded ? b.batchId : undefined)}
+                        className="h-8 px-3 rounded-lg border border-stone-300 text-xs font-semibold disabled:opacity-50">
+                        Check mailing
+                      </button>
+                    )}
                     {(b.dispatchStatus === "awaiting_release" || refundReview) && (
                       <button
                         type="button"
@@ -479,6 +503,7 @@ export function WeddingBatchesPanel() {
                                 {d.destination || d.householdId} &middot; ${(d.totalCents / 100).toFixed(2)} &middot; attempts: {d.attempts}
                                 {d.supplierStatus ? ` · status: ${d.supplierStatus}` : ""}
                               </p>
+                              {d.statusReadError && <p className="text-xs text-amber-900">{d.statusReadError}</p>}
                               {d.error && <p className="text-[11px] text-rose-700">{d.error}</p>}
                             </div>
 

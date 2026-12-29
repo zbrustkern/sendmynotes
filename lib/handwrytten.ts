@@ -228,13 +228,6 @@ export async function fulfillHandwryttenOrder(
     process.env.HANDWRYTTEN_API_KEY || process.env["handwrytten-api-key"];
 
   if (!apiKey) {
-    console.log("[MOCK] Simulating Handwrytten Order Submission with real ink pen:", {
-      recipient: `${params.recipient.firstName} ${params.recipient.lastName}, ${params.recipient.city}, ${params.recipient.state}`,
-      returnAddress: `${params.returnAddress.firstName} ${params.returnAddress.lastName}, ${params.returnAddress.city}, ${params.returnAddress.state}`,
-      fontId: params.fontId || "1",
-      hasPrintedGreeting: !!params.printedGreeting,
-      handwrittenLength: params.handwrittenMessage.length,
-    });
     return {
       success: true,
       order_id: `mock_hw_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
@@ -282,7 +275,6 @@ export async function fulfillHandwryttenOrder(
       }
 
       if (fs.existsSync(localFilePath)) {
-        console.log("[Handwrytten] Reading cover image from local public directory:", localFilePath);
         const fileBuffer = fs.readFileSync(localFilePath);
         imgBuffer = fileBuffer.buffer.slice(fileBuffer.byteOffset, fileBuffer.byteOffset + fileBuffer.byteLength);
         mimeType = localFilePath.endsWith(".png") ? "image/png" : "image/jpeg";
@@ -290,7 +282,6 @@ export async function fulfillHandwryttenOrder(
       } else {
         const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://sendmynotes.com";
         const fullUrl = `${baseUrl.replace(/\/$/, "")}${params.imageUrl.startsWith("/") ? "" : "/"}${params.imageUrl}`;
-        console.log("[Handwrytten] Fetching cover image from reconstructed URL:", fullUrl);
         const imgRes = await fetch(fullUrl);
         if (!imgRes.ok) {
           throw new Error(`Failed to download cover image (${imgRes.status}): ${imgRes.statusText}`);
@@ -298,7 +289,6 @@ export async function fulfillHandwryttenOrder(
         imgBuffer = await imgRes.arrayBuffer();
       }
     } else {
-      console.log("[Handwrytten] Fetching cover image from URL:", params.imageUrl);
       let parsedUrl: URL;
       try {
         parsedUrl = new URL(params.imageUrl);
@@ -360,11 +350,10 @@ export async function fulfillHandwryttenOrder(
 
     const uploadData = await uploadRes.json();
     if (!uploadRes.ok || uploadData.status !== "ok" || !uploadData.id) {
-      console.error("[Handwrytten] Image upload failed:", uploadData);
+      console.error("[Handwrytten] Image upload failed.");
       return {
         success: false,
-        error: uploadData.message || "Failed to upload custom card cover to Handwrytten",
-        details: uploadData,
+        error: "Failed to upload custom card cover to Handwrytten",
       };
     }
 
@@ -390,26 +379,15 @@ export async function fulfillHandwryttenOrder(
 
     const cardData = await cardRes.json();
     if (!cardRes.ok || cardData.status !== "ok" || !cardData.card_id) {
-      console.error("[Handwrytten] Card creation failed:", cardData);
+      console.error("[Handwrytten] Card creation failed.");
       return {
         success: false,
-        error: cardData.message || "Failed to create custom card in Handwrytten",
-        details: cardData,
+        error: "Failed to create custom card in Handwrytten",
       };
     }
 
     const customCardId = cardData.card_id;
     console.log(`[Handwrytten] Custom card created. Card ID: ${customCardId}`);
-
-    // 3. Dispatch Single-Step Order with real ink
-    const fontLabel = FONT_MAP[params.fontId || "1"] || "Executive Adam";
-    console.log(`[Handwrytten] Dispatching singleStepOrder with font "${fontLabel}"...`);
-
-    // Combine printed greeting and handwritten message so everything is written in genuine pen ink
-    // This avoids Handwrytten's rigid 0.75" single-line Arial header clipping
-    const fullMessage = params.printedGreeting?.trim()
-      ? `${params.printedGreeting.trim()}\n\n${params.handwrittenMessage.trim()}`
-      : params.handwrittenMessage.trim();
 
     const isTestMode = process.env.HANDWRYTTEN_TEST_MODE === "true";
     let orderPayload: Record<string, unknown>;
@@ -419,30 +397,9 @@ export async function fulfillHandwryttenOrder(
       return { success: false, error: error instanceof Error ? error.message : "Unsupported supplier destination." };
     }
 
-    const orderRes = await postSupplierOrder(orderPayload, apiKey, fetch);
-    if (!orderRes) return { success: false, paced: {
-      cardId: String(customCardId), fingerprint: orderFingerprint(orderPayload),
-    } };
-    const orderData = await orderRes.json();
-    if (!orderRes.ok || orderData.status === "error" || !orderData.order_id) {
-      console.error("[Handwrytten] Order dispatch error:", orderData);
-      return {
-        success: false,
-        error: orderData.message || "Order dispatch to Handwrytten failed",
-        details: orderData,
-      };
-    }
-
-    console.log(`[Handwrytten] Order successfully submitted! HW Order ID: ${orderData.order_id}`);
-    return {
-      success: true,
-      order_id: String(orderData.order_id),
-      details: orderData,
-    };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error("[Handwrytten] Request exception:", message);
-    return { success: false, error: message };
+    return submitSupplierPayload(orderPayload, String(customCardId), apiKey, fetch);
+  } catch {
+    return { success: false, error: "Supplier artwork preparation failed." };
   }
 }
 
@@ -634,28 +591,52 @@ export async function submitPreparedHandwryttenOrder(
   let payload: Record<string, unknown>;
   try { payload = buildSingleStepOrderPayload({ ...params, exactMessage: params.exactMessage ?? true }, cardId, isTestMode); }
   catch (error) { return { success: false, error: "Supplier payload validation failed.", details: { diagnostic: diagnostic("validation_failed"), providerRejected: true, providerOutcome: "not_sent" } }; }
-  try {
-    const response = await postSupplierOrder(payload, apiKey, fetchImpl);
-    if (!response) return { success: false, paced: { cardId, fingerprint: orderFingerprint(payload) } };
-    // These exact authorization responses reject the request before order creation.
-    // Do not use body text to infer that billing/auth failures were not submitted.
-    if (response.status === 401 || response.status === 403) return { success: false, error: "Supplier authentication or authorization failed; dispatch paused.", details: { diagnostic: diagnostic("authentication_denied", response.status), providerSystemicFailure: true, providerOutcome: "not_sent", providerStatusCode: response.status } };
-    // Billing status is systemic, but without a documented order-creation guarantee
-    // the result remains ambiguous and must not be retried automatically.
-    if (response.status === 402) return { success: false, error: "Supplier billing response requires account review; request outcome is unconfirmed.", details: { diagnostic: diagnostic("billing_ambiguous", response.status), providerSystemicFailure: true, providerOutcome: "unknown", providerStatusCode: response.status } };
-    let data: any;
-    try { data = await response.json(); }
-    catch { return { success: false, error: "Supplier response was unreadable; request outcome is unconfirmed.", details: { diagnostic: diagnostic("unreadable_response", response.status), providerOutcome: "unknown", providerStatusCode: response.status } }; }
-    if (!response.ok || !data?.order_id || data.status === "error") {
-      const errorText = typeof data?.message === "string" ? data.message : typeof data?.error === "string" ? data.error : "";
-      const systemic = data?.status === "error" && hasExplicitSupplierSystemicFailure(errorText);
-      return { success: false, error: systemic ? "Supplier account billing or authentication issue requires review; request outcome is unconfirmed." : "Supplier response did not establish acceptance or non-submission.", details: { diagnostic: diagnostic(systemic ? "systemic_ambiguous" : response.ok && data?.status !== "error" && !data?.order_id ? "missing_id" : "unknown_response", response.status), ...(systemic ? { providerSystemicFailure: true } : {}), providerOutcome: "unknown", providerStatusCode: response.status } };
+  return submitSupplierPayload(payload, cardId, apiKey, fetchImpl);
+}
+
+async function submitSupplierPayload(payload: Record<string, unknown>, cardId: string, apiKey: string,
+  fetchImpl: typeof fetch): Promise<HandwryttenOrderResult> {
+  const startedAt = Date.now();
+  const diagnostic = (reason: SupplierDiagnosticReason, code: number | null = null) =>
+    supplierDiagnostic("delivery", reason, startedAt, code);
+  const classify = async (): Promise<HandwryttenOrderResult> => {
+    try {
+      const response = await postSupplierOrder(payload, apiKey, fetchImpl);
+      if (!response) return { success: false, paced: { cardId, fingerprint: orderFingerprint(payload) } };
+      // These exact authorization responses reject the request before order creation.
+      // Do not use body text to infer that billing/auth failures were not submitted.
+      if (response.status === 401 || response.status === 403) return { success: false, error: "Supplier authentication or authorization failed; dispatch paused.", details: { diagnostic: diagnostic("authentication_denied", response.status), providerSystemicFailure: true, providerOutcome: "not_sent", providerStatusCode: response.status } };
+      // Billing status is systemic, but without a documented order-creation guarantee
+      // the result remains ambiguous and must not be retried automatically.
+      if (response.status === 402) return { success: false, error: "Supplier billing response requires account review; request outcome is unconfirmed.", details: { diagnostic: diagnostic("billing_ambiguous", response.status), providerSystemicFailure: true, providerOutcome: "unknown", providerStatusCode: response.status } };
+      if (response.status === 429) return { success: false,
+        error: "Supplier rate limit reached. Reconcile before resuming.",
+        details: { diagnostic: diagnostic("systemic_ambiguous", 429), providerSystemicFailure: true,
+          providerOutcome: "unknown", providerStatusCode: 429 } };
+      let data: any;
+      try { data = await response.json(); }
+      catch { return { success: false, error: "Supplier response was unreadable; request outcome is unconfirmed.", details: { diagnostic: diagnostic("unreadable_response", response.status), providerOutcome: "unknown", providerStatusCode: response.status } }; }
+      const validId = (typeof data?.order_id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(data.order_id)) ||
+        (Number.isSafeInteger(data?.order_id) && data.order_id > 0);
+      if (!response.ok || !validId || data.status === "error") {
+        const errorText = typeof data?.message === "string" ? data.message : typeof data?.error === "string" ? data.error : "";
+        const systemic = data?.status === "error" && hasExplicitSupplierSystemicFailure(errorText);
+        return { success: false, error: systemic ? "Supplier account billing or authentication issue requires review; request outcome is unconfirmed." : "Supplier response did not establish acceptance or non-submission.", details: { diagnostic: diagnostic(systemic ? "systemic_ambiguous" : response.ok && data?.status !== "error" && !data?.order_id ? "missing_id" : "unknown_response", response.status), ...(systemic ? { providerSystemicFailure: true } : {}), providerOutcome: "unknown", providerStatusCode: response.status } };
+      }
+      return { success: true, order_id: String(data.order_id), details: { providerStatusCode: response.status } };
+    } catch (error) {
+      // Any exception after crossing the request boundary is ambiguous.
+      return { success: false, error: "Supplier request failed; outcome is unconfirmed.", details: { providerOutcome: "unknown", diagnostic: diagnostic("network_error") } };
     }
-    return { success: true, order_id: String(data.order_id), details: { providerStatusCode: response.status } };
-  } catch (error) {
-    // Any exception after crossing the request boundary is ambiguous.
-    return { success: false, error: "Supplier request failed; outcome is unconfirmed.", details: { providerOutcome: "unknown", diagnostic: diagnostic("network_error") } };
+  };
+  const result = await classify();
+  if (result.details?.providerSystemicFailure) {
+    const { pauseSupplierSubmissions } = await import("./handwrytten-pacing");
+    await pauseSupplierSubmissions().catch(() => {
+      console.error("[Handwrytten] Global pause could not be recorded. Check controls immediately.");
+    });
   }
+  return result;
 }
 
 export interface HandwryttenStatusResult {
@@ -673,58 +654,57 @@ export interface HandwryttenStatusResult {
  */
 export async function fetchHandwryttenOrderStatus(
   orderId: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  options: { timeoutMs?: number } = {},
 ): Promise<HandwryttenStatusResult> {
-  const apiKey =
-    process.env.HANDWRYTTEN_API_KEY || process.env["handwrytten-api-key"];
+  const timeoutMs = Math.max(0, Math.min(5_000, options.timeoutMs ?? 5_000));
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return { success: false, error: "Status read budget exhausted." };
+  const apiKey = process.env.HANDWRYTTEN_API_KEY || process.env["handwrytten-api-key"];
+  if (orderId.startsWith("mock_hw_")) return { success: true, status: "processing" };
+  if (!apiKey) return { success: false, error: "Status read credentials unavailable." };
 
-  if (!apiKey || orderId.startsWith("mock_hw_")) {
-    return {
-      success: true,
-      status: "processing",
-      raw: { mode: "mock" },
-    };
-  }
-
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const res = await fetchImpl(
-      `https://api.handwrytten.com/v2/orders/details?id=${encodeURIComponent(orderId)}&order_id=${encodeURIComponent(orderId)}`,
-      {
-        method: "GET",
-        headers: {
-          Authorization: apiKey,
-          Accept: "application/json",
-        },
+    // Race the entire operation, including body parsing. Abort also releases a
+    // real transport; the race bounds adapters that fail to honor the signal.
+    const deadline = new Promise<HandwryttenStatusResult>(resolve => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve({ success: false, error: "Status read timed out." });
+      }, timeoutMs);
+    });
+    const read = async (): Promise<HandwryttenStatusResult> => {
+      const res = await fetchImpl(
+        `https://api.handwrytten.com/v2/orders/details?id=${encodeURIComponent(orderId)}&order_id=${encodeURIComponent(orderId)}`,
+        { method: "GET", signal: controller.signal, headers: { Authorization: apiKey, Accept: "application/json" } },
+      );
+      if (!res.ok) {
+        controller.abort();
+        return { success: false, error: `Status read failed (HTTP ${res.status}).` };
       }
-    );
-
-    const data = await res.json();
-    if (!res.ok || data.status === "error") {
-      return {
-        success: false,
-        error: data.message || `Failed to fetch order status (${res.status})`,
-      };
-    }
-
-    const orderData = data.order || data.data || data;
-    const status =
-      orderData.status || orderData.order_status || data.order_status || "processing";
-    const trackingNumber =
-      orderData.tracking_number || orderData.tracking || null;
-    const trackingUrl = orderData.tracking_url || null;
-    const dateSent =
-      orderData.date_sent || orderData.mailed_date || orderData.completed_at || null;
-
-    return {
-      success: true,
-      status: String(status),
-      trackingNumber: trackingNumber ? String(trackingNumber) : undefined,
-      trackingUrl: trackingUrl ? String(trackingUrl) : undefined,
-      dateSent: dateSent ? String(dateSent) : undefined,
-      raw: data,
+      const data = await res.json();
+      if (!data || typeof data !== "object" || Array.isArray(data) || data.status === "error") {
+        return { success: false, error: "Invalid status response." };
+      }
+      const order = data.order || data.data || data;
+      const returnedId = order.order_id ?? order.id;
+      if (returnedId != null && String(returnedId) !== orderId)
+        return { success:false, error:"Supplier status identity mismatch." };
+      const status = order.order_status || data.order_status || order.status;
+      if (typeof status !== "string" || !status.trim() || status.length > 100 || status === "ok") {
+        return { success: false, error: "Missing supplier order status." };
+      }
+      const value = (input: unknown) => typeof input === "string" && input.length <= 2_048 ? input : undefined;
+      return { success: true, status: status.trim().toLowerCase(),
+        trackingNumber: value(order.tracking_number || order.tracking), trackingUrl: value(order.tracking_url),
+        dateSent: value(order.date_sent || order.mailed_date) };
     };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { success: false, error: msg };
+    return await Promise.race([read(), deadline]);
+  } catch {
+    return { success: false, error: "Status read failed or response was unreadable." };
+  } finally {
+    if (timer) clearTimeout(timer);
+    controller.abort();
   }
 }

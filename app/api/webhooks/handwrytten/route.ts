@@ -4,6 +4,7 @@ import { trySyncPostPurchaseOrder } from "@/lib/post-purchase/integration";
 import { NextRequest, NextResponse } from "next/server";
 import { firestoreDb, getOrdersCollection, updateOrderStatus } from "@/lib/firebase-admin";
 import { Order } from "@/lib/types";
+import { hintWeddingStatus, isExplicitlyMailed } from "@/lib/wedding/status-queue";
 
 function matchesWebhookSecret(incoming: string | null | undefined, expected: string): boolean {
   if (!incoming) return false;
@@ -102,7 +103,10 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (!["string", "number"].includes(typeof rawOrderId))
+      return NextResponse.json({ received: true, warning: "Invalid supplier ID." });
     const hwOrderId = String(rawOrderId).trim();
+    if (hwOrderId.length > 256) return NextResponse.json({ received: true, warning: "Invalid supplier ID." });
 
     // Flexible status extraction
     const rawStatus = String(
@@ -123,6 +127,14 @@ export async function POST(req: NextRequest) {
     if (deliverySnapshot.docs.length + snapshot.docs.length > 1)
       return NextResponse.json({ received: true, warning: "Ambiguous supplier ownership. Review required." });
     if (!deliverySnapshot.empty) {
+      const studioDelivery = deliverySnapshot.docs[0];
+      if (/^weddingBatches\/[^/]+\/deliveries\/[^/]+$/.test(studioDelivery.ref.path)) {
+        const queued = await hintWeddingStatus(firestoreDb, studioDelivery.ref, hwOrderId,
+          JSON.stringify([hwOrderId, rawStatus.slice(0, 100),
+            String(payload.event_id || nestedOrder?.event_id || "").slice(0, 256)]));
+        return NextResponse.json(queued ? { received: true, status: "status_lookup_queued" }
+          : { received: true, warning: "Studio delivery ownership or state changed; review required." });
+      }
       if (!webhookSecret) return NextResponse.json({ error: "Batch delivery webhook authentication is not configured." }, { status: 503 });
       const urlToken = req.nextUrl.searchParams.get("token") || req.nextUrl.searchParams.get("secret");
       const headerToken = req.headers.get("x-webhook-token") || req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
@@ -131,7 +143,7 @@ export async function POST(req: NextRequest) {
       const delivery = deliveryDoc.data() as any;
       const parentRef = deliveryDoc.ref.parent.parent;
       if (!parentRef || !/^orders\/[^/]+\/deliveries\/[^/]+$/.test(deliveryDoc.ref.path) || delivery.parentOrderId !== parentRef.id) return NextResponse.json({ received: true, warning: "Batch delivery parent could not be verified." });
-      const mailed = ["mailed", "sent", "shipped", "complete", "completed", "done"].includes(rawStatus);
+      const mailed = isExplicitlyMailed(rawStatus);
       const transitioned = await firestoreDb.runTransaction(async (tx: any) => {
         const currentSnap = await tx.get(deliveryDoc.ref); if (!currentSnap.exists) return false;
         const current = currentSnap.data() as any;
@@ -150,12 +162,9 @@ export async function POST(req: NextRequest) {
     // Query matching SendMyNotes order from Firestore
 
     if (snapshot.empty) {
-      console.warn(
-        `[Handwrytten Webhook] No SendMyNotes order matched Handwrytten Order ID: ${hwOrderId}`
-      );
       return NextResponse.json({
         received: true,
-        warning: `Order ${hwOrderId} not found in SendMyNotes system`,
+        warning: "No matching order found in SendMyNotes system",
       });
     }
 
@@ -213,13 +222,10 @@ export async function POST(req: NextRequest) {
 
     // Map Handwrytten status to high-level OrderStatus
     if (
-      rawStatus.includes("mail") ||
-      rawStatus.includes("ship") ||
-      rawStatus.includes("complete") ||
-      rawStatus.includes("sent") ||
-      rawStatus === "done"
+      isExplicitlyMailed(rawStatus)
     ) {
       updates.status = "MAILED";
+      if (order.handwryttenMailedDate) updates.handwryttenMailedDate = order.handwryttenMailedDate;
       if (!updates.handwryttenMailedDate) {
         updates.handwryttenMailedDate = new Date().toISOString().split("T")[0];
       }
@@ -229,15 +235,12 @@ export async function POST(req: NextRequest) {
       rawStatus.includes("process") ||
       rawStatus.includes("queue")
     ) {
-      updates.status = "PROCESSING_HANDWRYTTEN";
+      if (order.status !== "MAILED") updates.status = "PROCESSING_HANDWRYTTEN";
     }
 
     await updateOrderStatus(orderId, updates);
     await trySyncPostPurchaseOrder(orderId);
-    console.log(
-      `[Handwrytten Webhook] Successfully updated Order ${orderId} (HW: ${hwOrderId}) ->`,
-      updates
-    );
+    console.log("[Handwrytten Webhook] Updated matched personal order.");
 
     return NextResponse.json({
       received: true,
@@ -247,8 +250,8 @@ export async function POST(req: NextRequest) {
       handwryttenStatus: rawStatus,
     });
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : "Webhook handler exception";
-    console.error("[Handwrytten Webhook Exception]:", msg);
+    const msg = "Webhook status processing failed.";
+    console.error("[Handwrytten Webhook] Status processing failed.");
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

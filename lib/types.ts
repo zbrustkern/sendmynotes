@@ -164,6 +164,7 @@ export interface Order extends SocialCheckoutFields {
   handwryttenMailedDate?: string;
   fulfillmentError?: string;
   scheduledSendDate?: string; // YYYY-MM-DD if scheduled
+  personalAttemptId?: string;
   dispatchStartedAt?: number;
   amountInCents: number;
   originalAmountInCents?: number;

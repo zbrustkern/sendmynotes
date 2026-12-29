@@ -130,6 +130,8 @@ async function main() {
   await invalidated(()=>delivery("two").update({lateAcceptedOrderId:"late"}),()=>delivery("two").update({lateAcceptedOrderId:null}));
   const frozen = batch.collection("cards").doc("two");
   await invalidated(()=>frozen.update({card:{...cards[1],note:"changed"}}),()=>frozen.update({card:cards[1]}));
+  // A settled refund for another card remains a batch-wide reissue block.
+  await invalidated(()=>batch.update({refundedCents:900}),()=>batch.update({refundedCents:0}));
   const refund = facts.doc("fixture-refund");
   await invalidated(()=>refund.set({paymentIntentId:"pi_fixture",factType:"refund"}),()=>refund.delete());
   const expired=await approve();

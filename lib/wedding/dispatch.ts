@@ -1,3 +1,6 @@
+import { fulfillmentHealth } from "./fulfillment-health";
+import { markAcceptedStatusDue } from "./status-queue";
+import { syncStudioStatus } from "./status-sync";
 import { claimReissue, queuedReissues, hasFinancialConflict, undoPacedClaim, recordExpiredClaim, clearedClaim } from "./reconciliation";
 import { supplierBusy } from "../handwrytten-pacing";
 import { flagReview } from "./review-queue";
@@ -370,7 +373,7 @@ function deriveBatchStatus(
   if (options.systemicFailure || options.paused) {
     return { dispatchStatus: "paused", dispatchEligibleAt: null };
   }
-  if (deliveries.some(d => d.refundConflict === true || !!d.lateAcceptedOrderId)) {
+  if (deliveries.some(d => d.statusReadState === "conflict" || d.refundConflict === true || !!d.lateAcceptedOrderId)) {
     return { dispatchStatus: "checking", dispatchEligibleAt: null };
   }
   if (counts.pending > 0 || counts.retry > 0) {
@@ -753,6 +756,29 @@ export interface WeddingDispatchPassResult {
   systemicPause: boolean;
 }
 
+// Rotate bounded windows independently for each status. The worker lock
+// serializes discovery. Missing a window on a crash delays work by one rotation.
+export async function discoverDispatchBatches(db: FirebaseFirestore.Firestore, at: number) {
+  const checkpoint = db.collection("system_config").doc("studio_dispatch_cursor");
+  const cursors = (await checkpoint.get()).data() || {};
+  const next: Record<string, string | null> = {};
+  const seen = new Map<string, Record<string, unknown>>();
+  await Promise.all(["queued", "dispatching", "partial"].map(async status => {
+    const source = db.collection("weddingBatches").where("dispatchStatus", "==", status)
+      .orderBy("__name__").limit(33);
+    const page = await (cursors[status] ? source.startAfter(cursors[status]) : source).get();
+    next[status] = page.size > 32 ? page.docs[31].id : null;
+    for (const doc of page.docs.slice(0, 32)) {
+      const row = doc.data();
+      if (pricingHoldActive(row.pricingHold, at) || (row.dispatchEligibleAt != null && row.dispatchEligibleAt > at)) continue;
+      if (status === "partial" && row.dispatchEligibleAt === null) continue; // rejected-only
+      seen.set(doc.id, { ...row, id:doc.id });
+    }
+  }));
+  if (Object.keys(next).some(key => next[key] !== (cursors[key] ?? null))) await checkpoint.set(next);
+  return seen;
+}
+
 export async function runWeddingDispatchPass(
   options: { targetBatchId?: string; maxCardsPerPass?: number; maxParents?: number; scheduledReissues?: boolean } = {},
   deps: WeddingDispatchDeps = {},
@@ -828,21 +854,7 @@ export async function runWeddingDispatchPass(
     } else if (!reissues.length) {
       // Do not activate a partially completed parent as ordinary work before
       // claiming its reissue. Doing so would invalidate the operator's preview.
-      const snaps = await Promise.all(
-        ["queued", "dispatching", "partial"].map((status) =>
-          db.collection("weddingBatches").where("dispatchStatus", "==", status).limit(16).get(),
-        ),
-      );
-      const seen = new Map<string, Record<string, unknown>>();
-      for (const s of snaps) {
-        for (const doc of s.docs) {
-          const data = doc.data() as Record<string, unknown>;
-          const eligibleAt = data.dispatchEligibleAt;
-          if (eligibleAt == null || Number(eligibleAt) <= at) {
-            seen.set(doc.id, { ...data, id: doc.id });
-          }
-        }
-      }
+      const seen = await discoverDispatchBatches(db, at);
       candidateBatches = [...seen.values()]
         .sort((a, b) => {
           const turnDiff = Number(a.dispatchTurn || 0) - Number(b.dispatchTurn || 0);
@@ -1018,6 +1030,13 @@ export async function runWeddingDispatchPass(
             return { ok: false as const, reason: "hash_mismatch" };
           }
 
+          // Dashboard adjustments can precede parent rollups. Preserve the
+          // existing card-level release path only for exactly allocated refunds.
+          if (await unresolvedAdjustment(db, tx, bRef, parent)) {
+            tx.update(bRef, { dispatchStatus:"held", dispatchEligibleAt:null,
+              dispatchError:"Review payment adjustments before dispatch.", updatedAt:now() });
+            return { ok:false as const, reason:"parent_blocked" };
+          }
           const nextVersion = Number(current.stateVersion || 0) + 1;
           tx.update(bRef, { dispatchTurn: Number(parent.dispatchTurn || 0) + 1 });
           const nextAttempts = Number(current.attempts || 0) + 1;
@@ -1171,7 +1190,9 @@ export async function runWeddingDispatchPass(
               return false;
             }
             const atTime = now();
-            const refundConflict = (active.reissue && await hasFinancialConflict(db,tx,String(active.batch.paymentIntentId))) ||
+            const refundConflict = (active.reissue
+              ? await hasFinancialConflict(db, tx, String(active.batch.paymentIntentId))
+              : await unresolvedAdjustment(db, tx, bRef, active.batch)) ||
               Boolean(cardSnap.data()?.refundStatus) ||
               Number(parentSnap.data()?.refundReservedCents || 0) > 0 ||
               Number(parentSnap.data()?.refundedCents || 0) > Number(active.batch.refundedCents || 0);
@@ -1198,9 +1219,11 @@ export async function runWeddingDispatchPass(
                 {status:"accepted",acceptedAt:atTime,refundConflict:Boolean(refundConflict)});
             }
             if (refundConflict || active.reissue) await flagReview(tx, bRef, householdId, claimed.claimedVersion, atTime);
+            markAcceptedStatusDue(tx, db, active.id, String(active.batch.projectId), householdId, String(result.order_id), atTime);
             tx.update(delRef, {
               ...(active.reissue ? clearedClaim : {}),
               state: "accepted",
+              acceptedAt: atTime,
               status: "accepted",
               outcome: "accepted",
               supplierOrderId: result.order_id,
@@ -1351,13 +1374,30 @@ export async function runWeddingDispatchPass(
   }
 }
 
+class AdjustmentReviewRequired extends Error {}
+
+// A known, fully allocated sibling refund may coexist with ordinary dispatch.
+// Reissue always uses the stricter, whole-batch financial conflict check.
+async function unresolvedAdjustment(db: FirebaseFirestore.Firestore, tx: FirebaseFirestore.Transaction,
+  ref: FirebaseFirestore.DocumentReference, batch: FirebaseFirestore.DocumentData) {
+  if (!await hasFinancialConflict(db, tx, batch.paymentIntentId)) return false;
+  if (!batch.refundedCents) return true;
+  try {
+    await reviewedRefunds(db, tx, ref, batch);
+    return false;
+  } catch (error) {
+    if (error instanceof AdjustmentReviewRequired) return true;
+    throw error;
+  }
+}
+
 // A dashboard refund lacks a household allocation. Never guess which card to skip.
 async function reviewedRefunds(
   db: FirebaseFirestore.Firestore, tx: FirebaseFirestore.Transaction,
   ref: FirebaseFirestore.DocumentReference, batch: FirebaseFirestore.DocumentData,
 ) {
   if (batch.refundReservedCents > 0 || batch.refundedCents >= batch.capturedCents) {
-    throw new Error("A refund is pending or the entire payment has been refunded.");
+    throw new AdjustmentReviewRequired("A refund is pending or the entire payment has been refunded.");
   }
   const [cards, jobs, facts] = await Promise.all([
     tx.get(ref.collection("cards").limit(WEDDING_CHECKOUT_LIMIT + 1)),
@@ -1369,9 +1409,10 @@ async function reviewedRefunds(
   const confirmed = new Map<string, number>();
   for (const doc of facts.docs) {
     const fact = doc.data();
+    if (fact.factType === "dispute") throw new AdjustmentReviewRequired(mismatch);
     if (fact.factType !== "refund" || ["failed", "canceled"].includes(fact.providerRefundStatus)) continue;
     if (fact.providerRefundStatus !== "succeeded" || fact.provider !== "stripe" || fact.currency !== "usd" ||
-        fact.livemode !== (batch.paymentMode === "live") || !fact.providerObjectId) throw new Error(mismatch);
+        fact.livemode !== (batch.paymentMode === "live") || !fact.providerObjectId) throw new AdjustmentReviewRequired(mismatch);
     confirmed.set(fact.providerObjectId, fact.amountCents);
   }
   const refunded = new Set<string>();
@@ -1382,12 +1423,12 @@ async function reviewedRefunds(
     const job = byId.get(card.refundRequestId);
     if (card.refundStatus !== "succeeded" || job?.status !== "succeeded" ||
         job.householdId !== doc.id || job.paymentIntentId !== batch.paymentIntentId ||
-        job.cents !== card.line?.totalCents || confirmed.get(job.providerId) !== job.cents) throw new Error(mismatch);
+        job.cents !== card.line?.totalCents || confirmed.get(job.providerId) !== job.cents) throw new AdjustmentReviewRequired(mismatch);
     confirmed.delete(job.providerId);
     refunded.add(doc.id);
     cents += job.cents;
   }
-  if (cards.size !== batch.quote?.count || confirmed.size || cents !== batch.refundedCents) throw new Error(mismatch);
+  if (cards.size !== batch.quote?.count || confirmed.size || cents !== batch.refundedCents) throw new AdjustmentReviewRequired(mismatch);
   return refunded;
 }
 
@@ -1554,143 +1595,11 @@ export async function retryRejectedWeddingCards(
   });
 }
 
-function isHandwryttenMailedStatus(status: string): boolean {
-  return /^(mailed|completed|complete|shipped|sent|delivered)$/i.test(status.trim());
-}
-
 export async function syncWeddingDeliveryStatuses(
   options: { batchId?: string; limit?: number } = {},
   deps: WeddingDispatchDeps = {},
-): Promise<{ checked: number; mailed: number; errors: number }> {
-  const db = deps.db || firestoreDb;
-  const now = deps.now || Date.now;
-  const limit = Math.max(1, Math.min(options.limit ?? 15, 30));
-  const fetchStatus = deps.fetchStatus || fetchHandwryttenOrderStatus;
-
-  let batchDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
-  if (options.batchId) {
-    const snap = await batchRef(db, options.batchId).get();
-    if (snap.exists) {
-      batchDocs = [{ id: snap.id, data: snap.data() as Record<string, unknown> }];
-    }
-  } else {
-    const snaps = await Promise.all(
-      ["queued", "dispatching", "partial", "checking", "complete", "paused"].map((status) =>
-        db.collection("weddingBatches").where("dispatchStatus", "==", status).limit(15).get(),
-      ),
-    );
-    const seen = new Map<string, Record<string, unknown>>();
-    for (const s of snaps) {
-      for (const d of s.docs) seen.set(d.id, d.data() as Record<string, unknown>);
-    }
-    batchDocs = [...seen.entries()].map(([id, data]) => ({ id, data }));
-  }
-
-  const candidates: Array<{
-    batchId: string;
-    projectId: string;
-    householdId: string;
-    supplierOrderId: string;
-    lastStatusSyncAt: number;
-  }> = [];
-
-  for (const b of batchDocs) {
-    const delSnap = await batchRef(db, b.id).collection("deliveries").limit(WEDDING_CHECKOUT_LIMIT + 1).get();
-    for (const doc of delSnap.docs) {
-      const d = doc.data() as Record<string, unknown>;
-      if (normalizeDeliveryState(d) === "accepted" && typeof d.supplierOrderId === "string" && d.supplierOrderId) {
-        candidates.push({
-          batchId: b.id,
-          projectId: String(b.data.projectId || ""),
-          householdId: doc.id,
-          supplierOrderId: d.supplierOrderId,
-          lastStatusSyncAt: Number(d.lastStatusSyncAt || 0),
-        });
-      }
-    }
-  }
-
-  candidates.sort((a, b) => a.lastStatusSyncAt - b.lastStatusSyncAt);
-  const slice = candidates.slice(0, limit);
-
-  let checked = 0;
-  let mailed = 0;
-  let errors = 0;
-  const updatedBatches = new Set<string>();
-
-  for (const item of slice) {
-    checked++;
-    const statusRes = await fetchStatus(item.supplierOrderId, deps.fetchImpl);
-    if (!statusRes.success || !statusRes.status) {
-      errors++;
-      continue;
-    }
-
-    const at = now();
-    const isMailed = isHandwryttenMailedStatus(statusRes.status);
-    const delRef = batchRef(db, item.batchId).collection("deliveries").doc(item.householdId);
-    const hhRef = item.projectId
-      ? db.collection("weddingProjects").doc(item.projectId).collection("households").doc(item.householdId)
-      : null;
-
-    const transitioned = await db.runTransaction(async (tx) => {
-      const [dSnap, hhSnap] = await Promise.all([
-        tx.get(delRef),
-        hhRef ? tx.get(hhRef) : Promise.resolve(null),
-      ]);
-      const current = dSnap.data() as Record<string, unknown> | undefined;
-      if (
-        !current ||
-        normalizeDeliveryState(current) !== "accepted" ||
-        current.supplierOrderId !== item.supplierOrderId
-      ) {
-        return false;
-      }
-
-      if (isMailed) {
-        tx.update(delRef, {
-          state: "mailed",
-          status: "mailed",
-          supplierStatus: statusRes.status,
-          trackingNumber: statusRes.trackingNumber || null,
-          trackingUrl: statusRes.trackingUrl || null,
-          dateSent: statusRes.dateSent || null,
-          mailedAt: at,
-          lastStatusSyncAt: at,
-          stateVersion: Number(current.stateVersion || 0) + 1,
-          updatedAt: at,
-        });
-        if (hhRef && hhSnap?.exists) {
-          tx.update(hhRef, {
-            dispatchStatus: "mailed",
-            handwryttenOrderId: item.supplierOrderId,
-            mailedAt: at,
-            ...(statusRes.trackingNumber ? { trackingNumber: statusRes.trackingNumber } : {}),
-            ...(statusRes.trackingUrl ? { trackingUrl: statusRes.trackingUrl } : {}),
-          });
-        }
-        return true;
-      } else {
-        tx.update(delRef, {
-          supplierStatus: statusRes.status,
-          lastStatusSyncAt: at,
-          updatedAt: at,
-        });
-        return false;
-      }
-    });
-
-    if (transitioned) {
-      mailed++;
-      updatedBatches.add(item.batchId);
-    }
-  }
-
-  for (const batchId of updatedBatches) {
-    await recomputeBatch(db, batchRef(db, batchId), now);
-  }
-
-  return { checked, mailed, errors };
+) {
+  return syncStudioStatus(options, deps, recomputeBatch);
 }
 
 export async function listWeddingBatchesForAdmin(
@@ -1699,9 +1608,11 @@ export async function listWeddingBatchesForAdmin(
 ) {
   const db = deps.db || firestoreDb;
   const limit = Math.max(1, Math.min(options.limit ?? 40, 100));
-  const [snap, control] = await Promise.all([
+  const [snap, control, shared, scan] = await Promise.all([
     db.collection("weddingBatches").orderBy("createdAt", "desc").limit(limit).get(),
     getWeddingDispatchControl({ db }),
+    db.collection("system_config").doc("operational_controls").get(),
+    db.collection("studioStatusControl").doc("polling").get(),
   ]);
 
   const batches = await Promise.all(
@@ -1711,6 +1622,7 @@ export async function listWeddingBatchesForAdmin(
       const counts = summarizeDeliveries(delSnap.docs.map((d) => d.data()));
       const quote = (b.quote || {}) as Partial<WeddingQuote>;
       return {
+        health: fulfillmentHealth(b, delSnap.docs.map(d => d.data()), Date.now()),
         batchId: doc.id,
         projectId: String(b.projectId || ""),
         status: String(b.status || ""),
@@ -1735,6 +1647,9 @@ export async function listWeddingBatchesForAdmin(
 
   return {
     batches,
+    sharedPause: shared.data()?.fulfillment?.paused === true,
+    coverageIncomplete: scan.data()?.coverage?.degraded !== false ||
+      !(Number(scan.data()?.updatedAt) >= Date.now() - 15 * 60_000),
     dispatchMode: resolveWeddingDispatchMode(),
     globalControl: control,
   };
@@ -1778,6 +1693,7 @@ export async function getWeddingBatchDetailForAdmin(
         holdReason: typeof d.holdReason === "string" ? d.holdReason : null,
         attempts: Number(d.attempts || 0),
         supplierOrderId: typeof d.supplierOrderId === "string" ? d.supplierOrderId : null,
+        statusReadError: d.statusReadError ? "Check supplier status and ownership. Do not resend." : null,
         supplierStatus: typeof d.supplierStatus === "string" ? d.supplierStatus : null,
         trackingNumber: typeof d.trackingNumber === "string" ? d.trackingNumber : null,
         error: typeof d.error === "string" ? d.error : null,

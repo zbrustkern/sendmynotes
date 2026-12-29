@@ -1,3 +1,4 @@
+import { personalClaim, finishPersonalClaim, expiredPersonalClaim } from "@/lib/personal-dispatch";
 import { ownedBySupplierQueue, queueSupplierOrder } from "./handwrytten-wait";
 import { createPricingHold } from "./large-order";
 import { servicePricingHold } from "./large-order-worker";
@@ -536,11 +537,7 @@ export async function processPaidOrder(
         Date.now() - existingOrder.dispatchStartedAt > 5 * 60 * 1000;
 
       if (isStaleLock) {
-        transaction.update(docRef, {
-          status: "DISPATCH_UNCERTAIN",
-          fulfillmentError: "Supplier submission outcome is uncertain; reconcile before retrying.",
-          updatedAt: Date.now(),
-        });
+        transaction.update(docRef, expiredPersonalClaim());
         return { ...existingOrder, status: "DISPATCH_UNCERTAIN" };
       }
 
@@ -590,12 +587,12 @@ export async function processPaidOrder(
         };
       }
 
-      // Atomically transition status to DISPATCHING lock
+      const claim = personalClaim();
       transaction.update(docRef, {
         status: "DISPATCHING",
         stripePaymentId: paymentIntentId,
         customerEmail: finalEmail,
-        dispatchStartedAt: Date.now(),
+        ...claim,
         updatedAt: Date.now(),
         ...(clientContext?.isTest !== undefined || clientContext?.paymentMode
           ? {
@@ -606,7 +603,7 @@ export async function processPaidOrder(
       });
 
       return {
-        ...existingOrder,
+        ...existingOrder, ...claim,
         status: "DISPATCHING",
         stripePaymentId: paymentIntentId,
         customerEmail: finalEmail,
@@ -810,28 +807,28 @@ export async function processPaidOrder(
   }
 
   if (fulfillment.paced) {
-    await queueSupplierOrder(orderId, "paid", fulfillment.paced);
+    await queueSupplierOrder(orderId, "paid", fulfillment.paced, undefined, order.personalAttemptId);
     return { success: true, status: "QUEUED_FOR_FULFILLMENT" };
   }
   if (!fulfillment.success) {
     const rawError = fulfillment.error || "";
     console.error(`[OrderProcessor] Handwrytten dispatch queued/failed for Order ${orderId}:`, rawError);
-    await updateOrderStatus(orderId, {
+    await finishPersonalClaim(orderId, order.personalAttemptId, {
       status: "DISPATCH_UNCERTAIN",
       fulfillmentError: rawError || "Supplier outcome unconfirmed; reconcile before retrying",
     });
 
-    const isBillingError = /payment|card|balance|credit|funds/i.test(rawError);
+    const isBillingError = /payment|billing|balance|credit|funds/i.test(rawError);
     const isAddressError = /address|zip|postal|city|state|street/i.test(rawError);
 
-    const category = isBillingError
+    const category = fulfillment.details?.providerSystemicFailure ? "OPERATOR_ACTION" : isBillingError
       ? "STUDIO_BILLING"
       : isAddressError
       ? "OPERATOR_ACTION"
       : "TRANSIENT";
 
     const summaryPrefix = isBillingError
-      ? "[Studio Wholesale Billing] Handwrytten wholesale charge declined"
+      ? "[Studio Wholesale Billing] Supplier account needs review"
       : isAddressError
       ? "[Recipient Address Error] Recipient address rejected"
       : "Handwrytten robotic pen dispatch failed";
@@ -839,7 +836,7 @@ export async function processPaidOrder(
     await logIncident({
       type: "HANDWRYTTEN",
       category,
-      severity: isBillingError ? "error" : "warning",
+      severity: "error",
       summary: `${summaryPrefix} for Order ${orderId}: ${rawError || "Fulfillment API error"}`,
       technicalDetails: rawError || "Handwrytten singleStepOrder API error",
       metadata: { orderId, operationId: order.operationId || operationId, details: fulfillment.details },
@@ -872,7 +869,7 @@ export async function processPaidOrder(
   }
 
   // 6. Update Firestore Order to PROCESSING_HANDWRYTTEN
-  await updateOrderStatus(orderId, {
+  await finishPersonalClaim(orderId, order.personalAttemptId, {
     status: "PROCESSING_HANDWRYTTEN",
     handwryttenOrderId: fulfillment.order_id,
     fulfillmentError: undefined,
@@ -980,10 +977,6 @@ export async function processAdminCompOrder(orderId: string, fulfillmentAdapter:
     await updateOrderStatus(orderId, { adminCompLifecycle: "review_only_held", fulfillmentStatus: "ADMIN_COMP_REVIEW_HOLD", updatedAt: Date.now() } as any);
     return { success: true, status: "PAYMENT_RECEIVED", error: "Staging review only: dispatch is held." };
   }
-  if (await isOperationalControlPaused("fulfillment")) {
-    await updateOrderStatus(orderId, { adminCompLifecycle: "paid_ready", status: "QUEUED_FOR_FULFILLMENT", fulfillmentError: "Supplier submission is paused by an administrator." } as any);
-    return { success: true, status: "QUEUED_FOR_FULFILLMENT" };
-  }
   let order: Order;
   try {
     order = await firestoreDb.runTransaction(async (tx: any) => {
@@ -999,6 +992,14 @@ export async function processAdminCompOrder(orderId: string, fulfillmentAdapter:
       if (ownedBySupplierQueue(current) || ["DISPATCHING", "PROCESSING_HANDWRYTTEN", "MAILED", "AWAITING_RECIPIENT_ADDRESS", "DISPATCH_UNCERTAIN"].includes(current.status)) {
         throw new DuplicateDispatchError(current.status, current.handwryttenOrderId);
       }
+      // Never demote a completed or uncertain comp when an account pause is active.
+      const controls = await tx.get(firestoreDb.collection("system_config").doc("operational_controls"));
+      if (controls.data()?.fulfillment?.paused) {
+        const held = { adminCompLifecycle:"paid_ready", status:"QUEUED_FOR_FULFILLMENT",
+          fulfillmentError:"Supplier submission is paused by an administrator.", updatedAt:Date.now() } as const;
+        tx.update(ref, held);
+        return { ...current, ...held };
+      }
       const country = normalizeCountryCode(current.recipientAddress?.country) || (current.recipientAddress?.country ? null : "US");
       const supplier = country && getSupplierCountry(country);
       if (!country || !supplier || supplier.suspended || (country !== "US" && current.supplierCountryId !== supplier.supplierCountryId)) throw new Error("Accepted supplier country mapping is missing or invalid.");
@@ -1008,8 +1009,9 @@ export async function processAdminCompOrder(orderId: string, fulfillmentAdapter:
       const address = validateMailingAddress(current.recipientAddress);
       if (!address.valid) throw new Error(address.errors[0] || "Recipient address is incomplete.");
       if (current.fulfillmentStatus === "ADMIN_COMP_SUPPLIER_ACCEPTED") throw new DuplicateDispatchError("PROCESSING_HANDWRYTTEN", current.handwryttenOrderId);
-      tx.update(ref, { status: "DISPATCHING", adminCompLifecycle: "dispatching", dispatchStartedAt: Date.now(), updatedAt: Date.now() });
-      return { ...current, status: "DISPATCHING", adminCompLifecycle: "dispatching" };
+      const claim = personalClaim();
+      tx.update(ref, { status: "DISPATCHING", adminCompLifecycle: "dispatching", ...claim, updatedAt: Date.now() });
+      return { ...current, ...claim, status: "DISPATCHING", adminCompLifecycle: "dispatching" };
     });
   } catch (error) {
     if (error instanceof DuplicateDispatchError) {
@@ -1018,6 +1020,7 @@ export async function processAdminCompOrder(orderId: string, fulfillmentAdapter:
     }
     return { success: false, status: "QUEUED_FOR_FULFILLMENT", error: error instanceof Error ? error.message : "Admin comp validation failed." };
   }
+  if (order.status === "QUEUED_FOR_FULFILLMENT") return { success:true, status:order.status };
   let fulfillment: Awaited<ReturnType<typeof fulfillHandwryttenOrder>>;
   try {
     fulfillment = await fulfillmentAdapter({
@@ -1029,17 +1032,17 @@ export async function processAdminCompOrder(orderId: string, fulfillmentAdapter:
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Supplier submission outcome is unconfirmed.";
-    await updateOrderStatus(orderId, { status: "DISPATCH_UNCERTAIN", adminCompLifecycle: "failed", fulfillmentError: message } as any);
+    await finishPersonalClaim(orderId, order.personalAttemptId, { status: "DISPATCH_UNCERTAIN", adminCompLifecycle: "failed", fulfillmentError: message } as any);
     return { success: false, status: "DISPATCH_UNCERTAIN", error: message };
   }
   if (fulfillment.paced) {
-    await queueSupplierOrder(orderId, "comp", fulfillment.paced);
+    await queueSupplierOrder(orderId, "comp", fulfillment.paced, undefined, order.personalAttemptId);
     return { success: true, status: "QUEUED_FOR_FULFILLMENT" };
   }
   if (!fulfillment.success) {
-    await updateOrderStatus(orderId, { status: "DISPATCH_UNCERTAIN", adminCompLifecycle: "failed", fulfillmentError: fulfillment.error || "Supplier outcome unconfirmed." } as any);
+    await finishPersonalClaim(orderId, order.personalAttemptId, { status: "DISPATCH_UNCERTAIN", adminCompLifecycle: "failed", fulfillmentError: fulfillment.error || "Supplier outcome unconfirmed." } as any);
     return { success: false, status: "DISPATCH_UNCERTAIN", error: fulfillment.error || "Supplier outcome unconfirmed." };
   }
-  await updateOrderStatus(orderId, { status: "PROCESSING_HANDWRYTTEN", adminCompLifecycle: "supplier_accepted", fulfillmentStatus: "ADMIN_COMP_SUPPLIER_ACCEPTED", handwryttenOrderId: fulfillment.order_id, fulfillmentError: undefined } as any);
+  await finishPersonalClaim(orderId, order.personalAttemptId, { status: "PROCESSING_HANDWRYTTEN", adminCompLifecycle: "supplier_accepted", fulfillmentStatus: "ADMIN_COMP_SUPPLIER_ACCEPTED", handwryttenOrderId: fulfillment.order_id, fulfillmentError: undefined } as any);
   return { success: true, status: "PROCESSING_HANDWRYTTEN", handwryttenOrderId: fulfillment.order_id };
 }

@@ -913,7 +913,7 @@ async function main() {
           if (scenario === "refund_race") await ref.collection("cards").doc("H001").update({refundStatus: "reserved"});
           if (scenario === "late") await delivery.update({state: "quarantined", status: "quarantined", stateVersion: 99});
           if (scenario === "dispatch_hold") await ref.update({dispatchStatus: "held", dispatchEligibleAt: null});
-          return {success: true, order_id: "fixture_accepted"};
+          return {success: true, order_id: scenario === "sync_hold" ? "unique_sync_hold" : "fixture_accepted"};
         },
       });
       const d = (await delivery.get()).data()!;

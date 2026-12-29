@@ -12,6 +12,22 @@ Handwrytten support recommended two to three minutes between submissions after a
 - Before a live rollout, keep old instances from submitting during cutover and allow a full cooldown after the last prior submission. Check scheduler cadence and any concurrent sends outside this application. A five-minute job can typically start about 12 cards per hour without contention. A three-minute minimum permits at most 20 per hour over time. These are capacity estimates. Leave orders on hold if the delay would miss the requested send date.
 - Before reverting to a build without pacing, pause sends, reconcile waiting and in-flight cards and retain job records. Older workers cannot service the new queue.
 
+## First large order and supplier holds
+
+Follow the [first-order checklist](sprints/evidence/SPRINT-0052/FIRST-ORDER.md). Admin shows the paid pricing deadline, provider notification status, oldest due pending card and last acceptance or mailing update. A pricing alert has a separate destination from incident alerts. Verify the deadline manually. Domestic contribution flags use observed supplier costs and estimated processing fees. They never change a paid order.
+
+A systemic submission response (401, 402, 403, 429 or a recognized billing or access error) triggers the shared Fulfillment pause. The studio worker also has a separate studio dispatch control. Check both before and after any authorized resume. A 429 can extend the shared clock through Retry-After. Keep ambiguous attempts blocked even after restoring service. Verify account access, limits, billing and pending requests with the supplier. Keep other operator holds in place. Check the shared control audit for supplier-transport and the incident queue if a pause could not be written.
+
+The full scheduler sweeps personal claims older than five minutes. It moves uncertain claims to review without restoring consumed queue records. Match the claim and the supplier evidence. A mismatched late ID is kept privately in personalLateResults by attempt. An operator must reconcile it. Review-only sweeps cannot drain that queue or submit mail.
+
+## Mailing visibility
+
+Authenticated studio events only request a lookup. Explicit mailed, sent or shipped status from a verified supplier read is required for a new mailing transition. Generic completion does not establish mailing. **Check mailing** runs a bounded lookup on one batch. **Sync Statuses** runs the due scan. Neither sends a new order. Do not use either on real supplier data as a test.
+
+An incomplete coverage message can mean no recent full worker run, legacy discovery in progress or a failed scan. Staging may run only the review job. Check studioStatusControl/discovery and studioStatusControl/polling separately from the incident sweep. Targeted lookups cannot clear global coverage. An accepted card missing a successful read for an hour needs a status check. A lookup error alone is never evidence that the card is missing. Ownership or financial conflicts stay in review. Reconcile against the supplier and escalate to engineering for an audited correction.
+
+The status queue uses automatic single-field indexes plus the existing supplier ID collection-group index. For rollback, suspend affected writers under authorized controls, let current claims settle, check late results and wait through the full shared cooldown. Restore a compatible reader and preserve queue rows, cursors, evidence, payment deadlines and manual holds. Older code does not understand status conflicts or stale personal claim alerts. Maintain manual monitoring and keep unresolved orders held until the compatible worker and safety checks are restored.
+
 ## When a response is missing
 
 1. Open **Admin → Wedding Batches → Studio fulfillment review**. Check the last full scan and refresh if stale. The review queue includes older batches. It can show a failure even if the latest 40 batches look healthy. Check both the incident and its separate notification status. A suppressed staging alert is expected.

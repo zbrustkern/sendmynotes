@@ -64,11 +64,11 @@ export async function servicePricingHold(queue: Queue, id: string, options: Opti
         const facts = missingIntent ? null : await tx.get(firestoreDb.collection(FINANCIAL_FACTS_COLLECTION).where("paymentIntentId", "==", intent));
         const refund = facts?.docs.some(doc => {
           const fact = doc.data();
-          return fact.factType === "refund" && !["failed", "canceled"].includes(fact.providerRefundStatus);
+          return fact.factType === "dispute" || (fact.factType === "refund" && !["failed", "canceled"].includes(fact.providerRefundStatus));
         });
         const review = missingIntent ? "payment" : refund || row.refundedCents > 0 || row.refundReservedCents > 0 ? "refund" : null;
         if (review) update.pricingHold.review = review;
-        const reason = missingIntent ? "Missing payment reference. Reconcile before release." : "Check refund activity before releasing this order.";
+        const reason = missingIntent ? "Missing payment reference. Reconcile before release." : "Check refunds and disputes before releasing this order.";
         if (studio) {
           update.dispatchStatus = review ? "held" : "queued";
           update.dispatchEligibleAt = review ? null : at;

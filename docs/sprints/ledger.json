@@ -598,6 +598,17 @@
       "release_target": "staging",
       "acceptance_status": "part_a_staging_review_pending_part_b_gated",
       "evidence": "docs/sprints/evidence/SPRINT-0051/REVIEW.md"
+    },
+    {
+      "id": "SPRINT-0052",
+      "title": "Reliable fulfillment for the first large order",
+      "path": "docs/sprints/SPRINT-0052.md",
+      "status": "in_progress",
+      "updated_at": "2026-12-29",
+      "planning_base": "7dff7da",
+      "release_target": "staging",
+      "acceptance_status": "offline_verified_staging_review_pending",
+      "evidence": "docs/sprints/evidence/SPRINT-0052/REVIEW.md"
     }
   ]
 }

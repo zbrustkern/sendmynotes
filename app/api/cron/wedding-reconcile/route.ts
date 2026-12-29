@@ -1,3 +1,4 @@
+import { sweepPersonalClaims } from "@/lib/personal-dispatch";
 import { hasQueuedReissues } from "@/lib/wedding/reconciliation";
 import { serviceSupplierQueue } from "@/lib/handwrytten-wait";
 import { sweepWeddingReviews } from "@/lib/wedding/review";
@@ -28,6 +29,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ reviews }, { status: !reviews || reviews.failed ? 503 : 200, headers });
   // Personal sends share the scheduled wake-up only. A review-only sweep never sends.
   // Preserve ordinary queue order unless a time-limited reissue is waiting.
+  const personalReviewFailed = await sweepPersonalClaims().then(() => false, () => true);
   const priority = await hasQueuedReissues().catch(() => false);
   const personal = () => serviceSupplierQueue().then(() => false, () => true);
   let queueFailed = !priority && await personal();
@@ -45,8 +47,8 @@ export async function POST(req: NextRequest) {
     if (priority) queueFailed = await personal();
     const statusSync = await syncWeddingDeliveryStatuses();
     return NextResponse.json(
-      { batches, refunds, dispatch, statusSync, reviews, queueFailed },
-      { status: queueFailed ? 503 : 200, headers },
+      { batches, refunds, dispatch, statusSync, reviews, queueFailed, personalReviewFailed },
+      { status: queueFailed || personalReviewFailed ? 503 : 200, headers },
     );
   } catch {
     return NextResponse.json(

@@ -1,3 +1,4 @@
+import { personalClaim, finishPersonalClaim, expiredPersonalClaim } from "@/lib/personal-dispatch";
 import { ownedBySupplierQueue } from "@/lib/handwrytten-wait";
 import { constantTimeStringEqual } from "@/lib/order-access-credentials";
 import { recordAcceptedAccountOrder } from "@/lib/account/order-association";
@@ -96,7 +97,7 @@ export async function POST(req: NextRequest) {
           const stale = !Number.isFinite(dispatchStartedAt) || dispatchStartedAt <= 0 || Date.now() - dispatchStartedAt > 5 * 60 * 1000;
           if (stale) {
             const error = "Supplier submission outcome is uncertain; reconcile before retrying.";
-            transaction.update(orderRef, { status: "DISPATCH_UNCERTAIN", fulfillmentError: error, updatedAt: Date.now() });
+            transaction.update(orderRef, expiredPersonalClaim());
             return { alreadyProcessed: true, order: { ...existingOrder, status: "DISPATCH_UNCERTAIN", fulfillmentError: error }, status: "DISPATCH_UNCERTAIN", handwryttenOrderId: existingOrder.handwryttenOrderId };
           }
           return { alreadyProcessed: true, order: existingOrder, status: existingOrder.status, handwryttenOrderId: existingOrder.handwryttenOrderId };
@@ -120,11 +121,11 @@ export async function POST(req: NextRequest) {
         // of supplier dispatch, address deferral, or later fulfillment retries.
         const completedAt = existingOrder.completedAt ?? Date.now();
 
-        // Atomically claim DISPATCHING lock on order
+        const claim = personalClaim();
         transaction.update(orderRef, {
           status: "DISPATCHING",
           completedAt,
-          dispatchStartedAt: Date.now(),
+          ...claim,
           customerEmail: finalEmail,
           paymentMethod: "PROMO_CODE",
           discountCode: codeToVerify,
@@ -134,7 +135,7 @@ export async function POST(req: NextRequest) {
         return {
           alreadyProcessed: false,
           order: {
-            ...existingOrder,
+            ...existingOrder, ...claim,
             status: "DISPATCHING",
             completedAt,
             customerEmail: finalEmail,
@@ -265,7 +266,7 @@ export async function POST(req: NextRequest) {
       const dispatch = await submitFreeOrderToSupplier(order, {
         isPaused: () => isOperationalControlPaused("fulfillment"),
         fulfill: fulfillHandwryttenOrder,
-        updateStatus: updateOrderStatus,
+        updateStatus: (id, patch) => finishPersonalClaim(id, order.personalAttemptId, patch),
         logIncident,
       });
       if (dispatch.kind === "queued") return privateJson({ success: true, orderId, status: "QUEUED_FOR_FULFILLMENT", warning: "Order accepted and queued for fulfillment." });
@@ -274,7 +275,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Update order status to PROCESSING_HANDWRYTTEN
-    await updateOrderStatus(orderId, {
+    await finishPersonalClaim(orderId, order.personalAttemptId, {
       status: "PROCESSING_HANDWRYTTEN",
       handwryttenOrderId: fulfillment.order_id,
     });

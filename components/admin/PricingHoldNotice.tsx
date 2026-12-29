@@ -1,3 +1,4 @@
+import React from "react";
 import type { PricingHold } from "@/lib/large-order";
 
 export function PricingHoldNotice({ hold }: { hold?: PricingHold | null }) {

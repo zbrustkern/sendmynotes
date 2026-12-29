@@ -1,4 +1,5 @@
-import { firestoreDb as db, getOrdersCollection, updateOrderStatus, getImageCachePoolCollection } from "./firebase-admin";
+import { personalClaim, finishPersonalClaim } from "@/lib/personal-dispatch";
+import { firestoreDb as db, getOrdersCollection, getImageCachePoolCollection } from "./firebase-admin";
 import { isAdminCompQuoteSnapshotValid } from "./admin-comp-pricing";
 import { buildSingleStepOrderPayload, submitPreparedHandwryttenOrder } from "./handwrytten";
 import { orderFingerprint, supplierBusy } from "./handwrytten-pacing";
@@ -19,11 +20,11 @@ export function ownedBySupplierQueue(order: Order) {
 
 // Only a locally denied POST creates a job. Never sweep arbitrary queued, failed,
 // or uncertain orders. Reuse the prepared artwork without copying personal data.
-export async function queueSupplierOrder(id: string, kind: Job["kind"], paced: NonNullable<HandwryttenOrderResult["paced"]>, createdAt = Date.now()) {
+export async function queueSupplierOrder(id: string, kind: Job["kind"], paced: NonNullable<HandwryttenOrderResult["paced"]>, createdAt = Date.now(), attempt?: string) {
   const ref = getOrdersCollection().doc(id);
   await db.runTransaction(async tx => {
     const order = (await tx.get(ref)).data();
-    if (order?.status !== "DISPATCHING" || order.handwryttenOrderId || order.multiSend) throw Error("Supplier claim changed");
+    if (order?.status !== "DISPATCHING" || order.personalAttemptId !== attempt || order.handwryttenOrderId || order.multiSend) throw Error("Supplier claim changed");
     tx.create(waiting().doc(id), { ...paced, kind, createdAt });
     tx.update(ref, { status: "QUEUED_FOR_FULFILLMENT", fulfillmentStatus: "SUPPLIER_WAIT",
       fulfillmentError: "", updatedAt: Date.now(), ...(kind === "comp" ? { adminCompLifecycle: "paid_ready" } : {}) });
@@ -88,8 +89,9 @@ export async function serviceSupplierQueue() {
       tx.update(ref, { fulfillmentStatus: "SUPPLIER_REVIEW", fulfillmentError: "Check order details and payment before sending.", updatedAt: Date.now() });
       return { held: true as const };
     }
-    tx.update(ref, { status: "DISPATCHING", fulfillmentStatus: "SUPPLIER_SENDING", dispatchStartedAt: Date.now(), updatedAt: Date.now() });
-    return { held: false as const, order, params, job };
+    const active = personalClaim();
+    tx.update(ref, { status: "DISPATCHING", fulfillmentStatus: "SUPPLIER_SENDING", ...active, updatedAt: Date.now() });
+    return { held: false as const, order, params, job, active };
   });
   if (!claim) return;
   if (claim.held) {
@@ -99,16 +101,16 @@ export async function serviceSupplierQueue() {
   }
   const { order, params, job } = claim;
   const result = await submitPreparedHandwryttenOrder(params, job.cardId);
-  if (result.paced) return queueSupplierOrder(id, job.kind, result.paced, job.createdAt);
+  if (result.paced) return queueSupplierOrder(id, job.kind, result.paced, job.createdAt, claim.active.personalAttemptId);
   const comp = job.kind === "comp";
   if (!result.success || !result.order_id) {
-    await updateOrderStatus(id, { status: "DISPATCH_UNCERTAIN", fulfillmentStatus: "SUPPLIER_UNCONFIRMED",
+    await finishPersonalClaim(id, claim.active.personalAttemptId, { status: "DISPATCH_UNCERTAIN", fulfillmentStatus: "SUPPLIER_UNCONFIRMED",
       fulfillmentError: result.error || "Reconcile before retrying.", ...(comp ? { adminCompLifecycle: "failed" as const } : {}) });
     await logIncident({ type: "HANDWRYTTEN", severity: "error", category: "OPERATOR_ACTION",
       summary: "Waiting supplier order needs reconciliation.", metadata: { orderId: id, details: result.details } });
     return;
   }
-  await updateOrderStatus(id, { status: "PROCESSING_HANDWRYTTEN", handwryttenOrderId: result.order_id,
+  await finishPersonalClaim(id, claim.active.personalAttemptId, { status: "PROCESSING_HANDWRYTTEN", handwryttenOrderId: result.order_id,
     fulfillmentStatus: comp ? "ADMIN_COMP_SUPPLIER_ACCEPTED" : "SUPPLIER_ACCEPTED", fulfillmentError: "",
     ...(comp ? { adminCompLifecycle: "supplier_accepted" as const } : {}) });
   if (job.kind === "paid") {
