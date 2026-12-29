@@ -233,7 +233,7 @@ env:
     availability: [RUNTIME]
   # Requires a separate private control bound to the serving revision.
   - variable: STUDIO_REISSUE_ENABLED
-    value: "true"
+    value: "false"
     availability: [RUNTIME]
 
   # Organic attribution and the read-only Muse report.
