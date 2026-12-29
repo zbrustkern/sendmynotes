@@ -78,6 +78,9 @@ async function main() {
   process.env.STUDIO_REISSUE_ENABLED="true";
   process.env.STAGING_REVIEW_ONLY="true";
   await post(input(),423);
+  const lockCheck = await post({},423);
+  assert.equal(lockCheck.error,"Reissue is disabled.");
+  assert((await pending.get()).empty && (await history.get()).empty);
   const detail = await weddingReviewDetail(batch.id);
   assert(!JSON.stringify(detail).includes("householdId"));
   const sample = renderToStaticMarkup(<ReviewCards detail={detail} sample/>);
