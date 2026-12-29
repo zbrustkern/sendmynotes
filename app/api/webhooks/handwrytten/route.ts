@@ -198,7 +198,6 @@ export async function POST(req: NextRequest) {
     const dateSent =
       payload.date_sent ||
       payload.mailed_date ||
-      payload.completed_at ||
       nestedOrder?.date_sent ||
       nestedOrder?.mailed_date;
     if (dateSent) {

@@ -180,6 +180,8 @@ async function main() {
       assert.equal((await db.collection(STATUS_CONTROL).doc("polling").get()).data()?.coverage.degraded, true);
       assert.equal((await sync({ batchId: fixture.parent.id }, { now,
         fetchStatus: async () => ({ success: true, status: "mailed" }) })).mailed, 1);
+      assert.equal((await db.collection(STATUS_CONTROL).doc("polling").get()).data()?.coverage.degraded, true,
+        "Targeted fallback must not clear the routine index fault");
     } finally { (db as any).collection = collection; }
     const indexes = JSON.parse(readFileSync("firestore.indexes.json", "utf8"));
     assert(!indexes.fieldOverrides.some((i: any) => i.collectionGroup === STATUS_QUEUE), "automatic single-field index must not be exempted");
