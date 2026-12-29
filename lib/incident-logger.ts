@@ -12,7 +12,7 @@ export interface LogIncidentParams {
   metadata?: Record<string, unknown>;
 }
 export interface IncidentAlertSink {
-  deliver(input: { incident: SystemIncident; toEmail: string }): Promise<{ success: boolean; error?: string }>;
+  deliver(input: { incident: SystemIncident; toEmail: string; idempotencyKey?: string }): Promise<{ success: boolean; error?: string }>;
 }
 
 let injectedAlertSink: IncidentAlertSink | null = null;
@@ -59,24 +59,25 @@ function deriveGroupKey(params: LogIncidentParams, safeSummary: string): string 
 }
 
 async function deliverAlert(incident: SystemIncident, toEmail: string, idempotencyKey?: string) {
-  if (injectedAlertSink) return injectedAlertSink.deliver({ incident, toEmail });
+  if (injectedAlertSink) return injectedAlertSink.deliver({ incident, toEmail, idempotencyKey });
   const { sendIncidentAlertEmail } = await import("./email-alerts");
   return sendIncidentAlertEmail({ incident, toEmail, idempotencyKey });
 }
 
 /** Queued studio alerts reuse the same provider key even after a worker crash. */
-export async function deliverReviewAlert(id: string) {
+export async function deliverReviewAlert(id: string, generation: number) {
   const ref = firestoreDb.collection("system_incidents").doc(id);
-  const incident = (await ref.get()).data() as (SystemIncident & { alertDelivery?: string }) | undefined;
+  const incident = (await ref.get()).data() as (SystemIncident & { alertDelivery?: string; alertGeneration?: number }) | undefined;
   if (!incident || incident.category !== "OPERATOR_ACTION" || incident.type !== "HANDWRYTTEN") return "failed";
-  if (incident.alertDelivery === "verified") return "verified";
+  if (incident.alertDelivery === "verified" && (incident.alertGeneration ?? 0) === generation) return "verified";
   if (process.env.STAGING_REVIEW_ONLY === "true" || (isFirestoreMock && !injectedAlertSink)) return "suppressed";
   const config = await getSystemConfig<{alertEmail?: string}>("alerts");
   if (!config?.alertEmail) return "unconfigured";
-  const result = await deliverAlert(incident, config.alertEmail, "studio-review-" + id);
-  const state = result.success ? "verified" : "failed";
-  await ref.update({alertDelivery: state, ...(result.success ? {alertDeliveredAt: Date.now()} : {})});
-  return state;
+  // Retries reuse a provider key. Only a newly detected failure changes it.
+  // The caller records the result under its still-current transaction claim.
+  const key = "studio-review-" + id + (generation ? "-" + generation : "");
+  const result = await deliverAlert(incident, config.alertEmail, key);
+  return result.success ? "verified" : "failed";
 }
 
 /** Store redacted diagnostics, coalesce repeated operation failures, and dispatch through the configured alert sink. */

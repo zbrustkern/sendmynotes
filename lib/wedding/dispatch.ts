@@ -1,4 +1,4 @@
-import { claimReissue, queuedReissues, hasFinancialConflict } from "./reconciliation";
+import { claimReissue, queuedReissues, hasFinancialConflict, undoPacedClaim, recordExpiredClaim, clearedClaim } from "./reconciliation";
 import { supplierBusy } from "../handwrytten-pacing";
 import { flagReview } from "./review-queue";
 import { weddingPricingDetails } from "./receipt";
@@ -370,6 +370,9 @@ function deriveBatchStatus(
   if (options.systemicFailure || options.paused) {
     return { dispatchStatus: "paused", dispatchEligibleAt: null };
   }
+  if (deliveries.some(d => d.refundConflict === true || !!d.lateAcceptedOrderId)) {
+    return { dispatchStatus: "checking", dispatchEligibleAt: null };
+  }
   if (counts.pending > 0 || counts.retry > 0) {
     const dueTimes = deliveries
       .filter((d) => {
@@ -721,8 +724,10 @@ async function expireStaleDeliveries(
       if (!fresh || normalizeDeliveryState(fresh) !== "dispatching") return;
       if (Number(fresh.leaseExpiresAt || (Number(fresh.dispatchStartedAt || 0) + LEASE_MS)) > at) return;
       if (fresh.dispatchAttemptId !== d.dispatchAttemptId || fresh.stateVersion !== d.stateVersion) return;
+      recordExpiredClaim(db,tx,fresh,at);
       await flagReview(tx, ref, doc.id, Number(fresh.stateVersion || 0), at);
       tx.update(doc.ref, {
+        ...clearedClaim,
         diagnostic: supplierDiagnostic("delivery", "lease_expired", Number(fresh.dispatchStartedAt || at), null, Number(fresh.attempts || 0), at),
         state: "quarantined",
         status: "quarantined",
@@ -754,6 +759,7 @@ export async function runWeddingDispatchPass(
 ): Promise<WeddingDispatchPassResult> {
   const db = deps.db || firestoreDb;
   const now = deps.now || Date.now;
+  const reissues = options.scheduledReissues && !options.targetBatchId ? await queuedReissues(db,now) : [];
   if (!options.targetBatchId && db === firestoreDb) await serviceDuePricingHolds("studio", { now });
   const maxCards = Math.max(1, Math.min(options.maxCardsPerPass ?? 8, 10));
   const maxParents = Math.max(1, Math.min(options.maxParents ?? 4, 8));
@@ -819,7 +825,9 @@ export async function runWeddingDispatchPass(
       if (b && ["queued", "dispatching", "partial"].includes(String(b.dispatchStatus || ""))) {
         candidateBatches = [{ ...b, id: snap.id }];
       }
-    } else {
+    } else if (!reissues.length) {
+      // Do not activate a partially completed parent as ordinary work before
+      // claiming its reissue. Doing so would invalidate the operator's preview.
       const snaps = await Promise.all(
         ["queued", "dispatching", "partial"].map((status) =>
           db.collection("weddingBatches").where("dispatchStatus", "==", status).limit(16).get(),
@@ -858,11 +866,9 @@ export async function runWeddingDispatchPass(
 
     // Only the scheduled worker may consume a one-card authorization. Checking
     // parents are intentionally outside the normal pending-delivery query.
-    if (options.scheduledReissues && !options.targetBatchId) {
-      for (const item of await queuedReissues(db)) {
-        activeBatches.push({ id:item.batchId, batch:{}, preparedCardId:"", allowTestMode:false,
-          pendingQueue:[{householdId:item.householdId}], reissue:item });
-      }
+    for (const item of reissues) {
+      activeBatches.push({ id:item.batchId, batch:{}, preparedCardId:"", allowTestMode:false,
+        pendingQueue:[{householdId:item.householdId}], reissue:item });
     }
     for (const batch of candidateBatches) {
       if (pricingHoldActive(batch.pricingHold as PricingHold | undefined, at)) continue;
@@ -1064,7 +1070,12 @@ export async function runWeddingDispatchPass(
             ) {
               return;
             }
+            if (active.reissue) {
+              tx.update(db.collection("studioReissueHistory").doc(active.reissue.key),{status:"validation_failed",closedAt:now()});
+              await flagReview(tx,bRef,householdId,claimed.claimedVersion,now());
+            }
             tx.update(delRef, {
+              ...clearedClaim,
               state: active.reissue ? "quarantined" : "rejected",
               status: active.reissue ? "quarantined" : "rejected",
               outcome: active.reissue ? "unknown" : "rejected",
@@ -1113,12 +1124,11 @@ export async function runWeddingDispatchPass(
             const live = (await tx.get(delRef)).data();
             if (live?.state !== "dispatching" || live.dispatchAttemptId !== attemptId ||
                 live.stateVersion !== claimed.claimedVersion) return;
-            tx.update(delRef, { state: claimed.priorState, status: claimed.priorState,
-              attempts: claimed.attempts - 1, dueAt: claimed.priorDueAt, dispatchAttemptId: null,
+            if (active.reissue) await undoPacedClaim(db,tx,active.reissue,attemptId,now());
+            tx.update(delRef, { ...clearedClaim, state: claimed.priorState, status: claimed.priorState,
+              attempts: claimed.attempts - 1, dueAt: claimed.priorDueAt,
               dispatchStartedAt: "priorStartedAt" in claimed ? claimed.priorStartedAt : null,
               leaseExpiresAt: null, stateVersion: claimed.claimedVersion + 1, updatedAt: now() });
-            if (active.reissue) tx.update(db.collection("studioReissueHistory").doc(active.reissue.key),
-              { status:"paced_without_submission", closedAt:now() });
           });
           totalDispatched--;
           break rounds;
@@ -1138,16 +1148,25 @@ export async function runWeddingDispatchPass(
               current.dispatchAttemptId !== attemptId ||
               current.stateVersion !== claimed.claimedVersion
             ) {
+              // A late success is evidence even after the lease is gone. Reserve
+              // its ID before writing the conflict, without stealing another owner.
+              const owner = db.collection("studioReissueSupplierIds").doc(digest(String(result.order_id)));
+              if (!(await tx.get(owner)).exists) tx.create(owner,{batchId:active.id,householdId,attemptId,late:true});
+              const at = now();
+              if (active.reissue) tx.update(db.collection("studioReissueHistory").doc(active.reissue.key),
+                {status:"late_acceptance",closedAt:at});
               if (current) {
-                const at = now();
-                if (active.reissue) tx.update(db.collection("studioReissueHistory").doc(active.reissue.key),
-                  {status:"late_acceptance",closedAt:at});
                 await flagReview(tx, bRef, householdId, claimed.claimedVersion, at);
-                tx.update(delRef, { state: "quarantined", status: "quarantined", dueAt: null, leaseExpiresAt: null,
+                // Preserve newer accepted or mailed evidence when an older worker returns.
+                const newerClaim = normalizeDeliveryState(current) === "dispatching" && current.dispatchAttemptId !== attemptId;
+                const preserve = ["accepted","mailed","refunded"].includes(normalizeDeliveryState(current));
+                tx.update(delRef, {
+                  ...(newerClaim ? {} : { ...(preserve ? {} : {state:"quarantined",status:"quarantined"}),
+                    dueAt:null, leaseExpiresAt:null, stateVersion:Number(current.stateVersion || 0)+1 }),
                   lateAcceptedOrderId: result.order_id, lateAcceptedAttemptVersion: claimed.claimedVersion,
                   diagnostic: supplierDiagnostic("delivery", "late_acceptance", Number(current.dispatchStartedAt || at), null, claimed.attempts, at),
                   error: "Late supplier acceptance conflicts with the current delivery state; operator review required.",
-                  stateVersion: Number(current.stateVersion || 0) + 1, updatedAt: at });
+                  updatedAt: at });
               }
               return false;
             }
@@ -1165,10 +1184,11 @@ export async function runWeddingDispatchPass(
               if (prior.exists || !related.empty || !personal.empty || !hhSnap.exists ||
                   hhSnap.data()?.handwryttenOrderId || hhSnap.data()?.paidBatchId !== active.id ||
                   current.supplierOrderId || current.lateAcceptedOrderId) {
+                if (!prior.exists) tx.create(owner,{batchId:active.id,householdId,attemptId,conflict:true});
                 await flagReview(tx,bRef,householdId,claimed.claimedVersion,atTime);
                 tx.update(db.collection("studioReissueHistory").doc(active.reissue.key),
                   {status:"ownership_conflict",closedAt:atTime});
-                tx.update(delRef,{state:"quarantined",status:"quarantined",outcome:"unknown",leaseExpiresAt:null,
+                tx.update(delRef,{...clearedClaim,state:"quarantined",status:"quarantined",outcome:"unknown",leaseExpiresAt:null,
                   lateAcceptedOrderId:supplierId, stateVersion:claimed.claimedVersion+1,updatedAt:atTime,
                   error:"Supplier acceptance needs an ownership review."});
                 return false;
@@ -1179,6 +1199,7 @@ export async function runWeddingDispatchPass(
             }
             if (refundConflict || active.reissue) await flagReview(tx, bRef, householdId, claimed.claimedVersion, atTime);
             tx.update(delRef, {
+              ...(active.reissue ? clearedClaim : {}),
               state: "accepted",
               status: "accepted",
               outcome: "accepted",
@@ -1266,7 +1287,7 @@ export async function runWeddingDispatchPass(
               outcome,
               error: "Supplier dispatch did not confirm acceptance.",
               dueAt: nextDueAt,
-              dispatchAttemptId: null,
+              ...clearedClaim,
               leaseExpiresAt: null,
               stateVersion: claimed.claimedVersion + 1,
               updatedAt: now(),

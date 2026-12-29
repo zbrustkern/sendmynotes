@@ -11,7 +11,7 @@ const sharedFields = ["pricingHold.until", "pricingHold.count", "status", "payme
 const orderFields = [...sharedFields, "scheduledSendDate", "dispatchStartedAt", "fulfillmentStatus", "adminCompLifecycle", "isInternationalPreview",
   "multiSend.kind", "multiSend.version", "multiSend.manifestComplete", "purchaseMeasurement.itemCount"];
 const batchFields = [...sharedFields, "preparationState", "isInternationalPreview", "fulfillmentStatus", "adminCompLifecycle", "dispatchStatus", "dispatchEligibleAt", "capturedCents", "settledAt", "completedCount", "quote.count"];
-const childFields = ["status", "state", "createdAt", "updatedAt", "dispatchStartedAt", "leaseExpiresAt", "dueAt", "holdReason"];
+const childFields = ["refundConflict", "lateAcceptedOrderId", "status", "state", "createdAt", "updatedAt", "dispatchStartedAt", "leaseExpiresAt", "dueAt", "holdReason"];
 const states = ["rejected", "uncertain", "refund_pending", "missing_manifest", "authorized_hold", "awaiting_address", "scheduled", "overdue", "active"] as const;
 type State = typeof states[number];
 type Data = FirebaseFirestore.DocumentData;
@@ -59,6 +59,7 @@ function pricingDeadline(p: Data) {
   return timed && validTime(p.pricingHold?.until) ? p.pricingHold.until as number : null;
 }
 function classify(p: Data, d: Data, refund: boolean, paused: boolean, now: number, today: string): State {
+  if (d.refundConflict === true || d.lateAcceptedOrderId) return "uncertain";
   const state = d.state ?? d.status;
   if (state === "REJECTED" || state === "rejected" || p.status === "FAILED" || p.fulfillmentStatus === "MULTI_SEND_PREPARATION_REJECTED") return "rejected";
   const dispatching = state === "DISPATCHING" || state === "dispatching" || p.status === "DISPATCHING";
@@ -150,7 +151,7 @@ function summarize(parents: Rows, children: Rows, jobs: Rows, paused: {ordinary:
         gap = "unlinked";
       }
       if (d.holdReason === "staging_review") continue;
-      if (!d.refund && !openStates.includes(state)) {
+      if (!d.refund && !d.refundConflict && !d.lateAcceptedOrderId && !openStates.includes(state)) {
         if (!["ACCEPTED","MAILED","REFUNDED","accepted","mailed","refunded"].includes(state)) gap = "unlinked";
         continue;
       }

@@ -271,3 +271,18 @@ test("paid founder studios remain physical obligations, including jobs with only
   assert.equal(o.oldest_actionable_age_seconds,45*86400);
   assert.equal(result.coverage.obligations.status,"complete");
 });
+
+test("accepted and mailed studio cards with conflicts remain uncertain once per envelope", async()=>{
+  const f = fixture({
+    "weddingBatches/review":{status:"held",paymentMode:"live",dispatchStatus:"checking",settledAt:old,
+      founderTest:true,capturedCents:2700,quote:{count:3}},
+    "weddingBatches/review/deliveries/a":{state:"accepted",updatedAt:old},
+    "weddingBatches/review/deliveries/b":{state:"accepted",refundConflict:true,updatedAt:old},
+    "weddingBatches/review/deliveries/c":{state:"mailed",lateAcceptedOrderId:canary,updatedAt:old},
+  });
+  const out = await f.run();
+  assert.deepEqual(out.operations_now.obligations?.uncertain,{parents:1,cards:2});
+  assert.equal(out.coverage.obligations.status,"complete");
+  assert(f.masks.flat().includes("refundConflict") && f.masks.flat().includes("lateAcceptedOrderId"));
+  assert(!JSON.stringify(out).includes(canary));
+});

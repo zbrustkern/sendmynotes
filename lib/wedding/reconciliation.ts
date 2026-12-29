@@ -162,7 +162,11 @@ export async function reissueAction(body: Row, actor: string) {
       return {status:"canceled"};
     }
     if (prior) {
-      check(action === "approve" && prior.requestHash === requestHash, "Approval key already used. Refresh the case.");
+      check(action === "approve" && prior.status === "approved" && prior.expiresAt > now && prior.requestHash === requestHash, "Approval key already used. Refresh the case.");
+      const pending = (await tx.get(queue(db,key))).data();
+      check(pending && pending.expiresAt === prior.expiresAt);
+      const {binding} = await inspect(db,tx,target,now,key);
+      check(token(target,actor,prior.referenceHash,prior.reviewedAt,key,binding) === pending.proof);
       return {status:"approved",expiresAt:prior.expiresAt};
     }
     check(body.evidence === "supplier_confirmed_no_order_or_charge" && typeof body.reference === "string" &&
@@ -186,13 +190,43 @@ export async function reissueAction(body: Row, actor: string) {
   });
 }
 
-export async function queuedReissues(store: Store) {
-  if (!reissueRuntime()) return [];
-  const pending = await store.collection("studioReissueQueue").orderBy("createdAt").limit(5).get();
-  return pending.docs.map(doc => ({...doc.data(),key:doc.id} as Approval));
+// A local pacing refusal is the sole outcome that can release a consumed
+// evidence reference. Check both the delivery fence (caller) and its owner.
+export async function undoPacedClaim(store: Store, tx: Tx, item: Approval, attemptId: string, now: number) {
+  const evidence = evidenceRef(store,item,item.referenceHash);
+  const owner = (await tx.get(evidence)).data();
+  check(owner?.key === item.key && owner.attemptId === attemptId);
+  tx.delete(evidence);
+  tx.update(history(store,item.key),{status:"paced_without_submission",closedAt:now});
 }
 
-export async function claimReissue(store: Store, tx: Tx, item: Approval, attemptId: string, now: number, leaseMs: number) {
+export const clearedClaim = { reissueAttempt:false, reissueKey:null, dispatchAttemptId:null };
+
+export function recordExpiredClaim(store: Store, tx: Tx, row: Row, now: number) {
+  if (row.reissueAttempt && validKey(row.reissueKey)) {
+    tx.update(history(store,row.reissueKey),{status:"lease_expired",leaseExpiredAt:now,closedAt:now});
+  }
+}
+
+export async function hasQueuedReissues() {
+  return reissueRuntime() && !(await db.collection("studioReissueQueue").limit(1).get()).empty;
+}
+
+export async function queuedReissues(store: Store, now: () => number = Date.now) {
+  if (!reissueRuntime()) return [];
+  const pending = await store.collection("studioReissueQueue").orderBy("createdAt").limit(5).get();
+  const ready: Approval[] = [];
+  // Sweep a bounded page even when the supplier slot is busy. A check cannot
+  // reserve evidence or start a send. The actual claim revalidates everything.
+  for (const doc of pending.docs) {
+    const item = {...doc.data(),key:doc.id} as Approval;
+    const check = await store.runTransaction(tx => claimReissue(store,tx,item,null,now(),0));
+    if ("ready" in check) ready.push(item);
+  }
+  return ready;
+}
+
+export async function claimReissue(store: Store, tx: Tx, item: Approval, attemptId: string | null, now: number, leaseMs: number) {
   const {batchId,householdId,key} = item;
   const audit = history(store,key), job = queue(store,key);
   const [queued, recorded] = await Promise.all([tx.get(job),tx.get(audit)]);
@@ -217,12 +251,13 @@ export async function claimReissue(store: Store, tx: Tx, item: Approval, attempt
     tx.update(audit,{status:row.expiresAt <= now ? "expired" : "invalidated",closedAt:now});
     return {ok:false as const};
   }
+  if (attemptId === null) return {ok:false as const,ready:true as const};
   const {delivery, d, card, b} = selected;
   const claimedVersion = d.stateVersion + 1;
   tx.delete(job);
   tx.create(evidenceRef(store,item,row.referenceHash), {key,attemptId,consumedAt:now});
   tx.update(audit,{status:"consumed",consumedAt:now,attemptId,claimedVersion});
-  tx.update(delivery,{state:"dispatching",status:"dispatching",reissueAttempt:true,reissuePending:null,reissueExpiresAt:null,
+  tx.update(delivery,{state:"dispatching",status:"dispatching",reissueAttempt:true,reissueKey:key,reissuePending:null,reissueExpiresAt:null,
     stateVersion:claimedVersion,attempts:d.attempts+1,fence:d.fence+1,dispatchAttemptId:attemptId,
     dispatchStartedAt:now,updatedAt:now,leaseExpiresAt:now+leaseMs,dueAt:null});
   return {ok:true as const, card, claimedVersion, attempts:d.attempts+1, priorState:"quarantined" as const,

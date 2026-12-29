@@ -1,4 +1,4 @@
-import { reissuesAvailable } from "./reconciliation";
+import { reissuesAvailable, recordExpiredClaim, clearedClaim } from "./reconciliation";
 import { createHash, randomUUID } from "node:crypto";
 import { firestoreDb as db } from "../firebase-admin";
 import { supplierDiagnostic } from "../handwrytten";
@@ -24,6 +24,11 @@ async function inspectBatch(id: string, now: number) {
     if (!b || children.docs.length > WEDDING_CHECKOUT_LIMIT) throw Error("Incomplete manifest");
     const preparation = b.preparationState === "uncertain";
     let affected = 0, expired = 0, oldest = now;
+    let conflicted = false;
+    // Track failure identities, not counts. A replacement failure can leave
+    // the affected count unchanged. Resolving a sibling must not send an alert.
+    const failures: string[] = [];
+    let newFailure = false;
     for (const doc of children.docs) {
       const d = doc.data();
       const state = d.state ?? d.status;
@@ -32,7 +37,9 @@ async function inspectBatch(id: string, now: number) {
       if (stale) {
         // The lease and version were read in this transaction. A concurrent
         // acceptance forces a reread before this transition can commit.
+        recordExpiredClaim(db,tx,d,now);
         tx.update(doc.ref, {
+          ...clearedClaim,
           state: "quarantined", status: "quarantined", outcome: "unknown",
           dueAt: null, leaseExpiresAt: null, updatedAt: now, stateVersion: Number(d.stateVersion || 0) + 1,
           error: "Submission lease expired. Confirm supplier outcome before taking action.",
@@ -40,12 +47,25 @@ async function inspectBatch(id: string, now: number) {
         });
         expired++;
       }
-      if (stale || (state === "dispatching" && d.reissueAttempt === true) || d.refundConflict === true || state === "quarantined" || (preparation && ["pending", "held", "retry"].includes(state))) {
+      const conflict = d.refundConflict === true || !!d.lateAcceptedOrderId;
+      conflicted ||= conflict;
+      if (stale || conflict || state === "quarantined") {
+        const signal = createHash("sha256").update(JSON.stringify([
+          doc.id, d.fence, d.attempts, d.refundConflict === true, d.lateAcceptedOrderId ?? null,
+        ])).digest("hex");
+        failures.push(signal);
+        // Initialize old open tasks without re-alerting for the original incident.
+        if (Array.isArray(previous?.failures) ? !previous.failures.includes(signal) :
+            stale || conflict || Number(d.attempts) > 1) newFailure = true;
+      }
+      if (stale || (state === "dispatching" && d.reissueAttempt === true) || conflict || state === "quarantined" || (preparation && ["pending", "held", "retry"].includes(state))) {
         affected++;
         oldest = Math.min(oldest, time(stale ? d.dispatchStartedAt : d.updatedAt, time(b.settledAt, now)));
       }
     }
-    if (expired && ["dispatching", "queued", "complete"].includes(b.dispatchStatus)) {
+    if (conflicted && ["complete", "partial", "queued", "dispatching"].includes(b.dispatchStatus)) {
+      tx.update(batch,{dispatchStatus:"checking",dispatchEligibleAt:null,updatedAt:now});
+    } else if (expired && ["dispatching", "queued", "complete"].includes(b.dispatchStatus)) {
       // Never release a hold. Preserve pending siblings' existing eligibility.
       const pending = children.docs.some(d => ["pending","retry"].includes(d.data().state ?? d.data().status));
       tx.update(batch, {dispatchStatus: pending ? "partial" : "checking", updatedAt: now});
@@ -64,17 +84,18 @@ async function inspectBatch(id: string, now: number) {
     const episode = ongoing ? previous.episode : randomUUID();
     const incidentId = ongoing ? previous.incidentId ?? null : null;
     const alert = ongoing ? previous.alert : "pending";
-    const send = !["verified","suppressed"].includes(alert) && (!ongoing || previous.nextAlertAt <= now);
+    const generation = ongoing ? Number(previous.alertGeneration || 0) + (newFailure ? 1 : 0) : 0;
+    const send = newFailure || (!["verified","suppressed"].includes(alert) && (!ongoing || previous.nextAlertAt <= now));
     const claim = send ? randomUUID() : null;
     const since = ongoing ? Math.min(previous.since, oldest) : oldest;
     tx.set(task, {
-      open:true, dirty:false, episode, since, affected, preparation, incidentId,
+      open:true, dirty:false, episode, since, affected, preparation, incidentId, failures, alertGeneration:generation,
       founder:b.founderTest === true || b.isFounderTest === true, checkedAt:now,
       ...(send ? {claim, alert:"sending", nextAlertAt: now + 5 * MINUTE} : {}),
     }, {merge:true});
-    if (incidentId && previous?.affected !== affected)
+    if (incidentId && (newFailure || previous?.affected !== affected))
       tx.update(db.collection("system_incidents").doc(incidentId), {"metadata.affected":affected, lastSeenAt:now});
-    return claim ? {claim, incidentId, episode, affected, preparation} : null;
+    return claim ? {claim, incidentId, episode, affected, preparation, generation} : null;
   });
 }
 
@@ -96,10 +117,16 @@ async function reconcileOne(id: string, now: number) {
     return true;
   });
   if (!claimed) return;
-  const alert = await deliverReviewAlert(incidentId).catch(() => "failed");
+  const alert = await deliverReviewAlert(incidentId,job.generation).catch(() => "failed");
   await db.runTransaction(async tx => {
     const current = (await tx.get(task)).data();
-    if (current?.claim === job.claim) tx.update(task, {alert, claim:null, nextAlertAt:now + 15 * MINUTE});
+    if (current?.open && current.claim === job.claim) {
+      tx.update(task, {alert, claim:null, nextAlertAt:now + 15 * MINUTE});
+      tx.update(db.collection("system_incidents").doc(incidentId), {
+        alertDelivery:alert, alertGeneration:job.generation,
+        ...(alert === "verified" ? {alertDeliveredAt:now} : {}),
+      });
+    }
   });
 }
 
@@ -183,7 +210,7 @@ export async function weddingReviewDetail(id: string) {
               ordinal:d.ordinal,attempts:d.attempts},pending:d.reissuePending ?? null,expiresAt:d.reissueExpiresAt ?? null} : {}),
         ordinal:Number(d.ordinal) || 0, attempts:Number(d.attempts) || 0,
         status:["held","pending","retry","accepted","mailed","refunded","dispatching","quarantined","rejected"].includes(status) ? String(status) : "unknown",
-        diagnostic:d.refundConflict === true ? "Refund conflict · review both records" : diagnosis(d.diagnostic),
+        diagnostic:d.refundConflict === true ? "Refund conflict · review both records" : d.lateAcceptedOrderId ? "Supplier acceptance conflict · verify before proceeding" : diagnosis(d.diagnostic),
       };
     }).sort((a,b) => a.ordinal - b.ordinal),
   };

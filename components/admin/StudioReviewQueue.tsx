@@ -21,6 +21,8 @@ export function ReviewCards({detail, sample=false, refresh}:{detail:Detail;sampl
         </span>}
         {c.status !== "quarantined" && c.diagnostic && !["mailed","accepted"].includes(c.status) &&
           <span className="block text-rose-800">{c.diagnostic}</span>}
+        {c.diagnostic?.startsWith("Supplier acceptance conflict") && ["accepted","mailed"].includes(c.status) &&
+          <strong className="block text-rose-800">{c.diagnostic}</strong>}
         {c.diagnostic?.startsWith("Refund conflict") && <strong className="block text-rose-800">Check the refund and supplier acceptance together.</strong>}
         {c.status === "quarantined" && (sample || c.reissue) &&
           <StudioReissue sample={sample} target={c.reissue ?? {batchId:"demo",householdId:"demo",ordinal:c.ordinal,attempts:1,stateVersion:1,fence:1}}

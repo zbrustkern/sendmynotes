@@ -100,7 +100,7 @@ async function main() {
   await post(cancel);
   await post(cancel);
   await post(winner === proposal ? second : proposal,409);
-  await post(winner);
+  await post(winner,409);
   assert.equal((await pending.get()).size,0,"approval replay cannot restore canceled work");
   let calls=0;
   const pass = (extra:Parameters<typeof runWeddingDispatchPass>[1]={}) => runWeddingDispatchPass({scheduledReissues:true},{
@@ -115,6 +115,7 @@ async function main() {
     await change();
     await pass();
     assert.equal((await history.doc(body.key).get()).data()?.status,"invalidated");
+    await post(body,409);
     assert.equal(calls,0);
     await restore();
   };
@@ -132,6 +133,7 @@ async function main() {
   await post(expired);
   await pass({now:()=>now+3600000});
   assert.equal((await history.doc(expired.key).get()).data()?.status,"expired");
+  await post(expired,409);
   const live=await approve();
   await post(live);
   assert.equal((await delivery("two").get()).data()?.state,"quarantined");
@@ -155,7 +157,7 @@ async function main() {
   assert.deepEqual((await delivery("one").get()).data(),original);
   assert.deepEqual((await delivery("three").get()).data(),untouched);
   await refund.delete();
-  await post(live);
+  await post(live,409);
   await pass();
   assert.equal(calls,1);
   assert.equal((await pending.get()).size,0);
@@ -164,7 +166,7 @@ async function main() {
   await pass({submitOrder:async()=>{calls++;throw Error("simulated lost connection");}});
   await pass();
   assert.equal((await delivery("three").get()).data()?.state,"quarantined");
-  await post(last);
+  await post(last,409);
   await post(input("three"),409);
   const next = (await weddingReviewDetail(batch.id)).cards[2].reissue!;
   await post({...input("three"),...next},409);

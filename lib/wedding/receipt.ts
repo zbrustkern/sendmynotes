@@ -117,10 +117,11 @@ export async function weddingReceiptSummaryWithRefunds(
   const summary = weddingReceiptSummary(batchId, batch, profile);
   if (summary && summary.mailingStatus && batch.dispatchStatus === "complete") {
     const rows = db.collection("weddingBatches").doc(batchId).collection("deliveries")
-      .select("state", "status").limit(summary.cardCount + 1);
+      .select("state", "status", "refundConflict", "lateAcceptedOrderId").limit(summary.cardCount + 1);
     const snapshot = await (tx ? tx.get(rows) : rows.get());
     const states = snapshot.docs.map(doc => doc.data().state ?? doc.data().status);
-    if (states.length === summary.cardCount && states.every(s => s === "accepted" || s === "mailed")) {
+    const conflict = snapshot.docs.some(doc => doc.data().refundConflict === true || !!doc.data().lateAcceptedOrderId);
+    if (!conflict && states.length === summary.cardCount && states.every(s => s === "accepted" || s === "mailed")) {
       summary.mailingStatus = weddingReceiptMailingStatus("complete", states.every(s => s === "mailed") ? "mailed" : "accepted");
     }
   }

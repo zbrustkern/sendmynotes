@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { ReissueTarget } from "@/lib/wedding/reconciliation";
 
 type Props = {
@@ -23,6 +23,13 @@ export function StudioReissue({target, sample, pending, expiresAt, refresh}:Prop
   const [demoQueued,setDemoQueued] = useState(false);
   const [preview,setPreview] = useState<{key:string;reviewedAt:number;proof:string}>();
   const label = "card " + target.ordinal;
+  const [now,setNow] = useState(Date.now);
+  const validExpiry = typeof expiresAt === "number" && Number.isSafeInteger(expiresAt) && expiresAt > 0 && expiresAt <= 8640000000000000;
+  useEffect(() => {
+    if (!pending || !validExpiry || expiresAt <= now) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(60_000,expiresAt - now));
+    return () => clearTimeout(timer);
+  },[pending,validExpiry,expiresAt,now]);
 
   function reset() {
     setOpen(false);
@@ -65,7 +72,9 @@ export function StudioReissue({target, sample, pending, expiresAt, refresh}:Prop
   return <div className="mt-2 space-y-2">
     {pending || demoQueued ? <div className="rounded-lg bg-sky-50 p-3 text-sky-950 space-y-2">
       <p role="status">{sample ? "Simulation complete. No order created." :
-        "One reissue approved. Waiting for the worker. Approval expires " + new Date(expiresAt!).toLocaleString() + "."}</p>
+        !validExpiry ? "Approval time unavailable. Refresh this case before proceeding." :
+        expiresAt <= now ? "Approval expired. Refresh after the next worker check or cancel the expired approval." :
+        "One reissue approved. Waiting for the worker. Approval expires " + new Date(expiresAt).toLocaleString() + "."}</p>
       <button className={button} type="button" disabled={busy} onClick={()=>act("cancel")}>
         {sample ? "Reset example" : "Cancel approval for " + label}
       </button>
