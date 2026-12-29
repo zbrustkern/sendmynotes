@@ -33,6 +33,34 @@ export function ReviewCards({detail, sample=false, refresh}:{detail:Detail;sampl
   </div>;
 }
 
+// This separate, operator-initiated check never gets a target or action.
+// The three-card practice flow itself stays entirely in the browser.
+function StagingReissueCheck() {
+  const [state,setState] = useState<"idle"|"checking"|"locked"|"unknown">("idle");
+  async function verify() {
+    setState("checking");
+    try {
+      const response = await fetch("/api/admin/wedding/reissue", {
+        method:"POST", credentials:"same-origin", mode:"same-origin", redirect:"error",
+        cache:"no-store", headers:{"Content-Type":"application/json"}, body:"{}",
+      });
+      const locked = response.status === 423 && response.headers.get("cache-control")?.includes("no-store") &&
+        (await response.json()).error === "Reissue is disabled.";
+      setState(locked ? "locked" : "unknown");
+    } catch {
+      setState("unknown");
+    }
+  }
+  return <div className="space-y-1">
+    <button type="button" className="rounded-lg border border-stone-300 bg-white px-3 py-2 font-semibold"
+      disabled={state === "checking"} onClick={verify}>Check staging reissue lock</button>
+    <p>Sends an empty request with no card or approval details.</p>
+    <p role="status">{state === "checking" ? "Checking the server…" :
+      state === "locked" ? "Confirmed. The server blocked reissue (HTTP 423)." :
+      state === "unknown" ? "Could not verify the lock. Check your sign-in and the staging configuration." : ""}</p>
+  </div>;
+}
+
 export function StudioReviewQueue() {
   const [page,setPage] = useState<Page>();
   const [after,setAfter] = useState("");
@@ -71,6 +99,7 @@ export function StudioReviewQueue() {
       </div>)}
       {after && <button type="button" className="underline mr-4" onClick={() => {setAfter("");setSelected(undefined);}}>First cases</button>}
       {page.next && <button type="button" className="underline" onClick={() => {setAfter(page.next!);setSelected(undefined);}}>More cases</button>}
+      {page.sampleAvailable && <StagingReissueCheck/>}
       {page.sampleAvailable && <details className="bg-white p-3 rounded-lg">
         <summary className="cursor-pointer font-medium">Preview the three-card example · synthetic data only</summary>
         <p className="py-2">Practice with cards 2 and 3. Card 1 is already accepted. No mail, payment or saved approval.</p>
