@@ -18,10 +18,10 @@ async function runTests() {
   // Test 1: Helper utility retrieves key from GSM or env fallback and caches in memory
   console.log("\n--- 1. Testing Resend API Key Retrieval & In-Memory Caching ---");
   const lookup = mock.method(SecretManagerServiceClient.prototype, "accessSecretVersion", async () => [
-    { payload: { data: Buffer.from("re_mock_ci_fixture") } },
+    { payload: { data: Buffer.from("re_offline_ci_fixture") } },
   ]);
   const key1 = await getResendApiKey();
-  assert.equal(key1, "re_mock_ci_fixture");
+  assert.equal(key1, "re_offline_ci_fixture");
 
   // Call a second time - should hit the cache immediately
   const key2 = await getResendApiKey();
@@ -36,6 +36,15 @@ async function runTests() {
   assert(resend !== undefined, "Exported resend client must be defined");
   assert(typeof resend.emails?.send === "function", "resend.emails.send must be a function");
   console.log("✅ PASS: Singleton Resend client and proxy successfully initialized without boot crash");
+
+  assert(client);
+  const deliveries: { text: string; replyTo?: string; key?: string }[] = [];
+  let onSend: (() => Promise<void>) | undefined;
+  mock.method(client.emails, "send", async (payload: {text: string; replyTo?: string}, options?: {idempotencyKey?: string}) => {
+    deliveries.push({ text: payload.text, replyTo: payload.replyTo, key: options?.idempotencyKey });
+    await onSend?.();
+    return { data: { id: "fixture-" + deliveries.length }, error: null };
+  });
 
   // Mock Order for testing
   const mockDeferredOrder: Order = {
@@ -187,6 +196,15 @@ async function runTests() {
     }),
   });
 
+  const { deliverPaidReceipt } = await import("@/lib/receipt-email-delivery");
+  const { receiptDate } = await import("@/lib/email/receipt");
+  // A second entry point arrives after the provider request starts, before it returns.
+  let pending: Order | null = null;
+  onSend = async () => {
+    onSend = undefined;
+    pending = await getOrderById(webhookOrderA.id);
+    await deliverPaidReceipt(webhookOrderA.id, webhookOrderA.customerEmail);
+  };
   const resA = await stripeWebhookPost(reqA);
   const dataA = await resA.json();
   assert.strictEqual(dataA.received, true, "Webhook A response must have received: true");
@@ -196,7 +214,47 @@ async function runTests() {
   assert(updatedOrderA !== null, "Order A must exist in database");
   assert.strictEqual(updatedOrderA?.status, "AWAITING_RECIPIENT_ADDRESS", "Order A status must be AWAITING_RECIPIENT_ADDRESS");
   assert((updatedOrderA as any)?.addressDeferredEmailSentAt !== undefined, "Order A must record addressDeferredEmailSentAt");
+  assert.equal((pending as Order | null)?.receiptEmailDeliveryStatus, "pending");
+  assert((pending as Order | null)?.purchaseMeasurement?.verifiedAt);
+  assert.equal(updatedOrderA.receiptEmailDeliveryStatus, "sent");
+  await deliverPaidReceipt(webhookOrderA.id, webhookOrderA.customerEmail);
+  const matching = deliveries.filter(item => item.key === "order-receipt/" + webhookOrderA.id);
+  assert.equal(matching.length, 1);
+  assert.equal(matching[0].replyTo, "support@sendmynotes.com");
+  assert(updatedOrderA.deferredPaymentVerifiedAt);
+  assert(matching[0].text.includes(receiptDate(updatedOrderA.deferredPaymentVerifiedAt)));
+  assert.match(matching[0].text, /Add mailing address/);
+  const omitted = { ...webhookOrderA, id: webhookOrderA.id + "_omitted", contactEmailChoice: "omitted" as const, contactEmailSyncStatus: "synced" as const };
+  await saveOrder(omitted);
+  await deliverPaidReceipt(omitted.id, webhookOrderA.customerEmail);
+  assert.equal((await getOrderById(omitted.id))?.receiptEmailDeliveryStatus, undefined);
+  assert.equal(deliveries.length, 3);
   console.log("✅ PASS: Webhook correctly dispatched Scenario A receipt and recorded timestamp");
+
+  // Contact recovery can re-enter the paid path without a measurement snapshot.
+  const { processPaidOrder } = await import("@/lib/order-processor");
+  const recovered: Order = {
+    ...webhookOrderA, id: webhookOrderA.id + "_recover", stripePaymentId: "pi_test_recover",
+    status: "PAYMENT_RECEIVED", fulfillmentStatus: "CONTACT_RECOVERY_REQUIRED",
+    fulfillmentError: "Previously missing contact", contactEmailChoice: "provided", contactEmailSyncStatus: "synced",
+  };
+  await saveOrder(recovered);
+  const result = await processPaidOrder(recovered.id, "pi_test_recover", recovered.customerEmail, {
+    paymentMode: "stripe_test", captureObservedAt: monday,
+    verifiedPaymentIntent: { id: "pi_test_recover", status: "succeeded", amount: 900, amount_received: 900,
+      currency: "usd", livemode: false, metadata: { orderId: recovered.id } },
+  });
+  assert.equal(result.status, "AWAITING_RECIPIENT_ADDRESS");
+  assert.equal(deliveries.length, 3, "processor must not send before the receipt claim");
+  onSend = async () => { throw new Error("Simulated timeout"); };
+  await assert.rejects(deliverPaidReceipt(recovered.id), /did not acknowledge/);
+  assert.equal((await getOrderById(recovered.id))?.receiptEmailDeliveryStatus, "failed");
+  onSend = undefined;
+  await deliverPaidReceipt(recovered.id);
+  assert.deepEqual(deliveries[3], deliveries[4]);
+  assert.match(deliveries[4].text, /Add mailing address/);
+  assert(deliveries[4].text.includes(receiptDate(monday)));
+  assert.equal((await getOrderById(recovered.id))?.receiptEmailDeliveryStatus, "sent");
 
   // 6B. Completed address order in webhook
   const webhookOrderB: Order = {

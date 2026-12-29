@@ -3,6 +3,7 @@ import { verifyAdminAuth } from "@/lib/admin-auth";
 import { getOrderById } from "@/lib/firebase-admin";
 import { getStripeClient, getStripeSecretKey } from "@/lib/stripe";
 import { processPaidOrder } from "@/lib/order-processor";
+import { deliverPaidReceipt } from "@/lib/receipt-email-delivery";
 
 export async function POST(req: NextRequest) {
   try {
@@ -70,6 +71,10 @@ export async function POST(req: NextRequest) {
       pi.receipt_email || order.customerEmail,
       { verifiedPaymentIntent: pi, paymentMode: pi.livemode ? "live" : "stripe_test", isTest: !pi.livemode }
     );
+
+    if (result.success && result.status === "AWAITING_RECIPIENT_ADDRESS") {
+      await deliverPaidReceipt(orderId, pi.receipt_email).catch(() => console.warn("[Admin Sync Stripe] Deferred receipt delivery failed."));
+    }
 
     return NextResponse.json({
       success: result.success,

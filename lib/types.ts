@@ -117,6 +117,7 @@ export interface Order extends SocialCheckoutFields {
   appliedPromotions?: import("./promotions-v2").PromotionEvaluation["appliedPromotions"];
   operationId?: string;
   receiptEmailSentAt?: number;
+  deferredPaymentVerifiedAt?: number;
   addressDeferredEmailSentAt?: number;
   addressCompletedEmailSentAt?: number;
   addressCompletedEmailStatus?: "sent" | "failed";
