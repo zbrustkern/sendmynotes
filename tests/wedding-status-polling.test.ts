@@ -131,6 +131,39 @@ async function main() {
     assert.equal(calls.length, 16); assert.equal(new Set(calls).size, 16);
     assert.equal((await db.collection(STATUS_QUEUE).get()).size, 0);
   });
+  await check("A3 fifteen failing reads yield the next pass to the healthy sixteenth", async () => {
+    for (let i = 0; i < 15; i++) {
+      const f = await seed(`fail_${i}`); await f.queue.update({ nextCheckAt: clock - 1_000 });
+    }
+    await seed("healthy_sixteenth");
+    const deps = { now, fetchStatus: async (id: string) => id.includes("healthy")
+      ? { success: true, status: "mailed" } : { success: false } };
+    const first = await sync({}, deps); assert.equal(first.checked, 15); assert.equal(first.errors, 15);
+    const second = await sync({}, deps); assert.equal(second.checked, 1); assert.equal(second.mailed, 1);
+  });
+  await check("A3 candidate snapshots cannot claim a replacement acceptance", async () => {
+    const f = await seed("replacement");
+    await discoverStatusWork(db, now, clock + 20_000);
+    const transaction = db.runTransaction.bind(db);
+    let attempts = 0;
+    (db as any).runTransaction = async (fn: any) => {
+      // First call observes the completed discovery checkpoint. Replace the
+      // acceptance after candidate selection, immediately before its claim.
+      if (++attempts === 2) await transaction(async tx => {
+        tx.update(f.delivery, { supplierOrderId: "replacement_supplier", stateVersion: 3 });
+        tx.update(db.collection("weddingProjects").doc("replacement").collection("households").doc("H001"),
+          { handwryttenOrderId: "replacement_supplier" });
+        markAcceptedStatusDue(tx, db, "replacement", "replacement", "H001", "replacement_supplier", clock);
+      });
+      return transaction(fn);
+    };
+    try {
+      assert.equal((await sync({}, { now, fetchStatus: async () => { throw Error("stale candidate must not start"); } })).checked, 0);
+    } finally { (db as any).runTransaction = transaction; }
+    assert.equal((await sync({}, { now, fetchStatus: async id => {
+      assert.equal(id, "replacement_supplier"); return { success: true, status: "mailed" };
+    } })).mailed, 1);
+  });
   await check("A3 restartable child cursor, missing work and residual recovered acceptance", async () => {
     for (let i = 0; i < 70; i++) await seed("large", `H${String(i).padStart(3, "0")}`, false);
     await discoverStatusWork(db, now, clock + 20_000);

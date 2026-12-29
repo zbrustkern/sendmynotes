@@ -54,6 +54,8 @@ export async function syncStudioStatus(options: { batchId?: string; limit?: numb
         const q = qSnap.data(), b = bSnap.data(), d = dSnap.data();
         const at = now();
         if (!q || Number(q.leaseUntil || 0) > at || (!options.batchId && Number(q.nextCheckAt) > at)) return null;
+        if (q.batchId !== item.batchId || q.householdId !== item.householdId ||
+          q.supplierOrderId !== item.supplierOrderId || q.projectId !== item.projectId) return null;
         if (!b || !d || state(d) !== "accepted") { tx.delete(candidate.ref); return null; }
         if (q.supplierOrderId !== d.supplierOrderId || q.projectId !== b.projectId) {
           // A replacement acceptance is repaired by targeted/rotating discovery.
