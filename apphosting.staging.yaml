@@ -41,6 +41,9 @@ env:
   - variable: WEDDING_DISPATCH_MODE
     value: manual_release
     availability: [RUNTIME]
+  - variable: STUDIO_REISSUE_ENABLED
+    value: "false"
+    availability: [RUNTIME]
   - variable: WEDDING_STAGING_HANDWRYTTEN_TEST_DISPATCH
     value: "true"
     availability: [RUNTIME]

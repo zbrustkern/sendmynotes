@@ -231,6 +231,10 @@ env:
   - variable: WEDDING_DISPATCH_MODE
     value: auto
     availability: [RUNTIME]
+  # Requires a separate private control bound to the serving revision.
+  - variable: STUDIO_REISSUE_ENABLED
+    value: "true"
+    availability: [RUNTIME]
 
   # Organic attribution and the read-only Muse report.
   - variable: SOCIAL_CAPTURE_ENABLED
